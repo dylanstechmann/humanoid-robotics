@@ -1,0 +1,125 @@
+{
+  "schema": "humanoid-robotics/portfolio-links/1",
+  "links": [
+    {
+      "project": "machine-cad-agent",
+      "artifact": "examples/field-inventory-handoff.json",
+      "expected_sha256": "828b2733913e262f2994d97b2a70a675db85068d73533fc805cfb7b746fc0336",
+      "relationship": "symbolic field storyboard and object custody",
+      "status": "active_input",
+      "boundary": "CAD and geometry remain owned by Machine CAD Agent"
+    },
+    {
+      "project": "open-construction-equipment",
+      "artifact": "projects/bunker01/construction/robot-interface-register.csv",
+      "expected_sha256": "22d20f8bfe923ed99a70dcd3cbba41ce816b03755a33f003ff9db7ebd98c65d4",
+      "relationship": "construction work-package roles and unresolved gates",
+      "status": "active_input",
+      "boundary": "construction authorization remains with the equipment project and human gates"
+    },
+    {
+      "project": "rural-florida-agriculture",
+      "artifact": "config/indoor-coincident-recovery-outage.json",
+      "expected_sha256": "40db548f113be5fa877a52855e5f4f4ce1cb4fcff30887b3d917f56b93769d7c",
+      "relationship": "synthetic farm energy and water scenario",
+      "status": "active_input",
+      "boundary": "no measured field performance or site approval"
+    },
+    {
+      "project": "habitat-resource-sandbox",
+      "artifact": "examples/shared-bus-profiles.json",
+      "expected_sha256": "1055a9977f2f97fc65a2bd16ade558f7bd92821ab0239ba9f80cebbb785eeddc",
+      "relationship": "Earth, Moon and Mars resource-allocation scenarios",
+      "status": "active_input",
+      "boundary": "resource simulations do not establish habitability"
+    },
+    {
+      "project": "uniStemCourseSimulators",
+      "artifact": "content/courses/robotics/labs/humanoid-workspace.csv",
+      "expected_sha256": "e0349973267b5f41c481525ddca15c889ddc170ff7e5e64e5733ea72c0a7a5af",
+      "relationship": "synthetic shared-workspace bookings and teaching fixture",
+      "status": "active_input",
+      "boundary": "course fixtures are formative and do not qualify hardware"
+    },
+    {
+      "project": "follow-me-drone-agent",
+      "artifact": "docs/survey-replay.md",
+      "expected_sha256": "baf10b5c9c3078f51e2c8ab5baed652235e93c3e617e35c85604a7ccb91d225f",
+      "relationship": "aggregate survey evidence for task-area context",
+      "status": "evidence_reference",
+      "boundary": "survey evidence does not control a robot or resolve a gate"
+    },
+    {
+      "project": "artificial-womb-models",
+      "artifact": "examples/habitat_interface_fixture.json",
+      "expected_sha256": "d3e0efd49690f4012bc00a2fce4bbe63e0818ea7586f9ba1f44b351d786c5e0e",
+      "relationship": "station-support interface context",
+      "status": "planned_adapter",
+      "boundary": "future link is limited to simulated facilities support and custody"
+    },
+    {
+      "project": "base-editing-evidence",
+      "artifact": "data/outcomes.json",
+      "expected_sha256": "aaca627e4df181ced100fe5d3fd7e775390abbb48f182131829234ea2323729f",
+      "relationship": "evidence-receipt inventory context",
+      "status": "planned_adapter",
+      "boundary": "receipt logistics only; no biological protocol or intervention"
+    },
+    {
+      "project": "bioprinting-workbench",
+      "artifact": "tests/fixtures/oxygen-handoff/example-input.json",
+      "expected_sha256": "91b7634d48ef27c5f6edc6d6d84ee83176c112c6eb624931dd72811580423dea",
+      "relationship": "synthetic handoff identity for lab logistics",
+      "status": "planned_adapter",
+      "boundary": "inert simulation and receipt custody only"
+    },
+    {
+      "project": "regen-workbench",
+      "artifact": "studies/independent-unit-coverage-2026-11-29/domain-rollup.json",
+      "expected_sha256": "0373c0861d8019452e34b9c729861c8a0cf29452aaf8359279b133a2dbc26b1d",
+      "relationship": "Research Desk provenance receipt context",
+      "status": "planned_adapter",
+      "boundary": "evidence handling only; scientific review remains separate"
+    },
+    {
+      "project": "organoid-oxygen-lab",
+      "artifact": "examples/bioprint-handoff/bioprint-slab-handoff.json",
+      "expected_sha256": "ed74a28a42374f21110409dbcb07eafc1d1a3ff0161f8605f12506f18e8e454d",
+      "relationship": "synthetic cross-project handoff receipt",
+      "status": "planned_adapter",
+      "boundary": "software receipt movement only"
+    },
+    {
+      "project": "organoid-phenotyping",
+      "artifact": "src/organoidphenotyping/agreement_receipt.py",
+      "expected_sha256": "a28f9e155dbd8d2a256813c7671ac9b256f139a9767a69ae6c773ac9f9ecacc1",
+      "relationship": "development receipt and frame-custody model",
+      "status": "planned_adapter",
+      "boundary": "development evidence only; no confirmatory or biological claim"
+    },
+    {
+      "project": "iris-color-without-contacts",
+      "artifact": "research/evidence-gap-matrix.md",
+      "expected_sha256": "8ca4c4adc376c886256806d39aa78e94068d2d26353990b5fa484edd8d5ea9d7",
+      "relationship": "research evidence-gap and review context",
+      "status": "planned_adapter",
+      "boundary": "evidence logistics only; no intervention task"
+    },
+    {
+      "project": "aerial-workload-study",
+      "artifact": "examples/survey-evidence.json",
+      "expected_sha256": "e75cb33acd935201ad55d92549a81b07e7c70f14111c198fe1cb1ad7e2efe973",
+      "relationship": "downstream aggregate drone evidence adapter",
+      "status": "evidence_reference",
+      "boundary": "aggregate provenance only; no flight or control authority"
+    },
+    {
+      "project": "portfolio-operations-2026-11-29",
+      "artifact": "evidence/scheduling-sweep.json",
+      "expected_sha256": "7713631cf961e46e3f84dfb4aae886452ce4535a83f316cb5650892dd2ab279a",
+      "relationship": "verified farm-energy, course-booking and storyboard scheduling result",
+      "status": "active_input",
+      "boundary": "synthetic 30-minute and 2 kW assumptions; no physical capability evidence"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "schema": "humanoid-robotics/task-rehearsal/1",
+  "task_id": "earth-farm-inert-tote-handoff",
+  "scope": "simulation_only",
+  "robot": {
+    "id": "pocket-pal"
+  },
+  "object": {
+    "id": "farm-tote-label",
+    "source_name": "farm_tote_label",
+    "description": "Inert tagged tote used for a symbolic custody rehearsal",
+    "inert": true
+  },
+  "environment": {
+    "site": "synthetic-earth-farm",
+    "zone": "C"
+  },
+  "booking": {
+    "start_minute": 660,
+    "scenario": "one_surplus_interval"
+  },
+  "evidence": {
+    "robot_profile": {
+      "project": "humanoid-robotics",
+      "artifact": "robots/pocket-pal/profile.json",
+      "sha256": "1a14fce5c086627c3e0df86cfd4e5cc1801b071b7c6e7cc230cc8fc80ae3030d"
+    },
+    "scheduling_sweep": {
+      "project": "portfolio-operations-2026-11-29",
+      "artifact": "evidence/scheduling-sweep.json",
+      "sha256": "7713631cf961e46e3f84dfb4aae886452ce4535a83f316cb5650892dd2ab279a"
+    },
+    "storyboard": {
+      "project": "machine-cad-agent",
+      "artifact": "examples/field-inventory-handoff.json",
+      "sha256": "828b2733913e262f2994d97b2a70a675db85068d73533fc805cfb7b746fc0336"
+    },
+    "course_schedule": {
+      "project": "uniStemCourseSimulators",
+      "artifact": "content/courses/robotics/labs/humanoid-workspace.csv",
+      "sha256": "e0349973267b5f41c481525ddca15c889ddc170ff7e5e64e5733ea72c0a7a5af"
+    }
+  }
+}
+

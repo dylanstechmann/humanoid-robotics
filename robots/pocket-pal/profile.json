@@ -1,0 +1,21 @@
+{
+  "schema": "humanoid-robotics/robot-profile/1",
+  "id": "pocket-pal",
+  "name": "Pocket Pal",
+  "stage": "digital_concept",
+  "source_project": "machine-cad-agent",
+  "source_config": "configs/pocket_pal.json",
+  "role_classes": [
+    "inert-lab-handoff",
+    "tagged-field-inventory",
+    "shared-workspace-rehearsal"
+  ],
+  "evidence": {
+    "whole_body_simulation": "missing",
+    "balance_and_contact": "missing",
+    "measured_stopping": "missing",
+    "protective_functions": "missing",
+    "manufacturing_release": "missing"
+  }
+}
+
