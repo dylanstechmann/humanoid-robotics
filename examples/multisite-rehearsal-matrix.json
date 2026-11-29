@@ -1,0 +1,45 @@
+{
+  "schema": "humanoid-robotics/multisite-rehearsal/1",
+  "matrix_id": "pocket-pal-earth-moon-mars-bunker01-matrix",
+  "scope": "simulation_only",
+  "robot": {
+    "id": "pocket-pal"
+  },
+  "evidence": {
+    "robot_profile": {
+      "project": "humanoid-robotics",
+      "artifact": "robots/pocket-pal/profile.json",
+      "sha256": "1a14fce5c086627c3e0df86cfd4e5cc1801b071b7c6e7cc230cc8fc80ae3030d"
+    },
+    "florida_scenario": {
+      "project": "rural-florida-agriculture",
+      "artifact": "config/florida-elevated-humid-storm.json",
+      "sha256": "f618d06f130c80cc2fb6ac6c2b030e44db43638f13c6240e56da19a1f73508ee"
+    },
+    "florida_yard_schedule": {
+      "project": "rural-florida-agriculture",
+      "artifact": "config/yard-schedule-example.json",
+      "sha256": "3b18d6f02ec45c535ce85f0fc7e872a9446ed20c96039746a1b19b2a357cf27e"
+    },
+    "habitat_shared_bus": {
+      "project": "habitat-resource-sandbox",
+      "artifact": "examples/site-boundary-shared-bus.json",
+      "sha256": "2da9db5af4c46959ba05f8ff7622b823f73bed00f81a87d8ab5d1251faea5400"
+    },
+    "spaceship_boundary": {
+      "project": "habitat-resource-sandbox",
+      "artifact": "examples/spaceship-concept-boundary.json",
+      "sha256": "5ffe222f2f3343e3e4473f19df1f0007c89e319fa5b9a50ce6b675526c5e7cbb"
+    },
+    "bunker_robot_interfaces": {
+      "project": "open-construction-equipment",
+      "artifact": "projects/bunker01/construction/robot-interface-register.csv",
+      "sha256": "22d20f8bfe923ed99a70dcd3cbba41ce816b03755a33f003ff9db7ebd98c65d4"
+    },
+    "bunker_quality_gates": {
+      "project": "open-construction-equipment",
+      "artifact": "projects/bunker01/construction/quality-gates.csv",
+      "sha256": "d74176e2b6d8572a4263d1823bcd95c182125e44224470a72f21f6dcdfcdc485"
+    }
+  }
+}

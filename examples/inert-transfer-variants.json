@@ -1,0 +1,39 @@
+{
+  "schema": "humanoid-robotics/variant-comparison-rehearsal/1",
+  "comparison_id": "pocket-pal-inert-transfer-variants",
+  "scope": "simulation_only",
+  "robot": {
+    "id": "pocket-pal"
+  },
+  "objects": [
+    {
+      "id": "farm-tote-label",
+      "source_name": "farm_tote_label",
+      "description": "Inert tagged farm tote label transferred across mock bench",
+      "inert": true
+    },
+    {
+      "id": "inert-lab-carrier",
+      "source_name": "inert_lab_carrier",
+      "description": "Inert nominal lab carrier transferred to staging pad",
+      "inert": true
+    }
+  ],
+  "evidence": {
+    "robot_profile": {
+      "project": "humanoid-robotics",
+      "artifact": "robots/pocket-pal/profile.json",
+      "sha256": "1a14fce5c086627c3e0df86cfd4e5cc1801b071b7c6e7cc230cc8fc80ae3030d"
+    },
+    "variant_comparison": {
+      "project": "machine-cad-agent",
+      "artifact": "examples/variant-comparison-inert-transfer.json",
+      "sha256": "c35a2f2e17d88de70e847a3f8e0b1ba78f269a9763ab6200eed0a42f91f96337"
+    },
+    "course_schedule": {
+      "project": "uniStemCourseSimulators",
+      "artifact": "content/courses/robotics/labs/humanoid-workspace.csv",
+      "sha256": "e0349973267b5f41c481525ddca15c889ddc170ff7e5e64e5733ea72c0a7a5af"
+    }
+  }
+}

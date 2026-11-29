@@ -1,0 +1,157 @@
+{
+  "schema": "humanoid-robotics/portfolio-links/1",
+  "links": [
+    {
+      "project": "machine-cad-agent",
+      "artifact": "examples/variant-comparison-inert-transfer.json",
+      "expected_sha256": "c35a2f2e17d88de70e847a3f8e0b1ba78f269a9763ab6200eed0a42f91f96337",
+      "relationship": "comparative manual, fixed-arm, and humanoid inert transfer concept fixture",
+      "status": "active_input",
+      "boundary": "symbolic concept comparison with checked_poses == 0; CAD remains owned by Machine CAD Agent"
+    },
+    {
+      "project": "machine-cad-agent",
+      "artifact": "configs/hardware_reference.json",
+      "expected_sha256": "531ed0c63f7e2f8185f4e4377c10a43ec9e86670d1d0763c5167df54252e89d4",
+      "relationship": "unmeasured owned-hardware reference inputs for Stage 2-3 readiness gating",
+      "status": "active_input",
+      "boundary": "null entries remain unmeasured; manufacturing_release stays false"
+    },
+    {
+      "project": "open-construction-equipment",
+      "artifact": "examples/operations/synthetic-operating-handoff.json",
+      "expected_sha256": "4997150c687adcb027ec4872eb2a6541ca383ab0af473c7e6c2c8766c70dc538",
+      "relationship": "recurring outdoor operating duty-cycle ledger separated from one-time construction",
+      "status": "active_input",
+      "boundary": "synthetic assumptions only; construction and physical operation remain unauthorized"
+    },
+    {
+      "project": "open-construction-equipment",
+      "artifact": "projects/bunker01/construction/quality-gates.csv",
+      "expected_sha256": "d74176e2b6d8572a4263d1823bcd95c182125e44224470a72f21f6dcdfcdc485",
+      "relationship": "BUNKER-01 BG-001..BG-015 human acceptance gates for site readiness tracking",
+      "status": "active_input",
+      "boundary": "unresolved human and AHJ gates remain owned by Open Construction Equipment"
+    },
+    {
+      "project": "rural-florida-agriculture",
+      "artifact": "config/florida-elevated-humid-storm.json",
+      "expected_sha256": "f618d06f130c80cc2fb6ac6c2b030e44db43638f13c6240e56da19a1f73508ee",
+      "relationship": "elevated rural Florida humid storm and solar-surplus scenario",
+      "status": "active_input",
+      "boundary": "above-ground synthetic fixture only; no below-grade rooms or measured field performance"
+    },
+    {
+      "project": "rural-florida-agriculture",
+      "artifact": "config/yard-schedule-example.json",
+      "expected_sha256": "3b18d6f02ec45c535ce85f0fc7e872a9446ed20c96039746a1b19b2a357cf27e",
+      "relationship": "multi-task dry-yard schedule coordinating BF-001 and pocket-pal against curtailed solar",
+      "status": "active_input",
+      "boundary": "simulation-only dry-yard scheduling without physical authorization"
+    },
+    {
+      "project": "habitat-resource-sandbox",
+      "artifact": "examples/site-boundary-shared-bus.json",
+      "expected_sha256": "2da9db5af4c46959ba05f8ff7622b823f73bed00f81a87d8ab5d1251faea5400",
+      "relationship": "Earth, Moon lunar-night, and Mars dust-storm shared-bus profiles",
+      "status": "active_input",
+      "boundary": "resource boundary simulation only; does not establish habitability or hardware qualification"
+    },
+    {
+      "project": "habitat-resource-sandbox",
+      "artifact": "examples/spaceship-concept-boundary.json",
+      "expected_sha256": "5ffe222f2f3343e3e4473f19df1f0007c89e319fa5b9a50ce6b675526c5e7cbb",
+      "relationship": "explicitly deferred deep-space habitat scope declaration",
+      "status": "active_input",
+      "boundary": "spaceship variant remains deferred_not_eligible until spacecraft physical ledgers exist"
+    },
+    {
+      "project": "follow-me-drone-agent",
+      "artifact": "examples/bunker-corridor-gap-survey.gpx",
+      "expected_sha256": "38bec89d264d36180ea3067aaddb239a21b987b524ddab63e21f47639e464349",
+      "relationship": "synthetic bunker-corridor aerial survey replay fixture",
+      "status": "evidence_reference",
+      "boundary": "aggregate synthetic survey replay only; no flight or ground-robot control authority"
+    },
+    {
+      "project": "follow-me-drone-agent",
+      "artifact": "examples/farm-screenhouse-yard-survey.gpx",
+      "expected_sha256": "415faa47dbf071d0906162b371756a788a6cb5005d25718c7cd5ac53b5e3bc3a",
+      "relationship": "synthetic farm screenhouse yard aerial survey replay fixture",
+      "status": "evidence_reference",
+      "boundary": "aggregate synthetic survey replay only; no flight or ground-robot control authority"
+    },
+    {
+      "project": "aerial-workload-study",
+      "artifact": "domain_survey_evidence.py",
+      "expected_sha256": "3455901ce46c5ce000e9cb6df2e8dd669b14541490e90d5c2fedb5e0f05ff396",
+      "relationship": "cross-domain aerial provenance emitter for OCE, agriculture-yard, and humanoid-workspace",
+      "status": "evidence_reference",
+      "boundary": "provenance packaging only; no operational control or gate resolution"
+    },
+    {
+      "project": "artificial-womb-models",
+      "artifact": "examples/habitat_multichannel_stress_fixture.json",
+      "expected_sha256": "6c47262b749403350e6f0891aef72dd14affeb2b4b8574120ee7fac0fec572d2",
+      "relationship": "multi-channel habitat-support stress fixture context",
+      "status": "evidence_reference",
+      "boundary": "simulated facilities-support receipt reference only; no biological or clinical claim"
+    },
+    {
+      "project": "base-editing-evidence",
+      "artifact": "data/plant_addendum.json",
+      "expected_sha256": "bffc1c0e10a1daa4ee3d374d4dacef9c87bcde2fa93da81ac6663b0994917880",
+      "relationship": "additive plant errata and agricultural boundary metadata for desk receipts",
+      "status": "evidence_reference",
+      "boundary": "inert receipt logistics only; no guide design, biological protocol, or efficacy claim"
+    },
+    {
+      "project": "bioprinting-workbench",
+      "artifact": "src/custody-receipt.js",
+      "expected_sha256": "4d82f1ad11629bc7b6f79a813846122f3406dfd8b81e2d730ee707db6db0c002",
+      "relationship": "deterministic inert custody receipt producer for lab-logistics handoffs",
+      "status": "evidence_reference",
+      "boundary": "inert simulation-record custody only; no biological material or robot actuation authority"
+    },
+    {
+      "project": "organoid-oxygen-lab",
+      "artifact": "src/oxygenlab/phenotyping_intake.py",
+      "expected_sha256": "d0370b55fa2f216f2ead8011e068ac15bf59cc4eeeb83b02bc80f2532f217223",
+      "relationship": "size-interval sensitivity intake contract from organoid-phenotyping",
+      "status": "evidence_reference",
+      "boundary": "software sensitivity-handoff receipt reference only; no biological viability claim"
+    },
+    {
+      "project": "organoid-phenotyping",
+      "artifact": "src/organoidphenotyping/oxygen_size_export.py",
+      "expected_sha256": "cd82fe18933a8ab249d9c1224f88d380c3a9639fd8335f60a62243b191ab19ed",
+      "relationship": "development-only size-interval handoff receipt producer",
+      "status": "evidence_reference",
+      "boundary": "development-only receipt provenance; held-out groups excluded and no biological claim"
+    },
+    {
+      "project": "iris-color-without-contacts",
+      "artifact": "analysis/strata-reporting-fixture.json",
+      "expected_sha256": "c4571e17852ba2775b478118ab6b42440d6c17e6c7a6cf7e5e3e01a59e2aa974",
+      "relationship": "per-scenario descriptive reporting fixture linked into desk provenance receipts",
+      "status": "evidence_reference",
+      "boundary": "inert barcode and evidence logistics only; isotope readout mandatory and no intervention"
+    },
+    {
+      "project": "regen-workbench",
+      "artifact": "studies/independent-unit-coverage-2026-11-29/domain-rollup.json",
+      "expected_sha256": "0373c0861d8019452e34b9c729861c8a0cf29452aaf8359279b133a2dbc26b1d",
+      "relationship": "Research Desk provenance receipt rollup consumer context",
+      "status": "evidence_reference",
+      "boundary": "evidence provenance handling only; scientific review remains separate"
+    },
+    {
+      "project": "uniStemCourseSimulators",
+      "artifact": "content/courses/agriculture-construction-habitats/labs/sustainability-replay.md",
+      "expected_sha256": "e11917e856a99719e1bca294954dac8f1cc3d11cc2e1af4c1676ffaa4f39e55e",
+      "relationship": "formative sustainability replay lab linking storage-vs-generation dispatch and multi-domain fixtures",
+      "status": "evidence_reference",
+      "boundary": "formative teaching material only; does not qualify hardware or operations"
+    }
+  ]
+}

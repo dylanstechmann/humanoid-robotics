@@ -1,0 +1,30 @@
+{
+  "schema": "humanoid-robotics/readiness-check/1",
+  "check_id": "pocket-pal-stage-0-to-4-readiness",
+  "scope": "simulation_only",
+  "robot": {
+    "id": "pocket-pal"
+  },
+  "evidence": {
+    "robot_profile": {
+      "project": "humanoid-robotics",
+      "artifact": "robots/pocket-pal/profile.json",
+      "sha256": "1a14fce5c086627c3e0df86cfd4e5cc1801b071b7c6e7cc230cc8fc80ae3030d"
+    },
+    "pocket_pal_config": {
+      "project": "machine-cad-agent",
+      "artifact": "configs/pocket_pal.json",
+      "sha256": "9823e7208c01e831d9792b1005614dce90d960b28d7627dd8aad990602d3aeeb"
+    },
+    "hardware_reference": {
+      "project": "machine-cad-agent",
+      "artifact": "configs/hardware_reference.json",
+      "sha256": "531ed0c63f7e2f8185f4e4377c10a43ec9e86670d1d0763c5167df54252e89d4"
+    },
+    "bunker_quality_gates": {
+      "project": "open-construction-equipment",
+      "artifact": "projects/bunker01/construction/quality-gates.csv",
+      "sha256": "d74176e2b6d8572a4263d1823bcd95c182125e44224470a72f21f6dcdfcdc485"
+    }
+  }
+}
