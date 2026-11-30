@@ -5,9 +5,12 @@ import json
 from pathlib import Path
 
 from .custody import audit_custody
+from .fleet import audit_fleet
 from .links import audit_links
 from .multisite import audit_multisite
 from .readiness import audit_readiness
+from .reserve_margin import audit_reserve_margin
+from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
 from .variants import audit_variants
 
@@ -46,6 +49,18 @@ def main(argv=None):
     custody = commands.add_parser("audit-custody", help="audit a research-side receipt strictly as an inert logistics record")
     custody.add_argument("receipt", type=Path)
 
+    sweep = commands.add_parser("audit-sweep", help="audit a symbolic inert-transfer sweep report against pinned CAD fixtures")
+    sweep.add_argument("contract", type=Path)
+    sweep.add_argument("--workspace", type=Path, required=True)
+
+    fleet = commands.add_parser("audit-fleet", help="audit aggregate synthetic fleet coverage against the pinned survey fixtures")
+    fleet.add_argument("manifest", type=Path)
+    fleet.add_argument("--workspace", type=Path, required=True)
+
+    reserve = commands.add_parser("audit-reserve-margin", help="audit a synthetic habitat reserve-margin export as descriptive bookkeeping")
+    reserve.add_argument("document", type=Path)
+    reserve.add_argument("--workspace", type=Path, required=True)
+
     args = parser.parse_args(argv)
     try:
         if args.command == "audit-task":
@@ -60,13 +75,20 @@ def main(argv=None):
             result = audit_readiness(_read(args.manifest), args.workspace)
         elif args.command == "audit-custody":
             result = audit_custody(_read(args.receipt), source_path=args.receipt)
+        elif args.command == "audit-sweep":
+            result = audit_sweep(_read(args.contract), args.workspace)
+        elif args.command == "audit-fleet":
+            result = audit_fleet(_read(args.manifest), args.workspace)
+        elif args.command == "audit-reserve-margin":
+            result = audit_reserve_margin(_read(args.document), args.workspace)
         else:
             raise TaskContractError(f"unknown command: {args.command}")
     except TaskContractError as error:
         parser.exit(2, f"humanoid robotics audit failed: {error}\n")
 
     print(json.dumps(result, indent=2, allow_nan=False))
-    if args.command in ("audit-task", "audit-variants", "audit-multisite", "audit-readiness", "audit-custody"):
+    if args.command in ("audit-task", "audit-variants", "audit-multisite", "audit-readiness",
+                        "audit-custody", "audit-sweep", "audit-fleet", "audit-reserve-margin"):
         if result["status"] == "blocked":
             raise SystemExit(1)
     if args.command == "audit-links" and not result["active_inputs_compatible"]:

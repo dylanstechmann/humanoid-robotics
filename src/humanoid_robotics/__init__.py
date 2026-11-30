@@ -1,18 +1,24 @@
 """Humanoid task-contract and evidence utilities."""
 
 from .custody import audit_custody
+from .fleet import audit_fleet
 from .links import audit_links
 from .multisite import audit_multisite
 from .readiness import audit_readiness
+from .reserve_margin import audit_reserve_margin
+from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
 from .variants import audit_variants
 
 __all__ = [
     "TaskContractError",
     "audit_custody",
+    "audit_fleet",
     "audit_links",
     "audit_multisite",
     "audit_readiness",
+    "audit_reserve_margin",
+    "audit_sweep",
     "audit_task",
     "audit_variants",
 ]

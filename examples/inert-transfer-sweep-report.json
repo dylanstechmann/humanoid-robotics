@@ -1,0 +1,363 @@
+{
+  "cells": [
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 14.0,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 14.25,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 14.5,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 14.75,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 15.0,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 15.25,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 15.5,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 15.75,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 16.0,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 16.25,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 16.5,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 16.75,
+      "symbolic_energy_kwh": 0.0,
+      "variant_id": "manual_fixture"
+    },
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 18.533333,
+      "symbolic_energy_kwh": 0.336667,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 19.2,
+      "symbolic_energy_kwh": 0.35,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 19.866667,
+      "symbolic_energy_kwh": 0.363333,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 19.333333,
+      "symbolic_energy_kwh": 0.386667,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 20.0,
+      "symbolic_energy_kwh": 0.4,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 20.666667,
+      "symbolic_energy_kwh": 0.413333,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 20.133333,
+      "symbolic_energy_kwh": 0.436667,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 20.8,
+      "symbolic_energy_kwh": 0.45,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 21.466667,
+      "symbolic_energy_kwh": 0.463333,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 20.933333,
+      "symbolic_energy_kwh": 0.486667,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 21.6,
+      "symbolic_energy_kwh": 0.5,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 22.266667,
+      "symbolic_energy_kwh": 0.513333,
+      "variant_id": "stationary_arm"
+    },
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 27.25,
+      "symbolic_energy_kwh": 0.85,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 29.25,
+      "symbolic_energy_kwh": 0.9,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 2.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 31.25,
+      "symbolic_energy_kwh": 0.95,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 28.0,
+      "symbolic_energy_kwh": 0.95,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 30.0,
+      "symbolic_energy_kwh": 1.0,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 4.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 32.0,
+      "symbolic_energy_kwh": 1.05,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 28.75,
+      "symbolic_energy_kwh": 1.05,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 30.75,
+      "symbolic_energy_kwh": 1.1,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 6.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 32.75,
+      "symbolic_energy_kwh": 1.15,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.4,
+      "symbolic_duration_minutes": 29.5,
+      "symbolic_energy_kwh": 1.15,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.6,
+      "symbolic_duration_minutes": 31.5,
+      "symbolic_energy_kwh": 1.2,
+      "variant_id": "pocket_pal_humanoid"
+    },
+    {
+      "payload_kg": 8.0,
+      "reach_m": 0.8,
+      "symbolic_duration_minutes": 33.5,
+      "symbolic_energy_kwh": 1.25,
+      "variant_id": "pocket_pal_humanoid"
+    }
+  ],
+  "checked_poses": 0,
+  "concept_only": true,
+  "evidence": "synthetic symbolic bookkeeping only",
+  "grid": {
+    "grid_cells": 12,
+    "payload_kg": [
+      2.0,
+      4.0,
+      6.0,
+      8.0
+    ],
+    "reach_m": [
+      0.4,
+      0.6,
+      0.8
+    ]
+  },
+  "manufacturing_release": false,
+  "measured_capability": false,
+  "physical_operation_authorized": false,
+  "physics_validated": false,
+  "row_count": 36,
+  "schema": "pocket-pal-inert-transfer-sweep/1",
+  "shared_task_id": "inert-carrier-variant-comparison",
+  "source_pins": {
+    "sweep_fixture": {
+      "artifact": "examples/inert-transfer-sweep.json",
+      "bytes": 3299,
+      "sha256": "f34988fae862b22122ed1c80ba0e243bd6936027d5f8ad05295769f6969830ed"
+    },
+    "variant_comparison_fixture": {
+      "artifact": "examples/variant-comparison-inert-transfer.json",
+      "bytes": 6708,
+      "sha256": "c35a2f2e17d88de70e847a3f8e0b1ba78f269a9763ab6200eed0a42f91f96337"
+    }
+  },
+  "symbolic_model": {
+    "duration_formula": "symbolic_duration_minutes = baseline_duration_minutes * (1 + duration_mass_gain * (payload_kg / reference_payload_kg - 1) + duration_reach_gain * (reach_m / reference_reach_m - 1))",
+    "energy_formula": "symbolic_energy_kwh = baseline_energy_kwh * (1 + energy_mass_gain * (payload_kg / reference_payload_kg - 1) + energy_reach_gain * (reach_m / reference_reach_m - 1))",
+    "note": "Baseline duration and energy are the synthetic assumptions declared by examples/variant-comparison-inert-transfer.json and are re-validated through scripts/audit_handoffs.py audit_variant_comparison; the sweep refuses to run if they diverge. Gains are unitless synthetic placeholders, not measured performance. At the reference point the sweep reproduces the declared baselines exactly.",
+    "reference": {
+      "payload_kg": 4.0,
+      "reach_m": 0.6
+    },
+    "rounding": "symbolic outputs are rounded to 6 decimal places for presentation only"
+  },
+  "symbolic_model_only": true,
+  "variant_count": 3,
+  "variants": [
+    {
+      "baseline_duration_minutes": 15.0,
+      "baseline_energy_kwh": 0.0,
+      "cell_count": 12,
+      "duration_mass_gain": 0.1,
+      "duration_reach_gain": 0.05,
+      "energy_mass_gain": 0.0,
+      "energy_reach_gain": 0.0,
+      "morphology": "manual_fixture",
+      "symbolic_duration_minutes": {
+        "max": 16.75,
+        "min": 14.0
+      },
+      "symbolic_energy_kwh": {
+        "max": 0.0,
+        "min": 0.0
+      },
+      "variant_id": "manual_fixture"
+    },
+    {
+      "baseline_duration_minutes": 20.0,
+      "baseline_energy_kwh": 0.4,
+      "cell_count": 12,
+      "duration_mass_gain": 0.08,
+      "duration_reach_gain": 0.1,
+      "energy_mass_gain": 0.25,
+      "energy_reach_gain": 0.1,
+      "morphology": "fixed_arm",
+      "symbolic_duration_minutes": {
+        "max": 22.266667,
+        "min": 18.533333
+      },
+      "symbolic_energy_kwh": {
+        "max": 0.513333,
+        "min": 0.336667
+      },
+      "variant_id": "stationary_arm"
+    },
+    {
+      "baseline_duration_minutes": 30.0,
+      "baseline_energy_kwh": 1.0,
+      "cell_count": 12,
+      "duration_mass_gain": 0.05,
+      "duration_reach_gain": 0.2,
+      "energy_mass_gain": 0.2,
+      "energy_reach_gain": 0.15,
+      "morphology": "humanoid",
+      "symbolic_duration_minutes": {
+        "max": 33.5,
+        "min": 27.25
+      },
+      "symbolic_energy_kwh": {
+        "max": 1.25,
+        "min": 0.85
+      },
+      "variant_id": "pocket_pal_humanoid"
+    }
+  ]
+}

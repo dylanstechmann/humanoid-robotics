@@ -1,0 +1,193 @@
+{
+  "days": 6,
+  "duration_hours": 144,
+  "habitability_assessed": false,
+  "physical_operation_authorized": false,
+  "schema": "synthetic-habitat-reserve-margin/1",
+  "scope": {
+    "note": "Descriptive reserve-margin bookkeeping derived from the synthetic site comparison and its opt-in shared-bus replays; not a habitat, life-support, reliability or occupancy analysis, and no physical operation is authorized.",
+    "status": "synthetic_reserve_margin_export"
+  },
+  "shared_bus_profile_sha256": "5412aac9fedc4b71991120bedb24464ecb49675bcea24f531e96b9506542cfbf",
+  "sites": [
+    {
+      "autonomy": {
+        "first_shortfall_hour": null,
+        "unmet": {
+          "energy_kwh": 0.0,
+          "food_kg": 0.0,
+          "water_l": 0.0
+        }
+      },
+      "occupancy": {
+        "first_co2_ceiling_crossing_hour": null,
+        "first_o2_floor_crossing_hour": null,
+        "first_service_loss_hour": {
+          "rejection": 36.0,
+          "scrubber": null,
+          "treatment": 72.0
+        },
+        "first_thermal_ceiling_crossing_hour": 48.0,
+        "first_thermal_floor_crossing_hour": null
+      },
+      "power_coupled": {
+        "air": {
+          "first_co2_crossing_hour": null,
+          "first_o2_crossing_hour": null,
+          "max_co2_kg": 0.0,
+          "unscrubbed_co2_kg_from_power": 0.0
+        },
+        "food": {
+          "final_stock_kg": 0.0,
+          "first_shortfall_hour": 48.0,
+          "unmet_kg": 8.0
+        },
+        "thermal": {
+          "first_temp_crossing_hour": 48.0,
+          "max_temp_c": 51.25,
+          "min_temp_c": 20.05,
+          "unrejected_heat_kwh_from_power": 0.0
+        },
+        "water": {
+          "final_stock_l": 0.0,
+          "first_shortfall_hour": 24.0,
+          "unmet_l": 187.92000000000002
+        }
+      },
+      "scenario": "earth-humid-heatwave",
+      "shared_bus": {
+        "first_unserved_hour": 12.0,
+        "minimum_storage_end_kwh": 0.0,
+        "minimum_storage_start_hour": 12.0,
+        "served_fraction": 0.7348438456827925,
+        "spare_deliveries_enabled": false,
+        "storage_capacity_kwh": 72.0,
+        "storage_headroom_at_worst_interval_kwh": 33.81000000000001,
+        "storage_overflow_kwh": 0.0,
+        "unserved_kwh": 240.31500000000003,
+        "worst_interval_start_hour": 0.0
+      },
+      "shortfall_ratio": 0.0
+    },
+    {
+      "autonomy": {
+        "first_shortfall_hour": 12.0,
+        "unmet": {
+          "energy_kwh": 540.0,
+          "food_kg": 14.5,
+          "water_l": 210.0
+        }
+      },
+      "occupancy": {
+        "first_co2_ceiling_crossing_hour": 36.0,
+        "first_o2_floor_crossing_hour": null,
+        "first_service_loss_hour": {
+          "rejection": 24.0,
+          "scrubber": null,
+          "treatment": 60.0
+        },
+        "first_thermal_ceiling_crossing_hour": 36.0,
+        "first_thermal_floor_crossing_hour": null
+      },
+      "power_coupled": {
+        "air": {
+          "first_co2_crossing_hour": 36.0,
+          "first_o2_crossing_hour": null,
+          "max_co2_kg": 9.619999999999997,
+          "unscrubbed_co2_kg_from_power": 0.0
+        },
+        "food": {
+          "final_stock_kg": 0.0,
+          "first_shortfall_hour": 24.0,
+          "unmet_kg": 14.5
+        },
+        "thermal": {
+          "first_temp_crossing_hour": 36.0,
+          "max_temp_c": 44.75,
+          "min_temp_c": 21.75,
+          "unrejected_heat_kwh_from_power": 0.0
+        },
+        "water": {
+          "final_stock_l": 0.0,
+          "first_shortfall_hour": 12.0,
+          "unmet_l": 243.0
+        }
+      },
+      "scenario": "mars-dust-storm-sequel",
+      "shared_bus": {
+        "first_unserved_hour": 12.0,
+        "minimum_storage_end_kwh": 0.0,
+        "minimum_storage_start_hour": 12.0,
+        "served_fraction": 0.34185547514274284,
+        "spare_deliveries_enabled": false,
+        "storage_capacity_kwh": 72.0,
+        "storage_headroom_at_worst_interval_kwh": 44.68,
+        "storage_overflow_kwh": 0.0,
+        "unserved_kwh": 542.91,
+        "worst_interval_start_hour": 0.0
+      },
+      "shortfall_ratio": 1.0
+    },
+    {
+      "autonomy": {
+        "first_shortfall_hour": 12.0,
+        "unmet": {
+          "energy_kwh": 504.0,
+          "food_kg": 8.5,
+          "water_l": 210.0
+        }
+      },
+      "occupancy": {
+        "first_co2_ceiling_crossing_hour": 24.0,
+        "first_o2_floor_crossing_hour": 132.0,
+        "first_service_loss_hour": {
+          "rejection": null,
+          "scrubber": null,
+          "treatment": 24.0
+        },
+        "first_thermal_ceiling_crossing_hour": 72.0,
+        "first_thermal_floor_crossing_hour": null
+      },
+      "power_coupled": {
+        "air": {
+          "first_co2_crossing_hour": null,
+          "first_o2_crossing_hour": 132.0,
+          "max_co2_kg": 0.0,
+          "unscrubbed_co2_kg_from_power": 0.0
+        },
+        "food": {
+          "final_stock_kg": 0.0,
+          "first_shortfall_hour": 36.0,
+          "unmet_kg": 9.0
+        },
+        "thermal": {
+          "first_temp_crossing_hour": 24.0,
+          "max_temp_c": 46.59999999999998,
+          "min_temp_c": 21.799999999999997,
+          "unrejected_heat_kwh_from_power": 31.999999999999996
+        },
+        "water": {
+          "final_stock_l": 0.0,
+          "first_shortfall_hour": 12.0,
+          "unmet_l": 264.0
+        }
+      },
+      "scenario": "moon-extended-night",
+      "shared_bus": {
+        "first_unserved_hour": 0.0,
+        "minimum_storage_end_kwh": 0.0,
+        "minimum_storage_start_hour": 0.0,
+        "served_fraction": 0.06551632933845493,
+        "spare_deliveries_enabled": false,
+        "storage_capacity_kwh": 72.0,
+        "storage_headroom_at_worst_interval_kwh": 72.0,
+        "storage_overflow_kwh": 0.0,
+        "unserved_kwh": 770.2220000000001,
+        "worst_interval_start_hour": 0.0
+      },
+      "shortfall_ratio": 1.0
+    }
+  ],
+  "source_schema": "synthetic-habitat-site-comparison/1",
+  "sustainability": "not_assessed"
+}

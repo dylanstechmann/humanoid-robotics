@@ -1,0 +1,157 @@
+{
+  "schema": "humanoid-robotics/portfolio-links/1",
+  "links": [
+    {
+      "project": "machine-cad-agent",
+      "artifact": "scripts/sweep_inert_transfer.py",
+      "expected_sha256": "33626ad14be8835d0f227bd25f940e9ed0ab9ed0b3f51c0c81f013eb58ded7e3",
+      "relationship": "deterministic symbolic inert-transfer sweep producer over the pinned variant comparison",
+      "status": "evidence_reference",
+      "boundary": "symbolic grid bookkeeping with checked_poses == 0; no physics validation or manufacturing release"
+    },
+    {
+      "project": "machine-cad-agent",
+      "artifact": "examples/inert-transfer-sweep.json",
+      "expected_sha256": "f34988fae862b22122ed1c80ba0e243bd6936027d5f8ad05295769f6969830ed",
+      "relationship": "inert-transfer sweep concept fixture re-verified through the generated report's source pins",
+      "status": "active_input",
+      "boundary": "concept-only fixture; duration and energy gains remain invented unitless placeholders"
+    },
+    {
+      "project": "follow-me-drone-agent",
+      "artifact": "src/follow_me/fleet_survey.py",
+      "expected_sha256": "ee43db5108fc8796b0c372003f0fa67d69d1b35b9d990d0f735f919b35ae1ecc",
+      "relationship": "aggregate synthetic fleet coverage module over the three pinned survey fixtures",
+      "status": "evidence_reference",
+      "boundary": "aggregate replay only; never controls a vehicle or resolves a human gate"
+    },
+    {
+      "project": "bioprinting-workbench",
+      "artifact": "src/custody-chain.js",
+      "expected_sha256": "4e8d6e196cadce153000fb39a6b3e79bc4c97a29d419e68ca90e3e024dd33d0e",
+      "relationship": "ordered hash-linked inert custody chain producer over inert custody receipts",
+      "status": "evidence_reference",
+      "boundary": "inert simulation-record custody only; no biological material or robot actuation authority"
+    },
+    {
+      "project": "aerial-workload-study",
+      "artifact": "review_decision.py",
+      "expected_sha256": "eb3f316595886d786b7194241051a8cd7715a79fbc4ef2a0ac4d15abed6967a5",
+      "relationship": "synthetic simulation-only review decision producer for queued aerial jobs",
+      "status": "active_input",
+      "boundary": "decisions stay bookkeeping; human review remains required and unconfirmed surveys stay unconfirmed"
+    },
+    {
+      "project": "aerial-workload-study",
+      "artifact": "batch_domain_rollup.py",
+      "expected_sha256": "0ef4aef4a57f4595574a909572ae11377c13d2ca4a80c3b1197867c266806ae9",
+      "relationship": "aggregate synthetic domain provenance rollup consumer context",
+      "status": "evidence_reference",
+      "boundary": "provenance aggregation only; no gate resolution or pooling into confirmations"
+    },
+    {
+      "project": "habitat-resource-sandbox",
+      "artifact": "site_comparison.py",
+      "expected_sha256": "bc8779feae02c46f0cf53d6d164953ddc5a9e1d3d1a46a957daa7e286484de59",
+      "relationship": "synthetic site comparison with opt-in shared-bus replays and reserve-margin export",
+      "status": "active_input",
+      "boundary": "resource boundary simulation only; does not establish habitability or authorize operation"
+    },
+    {
+      "project": "habitat-resource-sandbox",
+      "artifact": "examples/compound-stress/shared-bus-profiles.json",
+      "expected_sha256": "5412aac9fedc4b71991120bedb24464ecb49675bcea24f531e96b9506542cfbf",
+      "relationship": "compound-stress shared-bus profile inputs pinned by the reserve-margin example",
+      "status": "active_input",
+      "boundary": "synthetic profile fixture only; no measured field performance"
+    },
+    {
+      "project": "open-construction-equipment",
+      "artifact": "schemas/operating-cycles.schema.json",
+      "expected_sha256": "a799bb393adf88828618b41af58f42f1c2b2a172ab130e6156050e01b13e3978",
+      "relationship": "recurring operating duty-cycle schema separating operating energy from one-time construction",
+      "status": "evidence_reference",
+      "boundary": "synthetic ledger schema only; construction and physical operation remain unauthorized"
+    },
+    {
+      "project": "rural-florida-agriculture",
+      "artifact": "src/floridafarm/storm_sequence.py",
+      "expected_sha256": "c5756d0b0281fa90639f616328c3cd7a76ed21708cfc1c7d364f2d212c294cf4",
+      "relationship": "elevated humid storm sequence replay module for the rural Florida scenario",
+      "status": "evidence_reference",
+      "boundary": "synthetic scenario replay only; no measured field performance or site approval"
+    },
+    {
+      "project": "artificial-womb-models",
+      "artifact": "src/wombmodels/habitat_duty_sweep.py",
+      "expected_sha256": "b756f14d74c44f0a5fc0813ead2419e9070260b466d3642a37088d45c0c0e8df",
+      "relationship": "habitat duty-cycle sweep module over simulated facilities support",
+      "status": "evidence_reference",
+      "boundary": "simulated facilities-support bookkeeping only; no biological or clinical claim"
+    },
+    {
+      "project": "base-editing-evidence",
+      "artifact": "src/baseevidence/coverage_audit.py",
+      "expected_sha256": "9a0348f43f30ce5cbb62c5b2de85117fe8099247b56e15e2682de6739c826737",
+      "relationship": "deterministic evidence coverage audit module over the evidence inventory",
+      "status": "evidence_reference",
+      "boundary": "evidence inventory bookkeeping only; no guide design or efficacy claim"
+    },
+    {
+      "project": "organoid-oxygen-lab",
+      "artifact": "src/oxygenlab/group_sweep.py",
+      "expected_sha256": "506222e4922633b1da650f535d8961b3192fb6c1ce533f8672d7d83246e3de80",
+      "relationship": "oxygen-lab group sweep module over synthetic group definitions",
+      "status": "evidence_reference",
+      "boundary": "synthetic sensitivity bookkeeping only; no biological viability claim"
+    },
+    {
+      "project": "organoid-phenotyping",
+      "artifact": "src/organoidphenotyping/snapshot_diff.py",
+      "expected_sha256": "f84bcbfbf8d1efdb148af5ceeaccaf07b113d2689f0c0f5c945a9458183019e5",
+      "relationship": "development-only series and per-group snapshot export and diff module",
+      "status": "evidence_reference",
+      "boundary": "development-only receipts with held-out groups excluded; no biological claim"
+    },
+    {
+      "project": "iris-color-without-contacts",
+      "artifact": "analysis/audit_scenario_coverage.py",
+      "expected_sha256": "a13dc8b40275b1d08152f8f188a03171abc699ded53470cb49d39834e0b6f4b5",
+      "relationship": "per-scenario descriptive coverage audit without pooled or interval statistics",
+      "status": "evidence_reference",
+      "boundary": "descriptive per-scenario counts only; isotope readout stays mandatory and no intervention"
+    },
+    {
+      "project": "uniStemCourseSimulators",
+      "artifact": "content/courses/agriculture-construction-habitats/modules/08-recurring-operating-energy-and-one-time-construction-energy.md",
+      "expected_sha256": "54da7b063520bf3c37d85a6b61992c593394024fea69e519995c16b84db9ef9c",
+      "relationship": "formative lesson module separating recurring operating energy from one-time construction energy",
+      "status": "evidence_reference",
+      "boundary": "formative teaching material only; does not qualify hardware or operations"
+    },
+    {
+      "project": "humanoid-robotics",
+      "artifact": "examples/inert-transfer-sweep-report.json",
+      "expected_sha256": "ba6859acc868c61736cf9c160bbda17f5a3864eb9c854ff6f24143d938cb92b4",
+      "relationship": "generated symbolic inert-transfer sweep report pinned by the sweep audit contract",
+      "status": "active_input",
+      "boundary": "generated symbolic bookkeeping only; manufacturing release and physical operation stay false"
+    },
+    {
+      "project": "humanoid-robotics",
+      "artifact": "examples/fleet-coverage-check.json",
+      "expected_sha256": "b31c3f6fa301b90c22d7287e7f7ef8ed54b09cc0103e280abfb6ee494a8e2332",
+      "relationship": "generated aggregate synthetic fleet coverage manifest consumed by audit-fleet",
+      "status": "active_input",
+      "boundary": "aggregate-only synthetic fleet bookkeeping; no flight control or gate resolution"
+    },
+    {
+      "project": "humanoid-robotics",
+      "artifact": "examples/reserve-margin-check.json",
+      "expected_sha256": "14e371a4dd8f85f7ee4a90b8f7b6b6c8b013373d709f77ba240b8a5cd1e96772",
+      "relationship": "generated compound-stress reserve-margin export consumed by audit-reserve-margin",
+      "status": "active_input",
+      "boundary": "descriptive reserve-margin bookkeeping only; habitability and sustainability stay unassessed"
+    }
+  ]
+}

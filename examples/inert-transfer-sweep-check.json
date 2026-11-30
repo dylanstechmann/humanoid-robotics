@@ -1,0 +1,12 @@
+{
+  "schema": "humanoid-robotics/sweep-audit-contract/1",
+  "sweep_id": "pocket-pal-inert-transfer-sweep",
+  "scope": "simulation_only",
+  "evidence": {
+    "inert_transfer_sweep": {
+      "project": "humanoid-robotics",
+      "artifact": "examples/inert-transfer-sweep-report.json",
+      "sha256": "ba6859acc868c61736cf9c160bbda17f5a3864eb9c854ff6f24143d938cb92b4"
+    }
+  }
+}
