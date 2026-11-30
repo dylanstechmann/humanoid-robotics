@@ -152,6 +152,22 @@
       "relationship": "generated compound-stress reserve-margin export consumed by audit-reserve-margin",
       "status": "active_input",
       "boundary": "descriptive reserve-margin bookkeeping only; habitability and sustainability stay unassessed"
+    },
+    {
+      "project": "habitat-resource-sandbox",
+      "artifact": "examples/compound-stress/equipment-support-stress.json",
+      "expected_sha256": "1d0b0d1a883c4eb81bb9fc21eb1ad120241140a20089b821234616cae29a5287",
+      "relationship": "opt-in equipment-support shared-bus stress profile pinned by the equipment-support reserve-margin example",
+      "status": "active_input",
+      "boundary": "synthetic opt-in scenario profile only; no measured field performance or global re-pin"
+    },
+    {
+      "project": "humanoid-robotics",
+      "artifact": "examples/equipment-support-reserve-margin-check.json",
+      "expected_sha256": "187dbfd93c88cbbe96b06bd725e788492f2cb695cb3a8c81c1205c2d1064010b",
+      "relationship": "generated opt-in equipment-support reserve-margin export audited with explicit --shared-bus-profile selection",
+      "status": "active_input",
+      "boundary": "descriptive reserve-margin bookkeeping only; habitability, sustainability and physical operation stay unassessed/unauthorized"
     }
   ]
 }
