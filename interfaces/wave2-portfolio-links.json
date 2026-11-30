@@ -124,7 +124,7 @@
     {
       "project": "organoid-phenotyping",
       "artifact": "src/organoidphenotyping/oxygen_size_export.py",
-      "expected_sha256": "70c8b089b74efb6dcfddc3c628910cca3be486c5e151bfe5cb2c6337943f8b52",
+      "expected_sha256": "54de565bd2501df1369ecb084b3ee3cd6ce577958dfe0b7998846664ab717d1c",
       "relationship": "development-only size-interval handoff receipt producer",
       "status": "evidence_reference",
       "boundary": "development-only receipt provenance; held-out groups excluded and no biological claim"

@@ -1,0 +1,178 @@
+{
+  "authorization_boundaries": {
+    "construction_authorized": false,
+    "one_time_construction_energy_included": false,
+    "physical_operation_authorized": false,
+    "physical_validation_performed": false
+  },
+  "charging_window_assumptions": {
+    "basis": "Illustrative synthetic_assumption single-phase charging window for recurring outdoor duty cycles; not a selected charger, electrical design, or fire-approved charging location.",
+    "charger_input_kw": 3.3,
+    "charging_efficiency": 0.9,
+    "daily_window_utilization_fraction": 0.42328,
+    "data_classification": "synthetic_assumption",
+    "fits_single_daily_window": true,
+    "preferred_source": "local_solar_microgrid_surplus_assumption",
+    "window_duration_h": 6.0,
+    "window_label": "SYNTHETIC-DAYTIME-PV-WINDOW",
+    "window_max_delivered_kwh": 17.82,
+    "window_max_input_kwh": 19.8
+  },
+  "component_id": "BF-001",
+  "component_manifest_pin": {
+    "export_id": "BUNKER-01-COMPONENT-MANIFEST",
+    "sha256": "e295a1fd6c7e1519a96bbef4bf86736b5f6d16b393f0f9151eaa8df93b44c736",
+    "source": "canonical_bunker_manifest"
+  },
+  "construction_authorized": false,
+  "cumulative_operating_energy": {
+    "construction_energy_ledger_mutated": false,
+    "data_classification": "synthetic_assumption",
+    "day_count": 7,
+    "energy_unit": "kWh",
+    "ledger_scope": "RECURRING_OUTDOOR_OPERATING_ONLY",
+    "measured_loader_performance": false,
+    "modeled_cumulative_charger_input_kwh": 58.666664,
+    "modeled_cumulative_delivered_kwh": 52.799999,
+    "modeled_cumulative_operating_hours": 11.700003,
+    "one_time_construction_energy_included": false,
+    "separation_notice": "Multi-day recurring outdoor operating duty-cycle ledger strictly separated from one-time BUNKER-01 construction energy (construction-energy.json). All power, duration, and kWh figures are synthetic_assumption estimates, never measured OCE-CTL-01 loader performance."
+  },
+  "daily_operating_ledger": [
+    {
+      "cumulative_charger_input_kwh": 8.380952,
+      "cumulative_delivered_kwh": 7.542857,
+      "day_index": 1,
+      "modeled_charger_input_kwh": 8.380952,
+      "modeled_delivered_kwh": 7.542857,
+      "modeled_operating_hours": 1.671429
+    },
+    {
+      "cumulative_charger_input_kwh": 16.761904,
+      "cumulative_delivered_kwh": 15.085714,
+      "day_index": 2,
+      "modeled_charger_input_kwh": 8.380952,
+      "modeled_delivered_kwh": 7.542857,
+      "modeled_operating_hours": 1.671429
+    },
+    {
+      "cumulative_charger_input_kwh": 25.142856,
+      "cumulative_delivered_kwh": 22.628571,
+      "day_index": 3,
+      "modeled_charger_input_kwh": 8.380952,
+      "modeled_delivered_kwh": 7.542857,
+      "modeled_operating_hours": 1.671429
+    },
+    {
+      "cumulative_charger_input_kwh": 33.523808,
+      "cumulative_delivered_kwh": 30.171428,
+      "day_index": 4,
+      "modeled_charger_input_kwh": 8.380952,
+      "modeled_delivered_kwh": 7.542857,
+      "modeled_operating_hours": 1.671429
+    },
+    {
+      "cumulative_charger_input_kwh": 41.90476,
+      "cumulative_delivered_kwh": 37.714285,
+      "day_index": 5,
+      "modeled_charger_input_kwh": 8.380952,
+      "modeled_delivered_kwh": 7.542857,
+      "modeled_operating_hours": 1.671429
+    },
+    {
+      "cumulative_charger_input_kwh": 50.285712,
+      "cumulative_delivered_kwh": 45.257142,
+      "day_index": 6,
+      "modeled_charger_input_kwh": 8.380952,
+      "modeled_delivered_kwh": 7.542857,
+      "modeled_operating_hours": 1.671429
+    },
+    {
+      "cumulative_charger_input_kwh": 58.666664,
+      "cumulative_delivered_kwh": 52.799999,
+      "day_index": 7,
+      "modeled_charger_input_kwh": 8.380952,
+      "modeled_delivered_kwh": 7.542857,
+      "modeled_operating_hours": 1.671429
+    }
+  ],
+  "days": 7,
+  "export_id": "OCE-CTL-01-OPERATING-HANDOFF-001-CYCLES",
+  "human_gate_rollup": {
+    "all_human_gates_unresolved": true,
+    "days_reviewed": 7,
+    "human_gates_resolved": 0,
+    "human_gates_total": 15,
+    "rollup_notice": "All 15 BG-* human gates remain UNRESOLVED across all 7 modeled recurring operating days; this synthetic ledger resolves no gate and authorizes no physical work.",
+    "unresolved_human_gate_ids": [
+      "BG-001",
+      "BG-002",
+      "BG-003",
+      "BG-004",
+      "BG-005",
+      "BG-006",
+      "BG-007",
+      "BG-008",
+      "BG-009",
+      "BG-010",
+      "BG-011",
+      "BG-012",
+      "BG-013",
+      "BG-014",
+      "BG-015"
+    ]
+  },
+  "notice": "Synthetic, non-operational multi-day recurring outdoor operating ledger only. The single-day OCE-CTL-01 operating-handoff duty cycle repeats over 7 bounded days. All values are synthetic_assumption estimates, never measured loader performance. One-time BUNKER-01 construction energy is excluded and unmutated; all BG-* human gates remain UNRESOLVED; construction_authorized and physical_operation_authorized remain false.",
+  "one_time_construction_energy_included": false,
+  "physical_operation_authorized": false,
+  "physical_validation_performed": false,
+  "platform_id": "OCE-CTL-01",
+  "privacy_boundary": {
+    "anonymous_site_label": "SYNTHETIC-YARD-A",
+    "fail_closed_privacy_enforced": true,
+    "site_identity_retained": false,
+    "site_known": false
+  },
+  "project_id": "BUNKER-01",
+  "provenance": {
+    "aiAuthored": true,
+    "ownerSupplied": false,
+    "physicalValidationPerformed": false,
+    "siteSupplied": false,
+    "sourceType": "SYNTHETIC_AGENT_AUTHORED",
+    "statement": "Synthetic recurring outdoor dry-yard, agricultural-support, and utility-corridor duty-cycle assumptions for cross-project energy linkage only; no measured equipment data, real site evidence, engineering review, or physical authorization."
+  },
+  "schema": "open-construction-equipment/operating-cycles/1",
+  "schema_version": "1.0.0",
+  "status": "SYNTHETIC_UNREVIEWED",
+  "unit_system": "SI",
+  "work_package_recurring_totals": [
+    {
+      "cadence_unit": "day",
+      "cycle_id": "outdoor_tagged_tote_move",
+      "domain": "dry_yard",
+      "modeled_cumulative_energy_kwh": 29.4,
+      "modeled_cumulative_operating_hours": 7.0,
+      "modeled_daily_energy_kwh": 4.2,
+      "modeled_daily_operating_hours": 1.0
+    },
+    {
+      "cadence_unit": "day",
+      "cycle_id": "raised_bed_supply_staging",
+      "domain": "agriculture_support",
+      "modeled_cumulative_energy_kwh": 16.8,
+      "modeled_cumulative_operating_hours": 3.5,
+      "modeled_daily_energy_kwh": 2.4,
+      "modeled_daily_operating_hours": 0.5
+    },
+    {
+      "cadence_unit": "week",
+      "cycle_id": "corridor_snow_debris_sweep",
+      "domain": "utility_corridor",
+      "modeled_cumulative_energy_kwh": 6.599999,
+      "modeled_cumulative_operating_hours": 1.200003,
+      "modeled_daily_energy_kwh": 0.942857,
+      "modeled_daily_operating_hours": 0.171429
+    }
+  ]
+}

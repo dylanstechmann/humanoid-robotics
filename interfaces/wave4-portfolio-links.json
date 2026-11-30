@@ -76,7 +76,7 @@
     {
       "project": "rural-florida-agriculture",
       "artifact": "src/floridafarm/storm_sequence.py",
-      "expected_sha256": "c5756d0b0281fa90639f616328c3cd7a76ed21708cfc1c7d364f2d212c294cf4",
+      "expected_sha256": "43cd2da88c7f41d9e7b57dec116261ca5ef811175b53195c4507ee8b08f2e3a9",
       "relationship": "elevated humid storm sequence replay module for the rural Florida scenario",
       "status": "evidence_reference",
       "boundary": "synthetic scenario replay only; no measured field performance or site approval"
@@ -84,7 +84,7 @@
     {
       "project": "artificial-womb-models",
       "artifact": "src/wombmodels/habitat_duty_sweep.py",
-      "expected_sha256": "b756f14d74c44f0a5fc0813ead2419e9070260b466d3642a37088d45c0c0e8df",
+      "expected_sha256": "5dcfd3dd5c9183cf3981ebdfcff58ec0be987abe6b5c1796c93a6f80e14b6cf7",
       "relationship": "habitat duty-cycle sweep module over simulated facilities support",
       "status": "evidence_reference",
       "boundary": "simulated facilities-support bookkeeping only; no biological or clinical claim"
