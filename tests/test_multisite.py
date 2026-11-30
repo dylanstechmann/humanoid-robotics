@@ -131,6 +131,15 @@ class MultisiteAuditTests(unittest.TestCase):
         self.assertTrue(report["summary"]["spaceship_deferred_preserved"])
         self.assertTrue(report["summary"]["bunker_construction_gates_all_unresolved"])
 
+    def test_integrated_sites_do_not_require_a_spaceship_deferral_record(self):
+        del self.matrix["evidence"]["spaceship_boundary"]
+        report = audit_multisite(self.matrix, self.workspace)
+        self.assertEqual(report["status"], "multisite_rehearsal_matrix_verified")
+        self.assertNotIn("spaceship_boundary", report["evidence"])
+        self.assertEqual(report["summary"]["deferred_not_eligible_sites"], [])
+        self.assertIn("moon-subsurface", report["summary"]["simulation_rehearsal_eligible_sites"])
+        self.assertFalse(report["physical_operation_authorized"])
+
     def test_spaceship_claiming_simulation_ready_fails_closed(self):
         self.spaceship["deferred_variant"]["simulation_ready"] = True
         self._write_all()

@@ -278,7 +278,10 @@ def _evaluate_habitat_sites(shared_bus, spaceship_boundary):
             "blockers": site_blockers,
         })
 
-    # Spaceship boundary MUST remain deferred_not_eligible.
+    if spaceship_boundary is None:
+        return results, blockers
+
+    # Preserve the scope of a supplied deferred-concept record.
     ship_blockers = []
     if spaceship_boundary.get("schema") != "synthetic-habitat-spaceship-scope/1":
         ship_blockers.append("spaceship_boundary:schema_mismatch")
@@ -403,11 +406,13 @@ def audit_multisite(document, workspace):
         raise TaskContractError("scope must be simulation_only")
     robot_id = _text(_object(document.get("robot"), "robot").get("id"), "robot.id")
 
-    loaded, pins, blockers = _verify_pins(document, workspace, EVIDENCE_KEYS)
+    evidence = _object(document.get("evidence"), "evidence")
+    keys = tuple(key for key in EVIDENCE_KEYS if key != "spaceship_boundary" or key in evidence)
+    loaded, pins, blockers = _verify_pins(document, workspace, keys)
     sites_out = []
     summary = None
 
-    if len(loaded) == len(EVIDENCE_KEYS):
+    if len(loaded) == len(keys):
         profile = _json(loaded["robot_profile"], "robot_profile")
         if profile.get("schema") != "humanoid-robotics/robot-profile/1":
             blockers.append("robot_profile:schema_mismatch")
@@ -419,7 +424,9 @@ def audit_multisite(document, workspace):
         florida_scenario = _json(loaded["florida_scenario"], "florida_scenario")
         florida_yard = _json(loaded["florida_yard_schedule"], "florida_yard_schedule")
         shared_bus = _json(loaded["habitat_shared_bus"], "habitat_shared_bus")
-        spaceship_boundary = _json(loaded["spaceship_boundary"], "spaceship_boundary")
+        spaceship_boundary = None
+        if "spaceship_boundary" in loaded:
+            spaceship_boundary = _json(loaded["spaceship_boundary"], "spaceship_boundary")
         interface_rows = _parse_csv(
             loaded["bunker_robot_interfaces"],
             "bunker_robot_interfaces",

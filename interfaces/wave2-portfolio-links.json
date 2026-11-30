@@ -116,7 +116,7 @@
     {
       "project": "organoid-oxygen-lab",
       "artifact": "src/oxygenlab/phenotyping_intake.py",
-      "expected_sha256": "f8220d4e05761128c0e90ca8a7b2d62173faf25d97bf9eb314566a95b22f91c4",
+      "expected_sha256": "e578441f0870d689e5cab71f0d489703723cac6c98b6fb9dc57c8259d6a47d23",
       "relationship": "size-interval sensitivity intake contract from organoid-phenotyping",
       "status": "evidence_reference",
       "boundary": "software sensitivity-handoff receipt reference only; no biological viability claim"
@@ -124,7 +124,7 @@
     {
       "project": "organoid-phenotyping",
       "artifact": "src/organoidphenotyping/oxygen_size_export.py",
-      "expected_sha256": "bb4ed9f7db7d12b7dd701b8a67fed593e7f767c4580993909e1e79b97705b4f1",
+      "expected_sha256": "70c8b089b74efb6dcfddc3c628910cca3be486c5e151bfe5cb2c6337943f8b52",
       "relationship": "development-only size-interval handoff receipt producer",
       "status": "evidence_reference",
       "boundary": "development-only receipt provenance; held-out groups excluded and no biological claim"
