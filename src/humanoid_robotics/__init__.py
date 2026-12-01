@@ -15,6 +15,10 @@ from .settlement import (
     check_safe_output_path,
     write_canonical_json,
 )
+from .settlement_003 import (
+    OPERATION_SKILL_MAPPING,
+    build_settlement_operations_contribution,
+)
 from .settlement_multisite import (
     allocate_multisite_robot_labor,
     build_fleet_spares_ledger,
@@ -26,6 +30,7 @@ from .task import TaskContractError, audit_task
 from .variants import audit_variants
 
 __all__ = [
+    "OPERATION_SKILL_MAPPING",
     "TaskContractError",
     "allocate_multisite_robot_labor",
     "allocate_robot_labor",
@@ -44,6 +49,7 @@ __all__ = [
     "build_fleet_spares_ledger",
     "build_settlement_contribution",
     "build_settlement_multisite_contribution",
+    "build_settlement_operations_contribution",
     "canonical_json_bytes",
     "check_safe_output_path",
     "write_canonical_json",

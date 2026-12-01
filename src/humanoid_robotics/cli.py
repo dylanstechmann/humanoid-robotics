@@ -20,6 +20,7 @@ from .settlement import (
     check_safe_output_path,
     write_canonical_json,
 )
+from .settlement_003 import build_settlement_operations_contribution
 from .settlement_multisite import (
     build_fleet_spares_ledger,
     build_settlement_multisite_contribution,
@@ -34,6 +35,7 @@ CANONICAL_EMIT_COMMANDS = (
     "allocate-robot-labor",
     "emit-settlement-002",
     "fleet-spares-ledger",
+    "emit-settlement-003",
 )
 
 
@@ -150,6 +152,19 @@ def main(argv=None):
     spares_ledger.add_argument("--out", type=Path, default=None)
     spares_ledger.add_argument("--force", action="store_true")
 
+    emit_s3 = commands.add_parser(
+        "emit-settlement-003",
+        help="emit a deterministic 9-site operations-contribution/1 JSON for settlement-003",
+    )
+    emit_s3.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_s3.add_argument("--scenario", type=Path, default=None)
+    emit_s3.add_argument("--registry", type=Path, default=None)
+    emit_s3.add_argument("--profile", type=Path, default=None)
+    emit_s3.add_argument("--settlement-002-contribution", type=Path, default=None)
+    emit_s3.add_argument("--spares-requests", type=Path, default=None)
+    emit_s3.add_argument("--out", type=Path, default=None)
+    emit_s3.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
@@ -213,6 +228,15 @@ def main(argv=None):
                 registry_path=args.registry,
                 operating_cycles_path=args.operating_cycles,
                 sweep_report_path=args.sweep_report,
+            )
+        elif args.command == "emit-settlement-003":
+            result = build_settlement_operations_contribution(
+                repo_root=args.repo_root,
+                scenario_path=args.scenario,
+                registry_path=args.registry,
+                profile_path=args.profile,
+                contribution_v2_path=args.settlement_002_contribution,
+                spares_requests_path=args.spares_requests,
             )
         else:
             raise TaskContractError(f"unknown command: {args.command}")
