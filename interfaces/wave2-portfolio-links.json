@@ -84,7 +84,7 @@
     {
       "project": "aerial-workload-study",
       "artifact": "domain_survey_evidence.py",
-      "expected_sha256": "3455901ce46c5ce000e9cb6df2e8dd669b14541490e90d5c2fedb5e0f05ff396",
+      "expected_sha256": "5d866fb01f977e7d74f68f0c2342aebbe8e1366bdce44af534473a32381c42e6",
       "relationship": "cross-domain aerial provenance emitter for OCE, agriculture-yard, and humanoid-workspace",
       "status": "evidence_reference",
       "boundary": "provenance packaging only; no operational control or gate resolution"
@@ -116,7 +116,7 @@
     {
       "project": "organoid-oxygen-lab",
       "artifact": "src/oxygenlab/phenotyping_intake.py",
-      "expected_sha256": "f8220d4e05761128c0e90ca8a7b2d62173faf25d97bf9eb314566a95b22f91c4",
+      "expected_sha256": "e578441f0870d689e5cab71f0d489703723cac6c98b6fb9dc57c8259d6a47d23",
       "relationship": "size-interval sensitivity intake contract from organoid-phenotyping",
       "status": "evidence_reference",
       "boundary": "software sensitivity-handoff receipt reference only; no biological viability claim"
@@ -124,7 +124,7 @@
     {
       "project": "organoid-phenotyping",
       "artifact": "src/organoidphenotyping/oxygen_size_export.py",
-      "expected_sha256": "bb4ed9f7db7d12b7dd701b8a67fed593e7f767c4580993909e1e79b97705b4f1",
+      "expected_sha256": "54de565bd2501df1369ecb084b3ee3cd6ce577958dfe0b7998846664ab717d1c",
       "relationship": "development-only size-interval handoff receipt producer",
       "status": "evidence_reference",
       "boundary": "development-only receipt provenance; held-out groups excluded and no biological claim"

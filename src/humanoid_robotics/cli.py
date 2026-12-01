@@ -8,8 +8,11 @@ from .custody import audit_custody
 from .fleet import audit_fleet
 from .links import audit_links
 from .multisite import audit_multisite
+from .operating_cycles import audit_operating_cycles
 from .readiness import audit_readiness
-from .reserve_margin import audit_reserve_margin
+from .reserve_margin import SHARED_BUS_PROFILE_ARTIFACT, audit_reserve_margin
+from .robot_operations import audit_robot_operations
+from .storm_receipt import audit_storm_receipt
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
 from .variants import audit_variants
@@ -60,6 +63,23 @@ def main(argv=None):
     reserve = commands.add_parser("audit-reserve-margin", help="audit a synthetic habitat reserve-margin export as descriptive bookkeeping")
     reserve.add_argument("document", type=Path)
     reserve.add_argument("--workspace", type=Path, required=True)
+    reserve.add_argument("--shared-bus-profile", default=SHARED_BUS_PROFILE_ARTIFACT,
+                         help="shared-bus profile path relative to habitat-resource-sandbox")
+
+    storm = commands.add_parser("audit-storm-receipt", help="audit a synthetic farm storm-sequence receipt as bounded bookkeeping")
+    storm.add_argument("receipt", type=Path)
+    storm.add_argument("sequence", type=Path)
+    storm.add_argument("manifest", type=Path)
+
+    operating = commands.add_parser("audit-operating-cycles", help="audit a reviewed OCE-CTL-01 operating-cycles export as bounded bookkeeping")
+    operating.add_argument("cycles", type=Path)
+    operating.add_argument("manifest", type=Path)
+    operating.add_argument("--work-breakdown", type=Path, default=None,
+                           help="optional BUNKER-01 work-breakdown register used to resolve declared workPackageId linkage")
+
+    robot_operations = commands.add_parser("audit-robot-operations", help="audit the cross-portfolio robot-operations task registry")
+    robot_operations.add_argument("registry", type=Path)
+    robot_operations.add_argument("--workspace", type=Path, required=True)
 
     args = parser.parse_args(argv)
     try:
@@ -80,7 +100,15 @@ def main(argv=None):
         elif args.command == "audit-fleet":
             result = audit_fleet(_read(args.manifest), args.workspace)
         elif args.command == "audit-reserve-margin":
-            result = audit_reserve_margin(_read(args.document), args.workspace)
+            result = audit_reserve_margin(
+                _read(args.document), args.workspace, profile_artifact=args.shared_bus_profile
+            )
+        elif args.command == "audit-storm-receipt":
+            result = audit_storm_receipt(args.receipt, args.sequence, args.manifest)
+        elif args.command == "audit-operating-cycles":
+            result = audit_operating_cycles(args.cycles, args.manifest, args.work_breakdown)
+        elif args.command == "audit-robot-operations":
+            result = audit_robot_operations(_read(args.registry), args.workspace)
         else:
             raise TaskContractError(f"unknown command: {args.command}")
     except TaskContractError as error:
@@ -88,8 +116,9 @@ def main(argv=None):
 
     print(json.dumps(result, indent=2, allow_nan=False))
     if args.command in ("audit-task", "audit-variants", "audit-multisite", "audit-readiness",
-                        "audit-custody", "audit-sweep", "audit-fleet", "audit-reserve-margin"):
-        if result["status"] == "blocked":
+                        "audit-custody", "audit-sweep", "audit-fleet", "audit-reserve-margin",
+                        "audit-storm-receipt", "audit-operating-cycles", "audit-robot-operations"):
+        if result["status"] in ("blocked", "deferred"):
             raise SystemExit(1)
     if args.command == "audit-links" and not result["active_inputs_compatible"]:
         raise SystemExit(1)

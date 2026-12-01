@@ -76,7 +76,7 @@
     {
       "project": "rural-florida-agriculture",
       "artifact": "src/floridafarm/storm_sequence.py",
-      "expected_sha256": "c5756d0b0281fa90639f616328c3cd7a76ed21708cfc1c7d364f2d212c294cf4",
+      "expected_sha256": "43cd2da88c7f41d9e7b57dec116261ca5ef811175b53195c4507ee8b08f2e3a9",
       "relationship": "elevated humid storm sequence replay module for the rural Florida scenario",
       "status": "evidence_reference",
       "boundary": "synthetic scenario replay only; no measured field performance or site approval"
@@ -84,7 +84,7 @@
     {
       "project": "artificial-womb-models",
       "artifact": "src/wombmodels/habitat_duty_sweep.py",
-      "expected_sha256": "b756f14d74c44f0a5fc0813ead2419e9070260b466d3642a37088d45c0c0e8df",
+      "expected_sha256": "5dcfd3dd5c9183cf3981ebdfcff58ec0be987abe6b5c1796c93a6f80e14b6cf7",
       "relationship": "habitat duty-cycle sweep module over simulated facilities support",
       "status": "evidence_reference",
       "boundary": "simulated facilities-support bookkeeping only; no biological or clinical claim"
@@ -152,6 +152,22 @@
       "relationship": "generated compound-stress reserve-margin export consumed by audit-reserve-margin",
       "status": "active_input",
       "boundary": "descriptive reserve-margin bookkeeping only; habitability and sustainability stay unassessed"
+    },
+    {
+      "project": "habitat-resource-sandbox",
+      "artifact": "examples/compound-stress/equipment-support-stress.json",
+      "expected_sha256": "1d0b0d1a883c4eb81bb9fc21eb1ad120241140a20089b821234616cae29a5287",
+      "relationship": "opt-in equipment-support shared-bus stress profile pinned by the equipment-support reserve-margin example",
+      "status": "active_input",
+      "boundary": "synthetic opt-in scenario profile only; no measured field performance or global re-pin"
+    },
+    {
+      "project": "humanoid-robotics",
+      "artifact": "examples/equipment-support-reserve-margin-check.json",
+      "expected_sha256": "187dbfd93c88cbbe96b06bd725e788492f2cb695cb3a8c81c1205c2d1064010b",
+      "relationship": "generated opt-in equipment-support reserve-margin export audited with explicit --shared-bus-profile selection",
+      "status": "active_input",
+      "boundary": "descriptive reserve-margin bookkeeping only; habitability, sustainability and physical operation stay unassessed/unauthorized"
     }
   ]
 }

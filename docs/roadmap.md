@@ -11,7 +11,7 @@
 - Select versioned CAD assets from Machine CAD Agent through a robot profile.
 - Add base, limb, grasp, contact and balance state without claiming measured performance.
 - Replay farm, habitat, construction and inert lab tasks through one receipt schema.
-- Export sanitized scheduling fixtures for uniStem coursework.
+- Export sanitized scheduling fixtures for uniStem coursework (`tools/export_course_fixture.py`, checked-in `examples/course-scheduling-fixture.json`; uniStem stays link-only).
 
 ## Stage 2: subsystem evidence
 

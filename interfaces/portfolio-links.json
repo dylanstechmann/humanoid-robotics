@@ -92,7 +92,7 @@
     {
       "project": "organoid-phenotyping",
       "artifact": "src/organoidphenotyping/agreement_receipt.py",
-      "expected_sha256": "a28f9e155dbd8d2a256813c7671ac9b256f139a9767a69ae6c773ac9f9ecacc1",
+      "expected_sha256": "97fa396d71ae6fe8f883d988a462c10fe10602ec7f26de5a659d5e136999a3a6",
       "relationship": "development receipt and frame-custody model",
       "status": "planned_adapter",
       "boundary": "development evidence only; no confirmatory or biological claim"

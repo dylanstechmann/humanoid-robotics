@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path, PurePosixPath
 
 from .custody import _scan_forbidden_flags
 from .task import (
@@ -150,7 +151,24 @@ def _audit_site(raw_site, index, blockers):
     }
 
 
-def audit_reserve_margin(document, workspace):
+def _resolve_profile_path(workspace, profile_artifact):
+    raw = _text(profile_artifact, "shared_bus_profile.artifact")
+    if "\\" in raw or "." in raw.split("/") or "." in PurePosixPath(raw).parts:
+        raise TaskContractError("shared_bus_profile.artifact must be a clean relative POSIX path")
+    normalized = PurePosixPath(raw)
+    normalized_str = normalized.as_posix()
+    profile_path = _safe_project_path(workspace, HABITAT_PROJECT, normalized_str,
+                                      "shared_bus_profile")
+    project_root = (Path(workspace).resolve() / HABITAT_PROJECT).resolve()
+    current = project_root
+    for part in normalized.parts:
+        current = current / part
+        if current.is_symlink():
+            raise TaskContractError("shared_bus_profile.artifact cannot traverse a symlink")
+    return normalized_str, profile_path
+
+
+def audit_reserve_margin(document, workspace, profile_artifact=SHARED_BUS_PROFILE_ARTIFACT):
     """Audit one synthetic reserve-margin export; descriptive rehearsal eligibility only."""
     document = _object(document, "reserve-margin document")
     if document.get("schema") != SCHEMA:
@@ -181,15 +199,14 @@ def audit_reserve_margin(document, workspace):
     expected_profile = _text(document.get("shared_bus_profile_sha256"), "shared_bus_profile_sha256")
     if not SHA256_RE.fullmatch(expected_profile):
         raise TaskContractError("shared_bus_profile_sha256 must be a lowercase SHA-256")
+    normalized_artifact, profile_path = _resolve_profile_path(workspace, profile_artifact)
     profile_pin = {
         "project": HABITAT_PROJECT,
-        "artifact": SHARED_BUS_PROFILE_ARTIFACT,
+        "artifact": normalized_artifact,
         "expected_sha256": expected_profile,
         "actual_sha256": None,
         "verified": False,
     }
-    profile_path = _safe_project_path(workspace, HABITAT_PROJECT, SHARED_BUS_PROFILE_ARTIFACT,
-                                      "shared_bus_profile")
     if not profile_path.is_file():
         blockers.append("reserve_margin:shared_bus_profile_missing")
     else:
