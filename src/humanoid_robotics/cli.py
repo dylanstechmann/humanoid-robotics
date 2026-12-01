@@ -20,10 +20,21 @@ from .settlement import (
     check_safe_output_path,
     write_canonical_json,
 )
+from .settlement_multisite import (
+    build_fleet_spares_ledger,
+    build_settlement_multisite_contribution,
+)
 from .storm_receipt import audit_storm_receipt
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
 from .variants import audit_variants
+
+CANONICAL_EMIT_COMMANDS = (
+    "emit-settlement",
+    "allocate-robot-labor",
+    "emit-settlement-002",
+    "fleet-spares-ledger",
+)
 
 
 def _read(path):
@@ -115,9 +126,33 @@ def main(argv=None):
     alloc_labor.add_argument("--out", type=Path, default=None)
     alloc_labor.add_argument("--force", action="store_true")
 
+    emit_s2 = commands.add_parser(
+        "emit-settlement-002",
+        help="emit a deterministic 7-site settlement-contribution/2 JSON from checked-in fixtures",
+    )
+    emit_s2.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_s2.add_argument("--scenario", type=Path, default=None)
+    emit_s2.add_argument("--registry", type=Path, default=None)
+    emit_s2.add_argument("--operating-cycles", type=Path, default=None)
+    emit_s2.add_argument("--sweep-report", type=Path, default=None)
+    emit_s2.add_argument("--out", type=Path, default=None)
+    emit_s2.add_argument("--force", action="store_true")
+
+    spares_ledger = commands.add_parser(
+        "fleet-spares-ledger",
+        help="compute the 7-site robot fleet operations and fabrication-spares request ledger",
+    )
+    spares_ledger.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    spares_ledger.add_argument("--scenario", type=Path, default=None)
+    spares_ledger.add_argument("--registry", type=Path, default=None)
+    spares_ledger.add_argument("--operating-cycles", type=Path, default=None)
+    spares_ledger.add_argument("--sweep-report", type=Path, default=None)
+    spares_ledger.add_argument("--out", type=Path, default=None)
+    spares_ledger.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
-        if args.command in ("emit-settlement", "allocate-robot-labor") and args.out is not None:
+        if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
             check_safe_output_path(args.out, force=args.force)
         if args.command == "audit-task":
             result = audit_task(_read(args.task), args.workspace)
@@ -163,9 +198,25 @@ def main(argv=None):
                 sweep_report_path=args.sweep_report,
                 requests_path=args.requests,
             )
+        elif args.command == "emit-settlement-002":
+            result = build_settlement_multisite_contribution(
+                repo_root=args.repo_root,
+                scenario_path=args.scenario,
+                registry_path=args.registry,
+                operating_cycles_path=args.operating_cycles,
+                sweep_report_path=args.sweep_report,
+            )
+        elif args.command == "fleet-spares-ledger":
+            result = build_fleet_spares_ledger(
+                repo_root=args.repo_root,
+                scenario_path=args.scenario,
+                registry_path=args.registry,
+                operating_cycles_path=args.operating_cycles,
+                sweep_report_path=args.sweep_report,
+            )
         else:
             raise TaskContractError(f"unknown command: {args.command}")
-        if args.command in ("emit-settlement", "allocate-robot-labor") and args.out is not None:
+        if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
             payload, digest = write_canonical_json(result, args.out, force=args.force)
             receipt = {
                 "schema": result["schema"],
@@ -179,7 +230,7 @@ def main(argv=None):
     except TaskContractError as error:
         parser.exit(2, f"humanoid robotics audit failed: {error}\n")
 
-    if args.command in ("emit-settlement", "allocate-robot-labor"):
+    if args.command in CANONICAL_EMIT_COMMANDS:
         print(canonical_json_bytes(result).decode("utf-8"), end="")
         return 0
 

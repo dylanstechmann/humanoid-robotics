@@ -15,6 +15,11 @@ from .settlement import (
     check_safe_output_path,
     write_canonical_json,
 )
+from .settlement_multisite import (
+    allocate_multisite_robot_labor,
+    build_fleet_spares_ledger,
+    build_settlement_multisite_contribution,
+)
 from .storm_receipt import audit_storm_receipt
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
@@ -22,6 +27,7 @@ from .variants import audit_variants
 
 __all__ = [
     "TaskContractError",
+    "allocate_multisite_robot_labor",
     "allocate_robot_labor",
     "audit_custody",
     "audit_fleet",
@@ -35,7 +41,9 @@ __all__ = [
     "audit_sweep",
     "audit_task",
     "audit_variants",
+    "build_fleet_spares_ledger",
     "build_settlement_contribution",
+    "build_settlement_multisite_contribution",
     "canonical_json_bytes",
     "check_safe_output_path",
     "write_canonical_json",

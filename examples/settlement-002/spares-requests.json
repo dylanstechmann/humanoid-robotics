@@ -1,0 +1,2200 @@
+{
+  "boundaries": {
+    "consumable_mass_kg_imputed": false,
+    "eligible_for_fabrication": false,
+    "fabrication_release": false,
+    "gates_unresolved": true,
+    "hardware_readiness_claimed": false,
+    "human_review_required": true,
+    "manufacturing_release": false,
+    "physical_operation_authorized": false,
+    "scope": "simulation_only",
+    "simulation_only": true,
+    "sustainability": "not_assessed",
+    "synthetic": true,
+    "unresolved_gate_ids": [
+      "BG-001",
+      "BG-002",
+      "BG-003",
+      "BG-004",
+      "BG-005",
+      "BG-006",
+      "BG-007",
+      "BG-008",
+      "BG-009",
+      "BG-010",
+      "BG-011",
+      "BG-012",
+      "BG-013",
+      "BG-014",
+      "BG-015"
+    ]
+  },
+  "cross_site_summary": {
+    "by_site": [
+      {
+        "applicability": "applicable",
+        "dominant_part_category": "dust_seals",
+        "electricity_kwh_per_day": 20.380952,
+        "expected_parts_per_week": 2.5584,
+        "fabrication_bay_hours_per_horizon": 10.409786,
+        "fabrication_bay_hours_per_week": 2.42895,
+        "local_crew_hours_per_day": 7.671429,
+        "remote_supervision_hours_per_day": 0.0,
+        "robot_hours_per_day": 7.671429,
+        "site_id": "earth-subsurface",
+        "site_tier": "priority_integrated"
+      },
+      {
+        "applicability": "limited_envelope",
+        "dominant_part_category": "dust_seals",
+        "electricity_kwh_per_day": 12.0,
+        "expected_parts_per_week": 2.4444,
+        "fabrication_bay_hours_per_horizon": 9.648,
+        "fabrication_bay_hours_per_week": 2.2512,
+        "local_crew_hours_per_day": 6.0,
+        "remote_supervision_hours_per_day": 0.0,
+        "robot_hours_per_day": 6.0,
+        "site_id": "earth-underwater",
+        "site_tier": "comparative_exploration"
+      },
+      {
+        "applicability": "limited_envelope",
+        "dominant_part_category": "dust_seals",
+        "electricity_kwh_per_day": 16.485714,
+        "expected_parts_per_week": 2.964795,
+        "fabrication_bay_hours_per_horizon": 11.998062,
+        "fabrication_bay_hours_per_week": 2.799548,
+        "local_crew_hours_per_day": 6.353572,
+        "remote_supervision_hours_per_day": 0.0,
+        "robot_hours_per_day": 6.353572,
+        "site_id": "mars-subsurface",
+        "site_tier": "priority_integrated"
+      },
+      {
+        "applicability": "limited_envelope",
+        "dominant_part_category": "dust_seals",
+        "electricity_kwh_per_day": 15.047619,
+        "expected_parts_per_week": 3.184565,
+        "fabrication_bay_hours_per_horizon": 12.801116,
+        "fabrication_bay_hours_per_week": 2.986927,
+        "local_crew_hours_per_day": 5.886429,
+        "remote_supervision_hours_per_day": 0.0,
+        "robot_hours_per_day": 5.886429,
+        "site_id": "moon-subsurface",
+        "site_tier": "priority_integrated"
+      },
+      {
+        "applicability": "limited_envelope",
+        "dominant_part_category": "gripper_pads",
+        "electricity_kwh_per_day": 6.0,
+        "expected_parts_per_week": 0.94605,
+        "fabrication_bay_hours_per_horizon": 3.48975,
+        "fabrication_bay_hours_per_week": 0.814275,
+        "local_crew_hours_per_day": 3.0,
+        "remote_supervision_hours_per_day": 0.0,
+        "robot_hours_per_day": 3.0,
+        "site_id": "orbital-station",
+        "site_tier": "comparative_exploration"
+      },
+      {
+        "applicability": "limited_envelope",
+        "dominant_part_category": "gripper_pads",
+        "electricity_kwh_per_day": 2.0,
+        "expected_parts_per_week": 0.32375,
+        "fabrication_bay_hours_per_horizon": 1.18125,
+        "fabrication_bay_hours_per_week": 0.275625,
+        "local_crew_hours_per_day": 0.0,
+        "remote_supervision_hours_per_day": 1.0,
+        "robot_hours_per_day": 1.0,
+        "site_id": "satellite-platform",
+        "site_tier": "comparative_exploration"
+      },
+      {
+        "applicability": "limited_envelope",
+        "dominant_part_category": "dust_seals",
+        "electricity_kwh_per_day": 12.0,
+        "expected_parts_per_week": 2.2722,
+        "fabrication_bay_hours_per_horizon": 9.054,
+        "fabrication_bay_hours_per_week": 2.1126,
+        "local_crew_hours_per_day": 6.0,
+        "remote_supervision_hours_per_day": 0.0,
+        "robot_hours_per_day": 6.0,
+        "site_id": "sky-island",
+        "site_tier": "comparative_exploration"
+      }
+    ],
+    "comparison_basis": "Comparative alternative sites are reported individually per site and are not summed as concurrent multi-planet deployments.",
+    "min_fabrication_bay_hours_per_week": 0.275625,
+    "min_fabrication_bay_site": "satellite-platform",
+    "peak_fabrication_bay_hours_per_week": 2.986927,
+    "peak_fabrication_bay_site": "moon-subsurface",
+    "site_count": 7
+  },
+  "generated_by": "PYTHONPATH=src python3 -B -m humanoid_robotics fleet-spares-ledger --out examples/settlement-002/spares-requests.json",
+  "horizon_days": 30,
+  "notice": "Synthetic AI-assisted personal hobby/learning simulation-only multi-site robot fleet operations and fabrication-spares request ledger directed to open-construction-equipment (fabrication-yard). Quantifies illustrative recurring wear-part fabrication_bay_time (hours/week) without imputing unmeasured part masses (consumables_kg_per_day remains not_assessed). simulation_only=true, physical_operation_authorized=false, fabrication_release=false, eligible_for_fabrication=false, manufacturing_release=false, human_review_required=true, BG-001..015 remain UNRESOLVED, and sustainability remains not_assessed.",
+  "part_catalog": [
+    {
+      "applicable_platforms": [
+        "pocket-pal",
+        "bf-001"
+      ],
+      "base_rate_per_100_robot_hours": 0.5,
+      "description": "Concept structural brackets for Pocket Pal limb actuators and BF-001 loader linkage mounts subject to cyclic load inspection.",
+      "fabrication_bay_hours_per_part": 2.5,
+      "mass_kg": null,
+      "mass_status": "not_assessed",
+      "part_category": "actuator_brackets",
+      "status": "declared_assumption",
+      "title": "Actuator & Joint Mounting Brackets",
+      "workshop_processes": [
+        "cnc_milling",
+        "deburring_and_dimensional_check"
+      ]
+    },
+    {
+      "applicable_platforms": [
+        "pocket-pal",
+        "bf-001"
+      ],
+      "base_rate_per_100_robot_hours": 1.2,
+      "description": "Routing clips and flex-relief cable guides protecting joint harnesses and microgravity umbilical tethers.",
+      "fabrication_bay_hours_per_part": 0.5,
+      "mass_kg": null,
+      "mass_status": "not_assessed",
+      "part_category": "cable_guides",
+      "status": "declared_assumption",
+      "title": "Harness Clips & Joint Cable Guides",
+      "workshop_processes": [
+        "polymer_printing_or_machining",
+        "harness_clearance_check"
+      ]
+    },
+    {
+      "applicable_platforms": [
+        "pocket-pal",
+        "bf-001"
+      ],
+      "base_rate_per_100_robot_hours": 1.5,
+      "description": "Rotary/linear joint dust seals, wipers, and moisture barriers; primary wear driver under abrasive lunar regolith and Martian dust storms.",
+      "fabrication_bay_hours_per_part": 1.0,
+      "mass_kg": null,
+      "mass_status": "not_assessed",
+      "part_category": "dust_seals",
+      "status": "declared_assumption",
+      "title": "Joint Bellows, Wipers & Dust-Exclusion Seals",
+      "workshop_processes": [
+        "seal_cutting_or_molding",
+        "dust_ingress_bench_check"
+      ]
+    },
+    {
+      "applicable_platforms": [
+        "pocket-pal"
+      ],
+      "base_rate_per_100_robot_hours": 2.0,
+      "description": "Replaceable friction contact pads on Pocket Pal inert tote/tool grippers (Pocket Pal operating hours only; BF-001 has no humanoid gripper).",
+      "fabrication_bay_hours_per_part": 0.75,
+      "mass_kg": null,
+      "mass_status": "not_assessed",
+      "part_category": "gripper_pads",
+      "status": "declared_assumption",
+      "title": "End-Effector Inert-Tote Gripper Pads",
+      "workshop_processes": [
+        "elastomer_molding_or_trimming",
+        "fixture_fit_check"
+      ]
+    }
+  ],
+  "repo": "humanoid-robotics",
+  "scenario_id": "settlement-002",
+  "scenario_sha256": "6ea84242c01b3dfdb44ce62723e6de99651c0ccab531f7f120cfd0ea1b35e9ea",
+  "schema": "humanoid-robotics/fabrication-spares-ledger/1",
+  "service_id": "fabrication_bay_time",
+  "site_ledgers": [
+    {
+      "applicability": "applicable",
+      "applicability_note": "Priority integrated Earth subsurface bunker and dry-yard profile (1.0 g): full derived two-platform simulation-only fleet (Pocket Pal 12 registered ops = 6.0 h/day + BF-001 7-day recurring ledger = 1.671429 h/day; total 7.671429 robot-h/day, 20.380952 kWh/day, 7.671429 local crew-h/day).",
+      "atmosphere_mode": "terrestrial_subsurface_enclosed",
+      "fleet_operations": {
+        "allocation_policy": "priority_then_zone_id; zone_specialized_platforms_before_general_platforms; strict_registry_domain_eligibility",
+        "resource_status": "derived",
+        "totals": {
+          "electricity_kwh_per_day": 20.380952,
+          "local_crew_hours_per_day": 7.671429,
+          "remote_supervision_hours_per_day": 0.0,
+          "robot_hours_per_day": 7.671429,
+          "robot_hours_per_week": 53.700003
+        },
+        "zone_allocation": {
+          "by_platform": {
+            "bf-001": {
+              "active_operation_count": 2,
+              "allocated_hours_per_day": 1.671429,
+              "availability_factor": 1.0,
+              "available_hours_per_day": 1.671429,
+              "electricity_kwh_per_day": 8.380952,
+              "eligible_zones": [
+                "farm"
+              ],
+              "excluded": false,
+              "mode": "full_ledger",
+              "platform_class": "farm_yard_equipment_concept",
+              "unallocated_hours_per_day": 0.0
+            },
+            "pocket-pal": {
+              "active_operation_count": 12,
+              "allocated_hours_per_day": 6.0,
+              "availability_factor": 1.0,
+              "available_hours_per_day": 6.0,
+              "electricity_kwh_per_day": 12.0,
+              "eligible_zones": [
+                "bio-lab",
+                "fabrication-yard",
+                "farm",
+                "life-support"
+              ],
+              "excluded": false,
+              "mode": "full_registry",
+              "platform_class": "humanoid_concept",
+              "unallocated_hours_per_day": 0.0
+            }
+          },
+          "overall_status": "balanced",
+          "summary": {
+            "deficit_zone_count": 0,
+            "fulfilled_zone_count": 4,
+            "requesting_zone_count": 4,
+            "total_allocated_hours_per_day": 7.671429,
+            "total_available_hours_per_day": 7.671429,
+            "total_deficit_hours_per_day": 0.0,
+            "total_requested_hours_per_day": 7.671429,
+            "total_unallocated_hours_per_day": 0.0,
+            "zero_request_zone_count": 0
+          },
+          "zones": [
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "habitat-scrubber-spares-restock",
+                "habitat-treatment-spares-restock",
+                "habitat-rejection-spares-restock"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.5
+              },
+              "allocated_hours_per_day": 1.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 1,
+              "rationale": "Site 'earth-subsurface' baseline allocation for domain 'habitat_maintenance' (3 active registered operations).",
+              "registry_domain": "habitat_maintenance",
+              "requested_hours_per_day": 1.5,
+              "site_baseline_hours_per_day": 1.5,
+              "status": "fulfilled",
+              "zone_id": "life-support"
+            },
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "farm-pocket-pal-inert-tote-handoff",
+                "farm-bf001-dry-yard-loader-staging",
+                "farm-bf001-storm-standby-contrast"
+              ],
+              "allocated_by_platform": {
+                "bf-001": 1.671429,
+                "pocket-pal": 0.5
+              },
+              "allocated_hours_per_day": 2.171429,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "bf-001",
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 2,
+              "rationale": "Site 'earth-subsurface' baseline allocation for domain 'farm' (3 active registered operations).",
+              "registry_domain": "farm",
+              "requested_hours_per_day": 2.171429,
+              "site_baseline_hours_per_day": 2.171429,
+              "status": "fulfilled",
+              "zone_id": "farm"
+            },
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "oce-ri015-confined-space-valve-and-tool-handoff",
+                "oce-ri019-inspection-carry-and-tool-handoff",
+                "oce-ri020-inspection-carry-and-sensor-placement"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.5
+              },
+              "allocated_hours_per_day": 1.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 3,
+              "rationale": "Site 'earth-subsurface' baseline allocation for domain 'construction' (3 active registered operations).",
+              "registry_domain": "construction",
+              "requested_hours_per_day": 1.5,
+              "site_baseline_hours_per_day": 1.5,
+              "status": "fulfilled",
+              "zone_id": "fabrication-yard"
+            },
+            {
+              "active_operation_count": 5,
+              "active_operation_ids": [
+                "lab-bioprinting-inert-custody-receipt",
+                "lab-artificial-womb-facilities-custody-chain",
+                "lab-organoid-size-interval-handoff",
+                "lab-baseevidence-desk-receipt",
+                "lab-iris-desk-receipt"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 2.5
+              },
+              "allocated_hours_per_day": 2.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 4,
+              "rationale": "Site 'earth-subsurface' baseline allocation for domain 'lab_bench_receipt' (5 active registered operations).",
+              "registry_domain": "lab_bench_receipt",
+              "requested_hours_per_day": 2.5,
+              "site_baseline_hours_per_day": 2.5,
+              "status": "fulfilled",
+              "zone_id": "bio-lab"
+            }
+          ]
+        }
+      },
+      "gravity_g": 1.0,
+      "resupply_mode": "local_and_surface_optional",
+      "site_id": "earth-subsurface",
+      "site_spares_totals": {
+        "dominant_part_category": "dust_seals",
+        "dominant_part_hours_per_week": 0.8055,
+        "expected_parts_per_week": 2.5584,
+        "fabrication_bay_hours_per_day": 0.346993,
+        "fabrication_bay_hours_per_horizon": 10.409786,
+        "fabrication_bay_hours_per_week": 2.42895,
+        "part_mass_status": "not_assessed"
+      },
+      "site_tier": "priority_integrated",
+      "site_title": "Earth Subsurface Bunker",
+      "spares_requests": [
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 7.671429,
+          "applicable_robot_hours_per_week": 53.700003,
+          "base_rate_per_100_robot_hours": 0.5,
+          "expected_parts_per_week": 0.2685,
+          "fabrication_bay_hours_per_day": 0.095893,
+          "fabrication_bay_hours_per_horizon": 2.876786,
+          "fabrication_bay_hours_per_part": 2.5,
+          "fabrication_bay_hours_per_week": 0.67125,
+          "part_category": "actuator_brackets",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Actuator & Joint Mounting Brackets",
+          "wear_rationale": "Baseline 1.0 g enclosed bunker and dry-yard cyclic load factor (1.0x).",
+          "workshop_processes": [
+            "cnc_milling",
+            "deburring_and_dimensional_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 7.671429,
+          "applicable_robot_hours_per_week": 53.700003,
+          "base_rate_per_100_robot_hours": 1.2,
+          "expected_parts_per_week": 0.6444,
+          "fabrication_bay_hours_per_day": 0.046029,
+          "fabrication_bay_hours_per_horizon": 1.380857,
+          "fabrication_bay_hours_per_part": 0.5,
+          "fabrication_bay_hours_per_week": 0.3222,
+          "part_category": "cable_guides",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Harness Clips & Joint Cable Guides",
+          "wear_rationale": "Baseline terrestrial ambient harness wear factor (1.0x).",
+          "workshop_processes": [
+            "polymer_printing_or_machining",
+            "harness_clearance_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 7.671429,
+          "applicable_robot_hours_per_week": 53.700003,
+          "base_rate_per_100_robot_hours": 1.5,
+          "expected_parts_per_week": 0.8055,
+          "fabrication_bay_hours_per_day": 0.115071,
+          "fabrication_bay_hours_per_horizon": 3.452143,
+          "fabrication_bay_hours_per_part": 1.0,
+          "fabrication_bay_hours_per_week": 0.8055,
+          "part_category": "dust_seals",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Joint Bellows, Wipers & Dust-Exclusion Seals",
+          "wear_rationale": "Baseline terrestrial bunker and outdoor dry-yard dust exposure (1.0x).",
+          "workshop_processes": [
+            "seal_cutting_or_molding",
+            "dust_ingress_bench_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 2.0,
+          "expected_parts_per_week": 0.84,
+          "fabrication_bay_hours_per_day": 0.09,
+          "fabrication_bay_hours_per_horizon": 2.7,
+          "fabrication_bay_hours_per_part": 0.75,
+          "fabrication_bay_hours_per_week": 0.63,
+          "part_category": "gripper_pads",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "End-Effector Inert-Tote Gripper Pads",
+          "wear_rationale": "Baseline Pocket Pal inert tote and tool handoff contact wear (1.0x).",
+          "workshop_processes": [
+            "elastomer_molding_or_trimming",
+            "fixture_fit_check"
+          ]
+        }
+      ]
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Comparative pressurized subsea habitat (1.0 g, interruptible surface umbilical): limited to indoor Pocket Pal operations derived directly from all 12 registered Pocket Pal operations (12 * 0.5 h = 6.0 robot-h/day, 12.0 kWh/day, 6.0 local crew-h/day); heavy outdoor tracked BF-001 is excluded inside the subsea envelope.",
+      "atmosphere_mode": "pressurized_subsea_umbilical",
+      "fleet_operations": {
+        "allocation_policy": "priority_then_zone_id; zone_specialized_platforms_before_general_platforms; strict_registry_domain_eligibility",
+        "resource_status": "derived",
+        "totals": {
+          "electricity_kwh_per_day": 12.0,
+          "local_crew_hours_per_day": 6.0,
+          "remote_supervision_hours_per_day": 0.0,
+          "robot_hours_per_day": 6.0,
+          "robot_hours_per_week": 42.0
+        },
+        "zone_allocation": {
+          "by_platform": {
+            "bf-001": {
+              "active_operation_count": 0,
+              "allocated_hours_per_day": 0.0,
+              "availability_factor": 0.0,
+              "available_hours_per_day": 0.0,
+              "electricity_kwh_per_day": 0.0,
+              "eligible_zones": [],
+              "excluded": true,
+              "mode": "excluded",
+              "platform_class": "farm_yard_equipment_concept",
+              "unallocated_hours_per_day": 0.0
+            },
+            "pocket-pal": {
+              "active_operation_count": 12,
+              "allocated_hours_per_day": 6.0,
+              "availability_factor": 1.0,
+              "available_hours_per_day": 6.0,
+              "electricity_kwh_per_day": 12.0,
+              "eligible_zones": [
+                "bio-lab",
+                "fabrication-yard",
+                "farm",
+                "life-support"
+              ],
+              "excluded": false,
+              "mode": "full_registry",
+              "platform_class": "humanoid_concept",
+              "unallocated_hours_per_day": 0.0
+            }
+          },
+          "overall_status": "balanced",
+          "summary": {
+            "deficit_zone_count": 0,
+            "fulfilled_zone_count": 4,
+            "requesting_zone_count": 4,
+            "total_allocated_hours_per_day": 6.0,
+            "total_available_hours_per_day": 6.0,
+            "total_deficit_hours_per_day": 0.0,
+            "total_requested_hours_per_day": 6.0,
+            "total_unallocated_hours_per_day": 0.0,
+            "zero_request_zone_count": 0
+          },
+          "zones": [
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "habitat-scrubber-spares-restock",
+                "habitat-treatment-spares-restock",
+                "habitat-rejection-spares-restock"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.5
+              },
+              "allocated_hours_per_day": 1.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 1,
+              "rationale": "Site 'earth-underwater' baseline allocation for domain 'habitat_maintenance' (3 active registered operations).",
+              "registry_domain": "habitat_maintenance",
+              "requested_hours_per_day": 1.5,
+              "site_baseline_hours_per_day": 1.5,
+              "status": "fulfilled",
+              "zone_id": "life-support"
+            },
+            {
+              "active_operation_count": 1,
+              "active_operation_ids": [
+                "farm-pocket-pal-inert-tote-handoff"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 0.5
+              },
+              "allocated_hours_per_day": 0.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 2,
+              "rationale": "Site 'earth-underwater' baseline allocation for domain 'farm' (1 active registered operations).",
+              "registry_domain": "farm",
+              "requested_hours_per_day": 0.5,
+              "site_baseline_hours_per_day": 0.5,
+              "status": "fulfilled",
+              "zone_id": "farm"
+            },
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "oce-ri015-confined-space-valve-and-tool-handoff",
+                "oce-ri019-inspection-carry-and-tool-handoff",
+                "oce-ri020-inspection-carry-and-sensor-placement"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.5
+              },
+              "allocated_hours_per_day": 1.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 3,
+              "rationale": "Site 'earth-underwater' baseline allocation for domain 'construction' (3 active registered operations).",
+              "registry_domain": "construction",
+              "requested_hours_per_day": 1.5,
+              "site_baseline_hours_per_day": 1.5,
+              "status": "fulfilled",
+              "zone_id": "fabrication-yard"
+            },
+            {
+              "active_operation_count": 5,
+              "active_operation_ids": [
+                "lab-bioprinting-inert-custody-receipt",
+                "lab-artificial-womb-facilities-custody-chain",
+                "lab-organoid-size-interval-handoff",
+                "lab-baseevidence-desk-receipt",
+                "lab-iris-desk-receipt"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 2.5
+              },
+              "allocated_hours_per_day": 2.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 4,
+              "rationale": "Site 'earth-underwater' baseline allocation for domain 'lab_bench_receipt' (5 active registered operations).",
+              "registry_domain": "lab_bench_receipt",
+              "requested_hours_per_day": 2.5,
+              "site_baseline_hours_per_day": 2.5,
+              "status": "fulfilled",
+              "zone_id": "bio-lab"
+            }
+          ]
+        }
+      },
+      "gravity_g": 1.0,
+      "resupply_mode": "surface_umbilical_interruptible",
+      "site_id": "earth-underwater",
+      "site_spares_totals": {
+        "dominant_part_category": "dust_seals",
+        "dominant_part_hours_per_week": 0.756,
+        "expected_parts_per_week": 2.4444,
+        "fabrication_bay_hours_per_day": 0.3216,
+        "fabrication_bay_hours_per_horizon": 9.648,
+        "fabrication_bay_hours_per_week": 2.2512,
+        "part_mass_status": "not_assessed"
+      },
+      "site_tier": "comparative_exploration",
+      "site_title": "Earth Underwater Habitat",
+      "spares_requests": [
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 0.5,
+          "expected_parts_per_week": 0.21,
+          "fabrication_bay_hours_per_day": 0.075,
+          "fabrication_bay_hours_per_horizon": 2.25,
+          "fabrication_bay_hours_per_part": 2.5,
+          "fabrication_bay_hours_per_week": 0.525,
+          "part_category": "actuator_brackets",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Actuator & Joint Mounting Brackets",
+          "wear_rationale": "1.0x indoor pressurized subsea deck loading (Pocket Pal only; BF-001 excluded).",
+          "workshop_processes": [
+            "cnc_milling",
+            "deburring_and_dimensional_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 1.2,
+          "expected_parts_per_week": 0.5544,
+          "fabrication_bay_hours_per_day": 0.0396,
+          "fabrication_bay_hours_per_horizon": 1.188,
+          "fabrication_bay_hours_per_part": 0.5,
+          "fabrication_bay_hours_per_week": 0.2772,
+          "part_category": "cable_guides",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.1,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Harness Clips & Joint Cable Guides",
+          "wear_rationale": "1.1x humid pressurized cabin harness routing wear.",
+          "workshop_processes": [
+            "polymer_printing_or_machining",
+            "harness_clearance_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 1.5,
+          "expected_parts_per_week": 0.756,
+          "fabrication_bay_hours_per_day": 0.108,
+          "fabrication_bay_hours_per_horizon": 3.24,
+          "fabrication_bay_hours_per_part": 1.0,
+          "fabrication_bay_hours_per_week": 0.756,
+          "part_category": "dust_seals",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.2,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Joint Bellows, Wipers & Dust-Exclusion Seals",
+          "wear_rationale": "1.2x humidity and condensation barrier wiper wear inside pressurized subsea hull.",
+          "workshop_processes": [
+            "seal_cutting_or_molding",
+            "dust_ingress_bench_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 2.0,
+          "expected_parts_per_week": 0.924,
+          "fabrication_bay_hours_per_day": 0.099,
+          "fabrication_bay_hours_per_horizon": 2.97,
+          "fabrication_bay_hours_per_part": 0.75,
+          "fabrication_bay_hours_per_week": 0.693,
+          "part_category": "gripper_pads",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.1,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "End-Effector Inert-Tote Gripper Pads",
+          "wear_rationale": "1.1x humid cabin handling surface wear.",
+          "workshop_processes": [
+            "elastomer_molding_or_trimming",
+            "fixture_fit_check"
+          ]
+        }
+      ]
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Priority integrated Mars subsurface profile (0.38 g, thin CO2 exterior, fine iron-oxide dust and dust-storm energy-spill attenuation): both concept platforms apply across all four zones under a declared-assumption reduced-gravity and dust-seal inspection derate (Pocket Pal 0.85x = 5.1 h/day, BF-001 0.75x = 1.253572 h/day; total 6.353572 robot-h/day) with elevated dust-seal spares demand in examples/settlement-002/spares-requests.json.",
+      "atmosphere_mode": "pressurized_thin_co2_external",
+      "fleet_operations": {
+        "allocation_policy": "priority_then_zone_id; zone_specialized_platforms_before_general_platforms; strict_registry_domain_eligibility",
+        "resource_status": "declared_assumption",
+        "totals": {
+          "electricity_kwh_per_day": 16.485714,
+          "local_crew_hours_per_day": 6.353572,
+          "remote_supervision_hours_per_day": 0.0,
+          "robot_hours_per_day": 6.353572,
+          "robot_hours_per_week": 44.475004
+        },
+        "zone_allocation": {
+          "by_platform": {
+            "bf-001": {
+              "active_operation_count": 2,
+              "allocated_hours_per_day": 1.253572,
+              "availability_factor": 0.75,
+              "available_hours_per_day": 1.253572,
+              "electricity_kwh_per_day": 6.285714,
+              "eligible_zones": [
+                "farm"
+              ],
+              "excluded": false,
+              "mode": "derated_ledger",
+              "platform_class": "farm_yard_equipment_concept",
+              "unallocated_hours_per_day": 0.0
+            },
+            "pocket-pal": {
+              "active_operation_count": 12,
+              "allocated_hours_per_day": 5.1,
+              "availability_factor": 0.85,
+              "available_hours_per_day": 5.1,
+              "electricity_kwh_per_day": 10.2,
+              "eligible_zones": [
+                "bio-lab",
+                "fabrication-yard",
+                "farm",
+                "life-support"
+              ],
+              "excluded": false,
+              "mode": "derated_registry",
+              "platform_class": "humanoid_concept",
+              "unallocated_hours_per_day": 0.0
+            }
+          },
+          "overall_status": "balanced",
+          "summary": {
+            "deficit_zone_count": 0,
+            "fulfilled_zone_count": 4,
+            "requesting_zone_count": 4,
+            "total_allocated_hours_per_day": 6.353572,
+            "total_available_hours_per_day": 6.353572,
+            "total_deficit_hours_per_day": 0.0,
+            "total_requested_hours_per_day": 6.353572,
+            "total_unallocated_hours_per_day": 0.0,
+            "zero_request_zone_count": 0
+          },
+          "zones": [
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "habitat-scrubber-spares-restock",
+                "habitat-treatment-spares-restock",
+                "habitat-rejection-spares-restock"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.275
+              },
+              "allocated_hours_per_day": 1.275,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 1,
+              "rationale": "Site 'mars-subsurface' baseline allocation for domain 'habitat_maintenance' (3 active registered operations).",
+              "registry_domain": "habitat_maintenance",
+              "requested_hours_per_day": 1.275,
+              "site_baseline_hours_per_day": 1.275,
+              "status": "fulfilled",
+              "zone_id": "life-support"
+            },
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "farm-pocket-pal-inert-tote-handoff",
+                "farm-bf001-dry-yard-loader-staging",
+                "farm-bf001-storm-standby-contrast"
+              ],
+              "allocated_by_platform": {
+                "bf-001": 1.253572,
+                "pocket-pal": 0.425
+              },
+              "allocated_hours_per_day": 1.678572,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "bf-001",
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 2,
+              "rationale": "Site 'mars-subsurface' baseline allocation for domain 'farm' (3 active registered operations).",
+              "registry_domain": "farm",
+              "requested_hours_per_day": 1.678572,
+              "site_baseline_hours_per_day": 1.678572,
+              "status": "fulfilled",
+              "zone_id": "farm"
+            },
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "oce-ri015-confined-space-valve-and-tool-handoff",
+                "oce-ri019-inspection-carry-and-tool-handoff",
+                "oce-ri020-inspection-carry-and-sensor-placement"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.275
+              },
+              "allocated_hours_per_day": 1.275,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 3,
+              "rationale": "Site 'mars-subsurface' baseline allocation for domain 'construction' (3 active registered operations).",
+              "registry_domain": "construction",
+              "requested_hours_per_day": 1.275,
+              "site_baseline_hours_per_day": 1.275,
+              "status": "fulfilled",
+              "zone_id": "fabrication-yard"
+            },
+            {
+              "active_operation_count": 5,
+              "active_operation_ids": [
+                "lab-bioprinting-inert-custody-receipt",
+                "lab-artificial-womb-facilities-custody-chain",
+                "lab-organoid-size-interval-handoff",
+                "lab-baseevidence-desk-receipt",
+                "lab-iris-desk-receipt"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 2.125
+              },
+              "allocated_hours_per_day": 2.125,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 4,
+              "rationale": "Site 'mars-subsurface' baseline allocation for domain 'lab_bench_receipt' (5 active registered operations).",
+              "registry_domain": "lab_bench_receipt",
+              "requested_hours_per_day": 2.125,
+              "site_baseline_hours_per_day": 2.125,
+              "status": "fulfilled",
+              "zone_id": "bio-lab"
+            }
+          ]
+        }
+      },
+      "gravity_g": 0.38,
+      "resupply_mode": "infrequent_transfer_window",
+      "site_id": "mars-subsurface",
+      "site_spares_totals": {
+        "dominant_part_category": "dust_seals",
+        "dominant_part_hours_per_week": 1.33425,
+        "expected_parts_per_week": 2.964795,
+        "fabrication_bay_hours_per_day": 0.399936,
+        "fabrication_bay_hours_per_horizon": 11.998062,
+        "fabrication_bay_hours_per_week": 2.799548,
+        "part_mass_status": "not_assessed"
+      },
+      "site_tier": "priority_integrated",
+      "site_title": "Mars Subsurface Habitat",
+      "spares_requests": [
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 6.353572,
+          "applicable_robot_hours_per_week": 44.475004,
+          "base_rate_per_100_robot_hours": 0.5,
+          "expected_parts_per_week": 0.222375,
+          "fabrication_bay_hours_per_day": 0.07942,
+          "fabrication_bay_hours_per_horizon": 2.382591,
+          "fabrication_bay_hours_per_part": 2.5,
+          "fabrication_bay_hours_per_week": 0.555938,
+          "part_category": "actuator_brackets",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Actuator & Joint Mounting Brackets",
+          "wear_rationale": "Conservative 1.0x structural load factor at 0.38 g with surface dust loading.",
+          "workshop_processes": [
+            "cnc_milling",
+            "deburring_and_dimensional_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 6.353572,
+          "applicable_robot_hours_per_week": 44.475004,
+          "base_rate_per_100_robot_hours": 1.2,
+          "expected_parts_per_week": 0.58707,
+          "fabrication_bay_hours_per_day": 0.041934,
+          "fabrication_bay_hours_per_horizon": 1.258007,
+          "fabrication_bay_hours_per_part": 0.5,
+          "fabrication_bay_hours_per_week": 0.293535,
+          "part_category": "cable_guides",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.1,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Harness Clips & Joint Cable Guides",
+          "wear_rationale": "1.1x thermal and fine-dust harness wear factor.",
+          "workshop_processes": [
+            "polymer_printing_or_machining",
+            "harness_clearance_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 6.353572,
+          "applicable_robot_hours_per_week": 44.475004,
+          "base_rate_per_100_robot_hours": 1.5,
+          "expected_parts_per_week": 1.33425,
+          "fabrication_bay_hours_per_day": 0.190607,
+          "fabrication_bay_hours_per_horizon": 5.718214,
+          "fabrication_bay_hours_per_part": 1.0,
+          "fabrication_bay_hours_per_week": 1.33425,
+          "part_category": "dust_seals",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 2.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Joint Bellows, Wipers & Dust-Exclusion Seals",
+          "wear_rationale": "2.0x wear multiplier for fine Martian iron-oxide dust ingress during dust-storm cycles.",
+          "workshop_processes": [
+            "seal_cutting_or_molding",
+            "dust_ingress_bench_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 5.1,
+          "applicable_robot_hours_per_week": 35.7,
+          "base_rate_per_100_robot_hours": 2.0,
+          "expected_parts_per_week": 0.8211,
+          "fabrication_bay_hours_per_day": 0.087975,
+          "fabrication_bay_hours_per_horizon": 2.63925,
+          "fabrication_bay_hours_per_part": 0.75,
+          "fabrication_bay_hours_per_week": 0.615825,
+          "part_category": "gripper_pads",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.15,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "End-Effector Inert-Tote Gripper Pads",
+          "wear_rationale": "1.15x surface abrasion factor from fine Martian dust on field totes.",
+          "workshop_processes": [
+            "elastomer_molding_or_trimming",
+            "fixture_fit_check"
+          ]
+        }
+      ]
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Priority integrated Moon subsurface profile (0.165 g, external vacuum, abrasive electrostatic regolith, lunar-night darkness energy-spill boundary): both concept platforms apply across all four zones under a declared-assumption reduced-gravity and dust-seal inspection derate (Pocket Pal 0.80x = 4.8 h/day, BF-001 0.65x = 1.086429 h/day; total 5.886429 robot-h/day) with elevated dust-seal spares demand in examples/settlement-002/spares-requests.json.",
+      "atmosphere_mode": "pressurized_vacuum_external",
+      "fleet_operations": {
+        "allocation_policy": "priority_then_zone_id; zone_specialized_platforms_before_general_platforms; strict_registry_domain_eligibility",
+        "resource_status": "declared_assumption",
+        "totals": {
+          "electricity_kwh_per_day": 15.047619,
+          "local_crew_hours_per_day": 5.886429,
+          "remote_supervision_hours_per_day": 0.0,
+          "robot_hours_per_day": 5.886429,
+          "robot_hours_per_week": 41.205003
+        },
+        "zone_allocation": {
+          "by_platform": {
+            "bf-001": {
+              "active_operation_count": 2,
+              "allocated_hours_per_day": 1.086429,
+              "availability_factor": 0.65,
+              "available_hours_per_day": 1.086429,
+              "electricity_kwh_per_day": 5.447619,
+              "eligible_zones": [
+                "farm"
+              ],
+              "excluded": false,
+              "mode": "derated_ledger",
+              "platform_class": "farm_yard_equipment_concept",
+              "unallocated_hours_per_day": 0.0
+            },
+            "pocket-pal": {
+              "active_operation_count": 12,
+              "allocated_hours_per_day": 4.8,
+              "availability_factor": 0.8,
+              "available_hours_per_day": 4.8,
+              "electricity_kwh_per_day": 9.6,
+              "eligible_zones": [
+                "bio-lab",
+                "fabrication-yard",
+                "farm",
+                "life-support"
+              ],
+              "excluded": false,
+              "mode": "derated_registry",
+              "platform_class": "humanoid_concept",
+              "unallocated_hours_per_day": 0.0
+            }
+          },
+          "overall_status": "balanced",
+          "summary": {
+            "deficit_zone_count": 0,
+            "fulfilled_zone_count": 4,
+            "requesting_zone_count": 4,
+            "total_allocated_hours_per_day": 5.886429,
+            "total_available_hours_per_day": 5.886429,
+            "total_deficit_hours_per_day": 0.0,
+            "total_requested_hours_per_day": 5.886429,
+            "total_unallocated_hours_per_day": 0.0,
+            "zero_request_zone_count": 0
+          },
+          "zones": [
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "habitat-scrubber-spares-restock",
+                "habitat-treatment-spares-restock",
+                "habitat-rejection-spares-restock"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.2
+              },
+              "allocated_hours_per_day": 1.2,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 1,
+              "rationale": "Site 'moon-subsurface' baseline allocation for domain 'habitat_maintenance' (3 active registered operations).",
+              "registry_domain": "habitat_maintenance",
+              "requested_hours_per_day": 1.2,
+              "site_baseline_hours_per_day": 1.2,
+              "status": "fulfilled",
+              "zone_id": "life-support"
+            },
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "farm-pocket-pal-inert-tote-handoff",
+                "farm-bf001-dry-yard-loader-staging",
+                "farm-bf001-storm-standby-contrast"
+              ],
+              "allocated_by_platform": {
+                "bf-001": 1.086429,
+                "pocket-pal": 0.4
+              },
+              "allocated_hours_per_day": 1.486429,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "bf-001",
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 2,
+              "rationale": "Site 'moon-subsurface' baseline allocation for domain 'farm' (3 active registered operations).",
+              "registry_domain": "farm",
+              "requested_hours_per_day": 1.486429,
+              "site_baseline_hours_per_day": 1.486429,
+              "status": "fulfilled",
+              "zone_id": "farm"
+            },
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "oce-ri015-confined-space-valve-and-tool-handoff",
+                "oce-ri019-inspection-carry-and-tool-handoff",
+                "oce-ri020-inspection-carry-and-sensor-placement"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.2
+              },
+              "allocated_hours_per_day": 1.2,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 3,
+              "rationale": "Site 'moon-subsurface' baseline allocation for domain 'construction' (3 active registered operations).",
+              "registry_domain": "construction",
+              "requested_hours_per_day": 1.2,
+              "site_baseline_hours_per_day": 1.2,
+              "status": "fulfilled",
+              "zone_id": "fabrication-yard"
+            },
+            {
+              "active_operation_count": 5,
+              "active_operation_ids": [
+                "lab-bioprinting-inert-custody-receipt",
+                "lab-artificial-womb-facilities-custody-chain",
+                "lab-organoid-size-interval-handoff",
+                "lab-baseevidence-desk-receipt",
+                "lab-iris-desk-receipt"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 2.0
+              },
+              "allocated_hours_per_day": 2.0,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 4,
+              "rationale": "Site 'moon-subsurface' baseline allocation for domain 'lab_bench_receipt' (5 active registered operations).",
+              "registry_domain": "lab_bench_receipt",
+              "requested_hours_per_day": 2.0,
+              "site_baseline_hours_per_day": 2.0,
+              "status": "fulfilled",
+              "zone_id": "bio-lab"
+            }
+          ]
+        }
+      },
+      "gravity_g": 0.165,
+      "resupply_mode": "periodic_orbital_resupply",
+      "site_id": "moon-subsurface",
+      "site_spares_totals": {
+        "dominant_part_category": "dust_seals",
+        "dominant_part_hours_per_week": 1.545188,
+        "expected_parts_per_week": 3.184565,
+        "fabrication_bay_hours_per_day": 0.426703,
+        "fabrication_bay_hours_per_horizon": 12.801116,
+        "fabrication_bay_hours_per_week": 2.986927,
+        "part_mass_status": "not_assessed"
+      },
+      "site_tier": "priority_integrated",
+      "site_title": "Moon Subsurface Habitat",
+      "spares_requests": [
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 5.886429,
+          "applicable_robot_hours_per_week": 41.205003,
+          "base_rate_per_100_robot_hours": 0.5,
+          "expected_parts_per_week": 0.206025,
+          "fabrication_bay_hours_per_day": 0.07358,
+          "fabrication_bay_hours_per_horizon": 2.207413,
+          "fabrication_bay_hours_per_part": 2.5,
+          "fabrication_bay_hours_per_week": 0.515063,
+          "part_category": "actuator_brackets",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Actuator & Joint Mounting Brackets",
+          "wear_rationale": "Conservative 1.0x factor under 0.165 g static load plus airlock thermal cycling.",
+          "workshop_processes": [
+            "cnc_milling",
+            "deburring_and_dimensional_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 5.886429,
+          "applicable_robot_hours_per_week": 41.205003,
+          "base_rate_per_100_robot_hours": 1.2,
+          "expected_parts_per_week": 0.593352,
+          "fabrication_bay_hours_per_day": 0.042382,
+          "fabrication_bay_hours_per_horizon": 1.271469,
+          "fabrication_bay_hours_per_part": 0.5,
+          "fabrication_bay_hours_per_week": 0.296676,
+          "part_category": "cable_guides",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.2,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Harness Clips & Joint Cable Guides",
+          "wear_rationale": "1.2x flex-fatigue factor for lunar airlock and exterior thermal excursions.",
+          "workshop_processes": [
+            "polymer_printing_or_machining",
+            "harness_clearance_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal",
+            "bf-001"
+          ],
+          "applicable_robot_hours_per_day": 5.886429,
+          "applicable_robot_hours_per_week": 41.205003,
+          "base_rate_per_100_robot_hours": 1.5,
+          "expected_parts_per_week": 1.545188,
+          "fabrication_bay_hours_per_day": 0.220741,
+          "fabrication_bay_hours_per_horizon": 6.622234,
+          "fabrication_bay_hours_per_part": 1.0,
+          "fabrication_bay_hours_per_week": 1.545188,
+          "part_category": "dust_seals",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 2.5,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Joint Bellows, Wipers & Dust-Exclusion Seals",
+          "wear_rationale": "2.5x peak wear multiplier driven by sharp abrasive electrostatic lunar regolith.",
+          "workshop_processes": [
+            "seal_cutting_or_molding",
+            "dust_ingress_bench_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 4.8,
+          "applicable_robot_hours_per_week": 33.6,
+          "base_rate_per_100_robot_hours": 2.0,
+          "expected_parts_per_week": 0.84,
+          "fabrication_bay_hours_per_day": 0.09,
+          "fabrication_bay_hours_per_horizon": 2.7,
+          "fabrication_bay_hours_per_part": 0.75,
+          "fabrication_bay_hours_per_week": 0.63,
+          "part_category": "gripper_pads",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.25,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "End-Effector Inert-Tote Gripper Pads",
+          "wear_rationale": "1.25x contact abrasion multiplier from regolith trace transfer on airlock totes.",
+          "workshop_processes": [
+            "elastomer_molding_or_trimming",
+            "fixture_fit_check"
+          ]
+        }
+      ]
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Comparative ISS-like orbital station (0.0 g pressurized microgravity): zero-g locomotion precludes bipedal walking and heavy tracked BF-001; limited to a declared-assumption anchored/tethered Pocket Pal workstation manipulation subset (6 registered indoor/bench ops * 0.5 h = 3.0 robot-h/day, 6.0 kWh/day, 3.0 onboard crew-h/day under 1:1 supervision).",
+      "atmosphere_mode": "pressurized_microgravity",
+      "fleet_operations": {
+        "allocation_policy": "priority_then_zone_id; zone_specialized_platforms_before_general_platforms; strict_registry_domain_eligibility",
+        "resource_status": "declared_assumption",
+        "totals": {
+          "electricity_kwh_per_day": 6.0,
+          "local_crew_hours_per_day": 3.0,
+          "remote_supervision_hours_per_day": 0.0,
+          "robot_hours_per_day": 3.0,
+          "robot_hours_per_week": 21.0
+        },
+        "zone_allocation": {
+          "by_platform": {
+            "bf-001": {
+              "active_operation_count": 0,
+              "allocated_hours_per_day": 0.0,
+              "availability_factor": 0.0,
+              "available_hours_per_day": 0.0,
+              "electricity_kwh_per_day": 0.0,
+              "eligible_zones": [],
+              "excluded": true,
+              "mode": "excluded",
+              "platform_class": "farm_yard_equipment_concept",
+              "unallocated_hours_per_day": 0.0
+            },
+            "pocket-pal": {
+              "active_operation_count": 6,
+              "allocated_hours_per_day": 3.0,
+              "availability_factor": 0.5,
+              "available_hours_per_day": 3.0,
+              "electricity_kwh_per_day": 6.0,
+              "eligible_zones": [
+                "bio-lab",
+                "fabrication-yard",
+                "life-support"
+              ],
+              "excluded": false,
+              "mode": "microgravity_workstation_subset",
+              "platform_class": "humanoid_concept",
+              "unallocated_hours_per_day": 0.0
+            }
+          },
+          "overall_status": "balanced",
+          "summary": {
+            "deficit_zone_count": 0,
+            "fulfilled_zone_count": 3,
+            "requesting_zone_count": 4,
+            "total_allocated_hours_per_day": 3.0,
+            "total_available_hours_per_day": 3.0,
+            "total_deficit_hours_per_day": 0.0,
+            "total_requested_hours_per_day": 3.0,
+            "total_unallocated_hours_per_day": 0.0,
+            "zero_request_zone_count": 1
+          },
+          "zones": [
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "habitat-scrubber-spares-restock",
+                "habitat-treatment-spares-restock",
+                "habitat-rejection-spares-restock"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.5
+              },
+              "allocated_hours_per_day": 1.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 1,
+              "rationale": "Site 'orbital-station' baseline allocation for domain 'habitat_maintenance' (3 active registered operations).",
+              "registry_domain": "habitat_maintenance",
+              "requested_hours_per_day": 1.5,
+              "site_baseline_hours_per_day": 1.5,
+              "status": "fulfilled",
+              "zone_id": "life-support"
+            },
+            {
+              "active_operation_count": 0,
+              "active_operation_ids": [],
+              "allocated_by_platform": {},
+              "allocated_hours_per_day": 0.0,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [],
+              "fulfillment_fraction": 1.0,
+              "priority": 2,
+              "rationale": "Site 'orbital-station' baseline allocation for domain 'farm' (0 active registered operations).",
+              "registry_domain": "farm",
+              "requested_hours_per_day": 0.0,
+              "site_baseline_hours_per_day": 0.0,
+              "status": "zero_request",
+              "zone_id": "farm"
+            },
+            {
+              "active_operation_count": 1,
+              "active_operation_ids": [
+                "oce-ri015-confined-space-valve-and-tool-handoff"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 0.5
+              },
+              "allocated_hours_per_day": 0.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 3,
+              "rationale": "Site 'orbital-station' baseline allocation for domain 'construction' (1 active registered operations).",
+              "registry_domain": "construction",
+              "requested_hours_per_day": 0.5,
+              "site_baseline_hours_per_day": 0.5,
+              "status": "fulfilled",
+              "zone_id": "fabrication-yard"
+            },
+            {
+              "active_operation_count": 2,
+              "active_operation_ids": [
+                "lab-bioprinting-inert-custody-receipt",
+                "lab-artificial-womb-facilities-custody-chain"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.0
+              },
+              "allocated_hours_per_day": 1.0,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 4,
+              "rationale": "Site 'orbital-station' baseline allocation for domain 'lab_bench_receipt' (2 active registered operations).",
+              "registry_domain": "lab_bench_receipt",
+              "requested_hours_per_day": 1.0,
+              "site_baseline_hours_per_day": 1.0,
+              "status": "fulfilled",
+              "zone_id": "bio-lab"
+            }
+          ]
+        }
+      },
+      "gravity_g": 0.0,
+      "resupply_mode": "periodic_cargo_vehicle",
+      "site_id": "orbital-station",
+      "site_spares_totals": {
+        "dominant_part_category": "gripper_pads",
+        "dominant_part_hours_per_week": 0.315,
+        "expected_parts_per_week": 0.94605,
+        "fabrication_bay_hours_per_day": 0.116325,
+        "fabrication_bay_hours_per_horizon": 3.48975,
+        "fabrication_bay_hours_per_week": 0.814275,
+        "part_mass_status": "not_assessed"
+      },
+      "site_tier": "comparative_exploration",
+      "site_title": "ISS-Like Orbital Station",
+      "spares_requests": [
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 3.0,
+          "applicable_robot_hours_per_week": 21.0,
+          "base_rate_per_100_robot_hours": 0.5,
+          "expected_parts_per_week": 0.07875,
+          "fabrication_bay_hours_per_day": 0.028125,
+          "fabrication_bay_hours_per_horizon": 0.84375,
+          "fabrication_bay_hours_per_part": 2.5,
+          "fabrication_bay_hours_per_week": 0.196875,
+          "part_category": "actuator_brackets",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 0.75,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Actuator & Joint Mounting Brackets",
+          "wear_rationale": "0.75x reduced gravitational shock loading on anchored 0.0 g workstation brackets.",
+          "workshop_processes": [
+            "cnc_milling",
+            "deburring_and_dimensional_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 3.0,
+          "applicable_robot_hours_per_week": 21.0,
+          "base_rate_per_100_robot_hours": 1.2,
+          "expected_parts_per_week": 0.2898,
+          "fabrication_bay_hours_per_day": 0.0207,
+          "fabrication_bay_hours_per_horizon": 0.621,
+          "fabrication_bay_hours_per_part": 0.5,
+          "fabrication_bay_hours_per_week": 0.1449,
+          "part_category": "cable_guides",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.15,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Harness Clips & Joint Cable Guides",
+          "wear_rationale": "1.15x wear on anchored workstation tether and umbilical routing clips.",
+          "workshop_processes": [
+            "polymer_printing_or_machining",
+            "harness_clearance_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 3.0,
+          "applicable_robot_hours_per_week": 21.0,
+          "base_rate_per_100_robot_hours": 1.5,
+          "expected_parts_per_week": 0.1575,
+          "fabrication_bay_hours_per_day": 0.0225,
+          "fabrication_bay_hours_per_horizon": 0.675,
+          "fabrication_bay_hours_per_part": 1.0,
+          "fabrication_bay_hours_per_week": 0.1575,
+          "part_category": "dust_seals",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 0.5,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Joint Bellows, Wipers & Dust-Exclusion Seals",
+          "wear_rationale": "0.5x filtered pressurized microgravity cabin environment with minimal abrasive dust.",
+          "workshop_processes": [
+            "seal_cutting_or_molding",
+            "dust_ingress_bench_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 3.0,
+          "applicable_robot_hours_per_week": 21.0,
+          "base_rate_per_100_robot_hours": 2.0,
+          "expected_parts_per_week": 0.42,
+          "fabrication_bay_hours_per_day": 0.045,
+          "fabrication_bay_hours_per_horizon": 1.35,
+          "fabrication_bay_hours_per_part": 0.75,
+          "fabrication_bay_hours_per_week": 0.315,
+          "part_category": "gripper_pads",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "End-Effector Inert-Tote Gripper Pads",
+          "wear_rationale": "1.0x nominal anchored manipulation contact pad wear.",
+          "workshop_processes": [
+            "elastomer_molding_or_trimming",
+            "fixture_fit_check"
+          ]
+        }
+      ]
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Comparative uncrewed/periodically tended satellite platform (0.0 g microgravity, eclipse cycling): zero-g locomotion precludes bipedal walking and heavy tracked BF-001; limited to a declared-assumption periodic tethered/teleoperated servicing envelope (2 registered servicing ops * 0.5 h = 1.0 robot-h/day, 2.0 kWh/day) with 0.0 local resident crew-h/day (1.0 h/day mandatory remote ground/station teleoperation supervision; zero unsupervised autonomy).",
+      "atmosphere_mode": "uncrewed_or_tended_microgravity",
+      "fleet_operations": {
+        "allocation_policy": "priority_then_zone_id; zone_specialized_platforms_before_general_platforms; strict_registry_domain_eligibility",
+        "resource_status": "declared_assumption",
+        "totals": {
+          "electricity_kwh_per_day": 2.0,
+          "local_crew_hours_per_day": 0.0,
+          "remote_supervision_hours_per_day": 1.0,
+          "robot_hours_per_day": 1.0,
+          "robot_hours_per_week": 7.0
+        },
+        "zone_allocation": {
+          "by_platform": {
+            "bf-001": {
+              "active_operation_count": 0,
+              "allocated_hours_per_day": 0.0,
+              "availability_factor": 0.0,
+              "available_hours_per_day": 0.0,
+              "electricity_kwh_per_day": 0.0,
+              "eligible_zones": [],
+              "excluded": true,
+              "mode": "excluded",
+              "platform_class": "farm_yard_equipment_concept",
+              "unallocated_hours_per_day": 0.0
+            },
+            "pocket-pal": {
+              "active_operation_count": 2,
+              "allocated_hours_per_day": 1.0,
+              "availability_factor": 0.166667,
+              "available_hours_per_day": 1.0,
+              "electricity_kwh_per_day": 2.0,
+              "eligible_zones": [
+                "fabrication-yard",
+                "life-support"
+              ],
+              "excluded": false,
+              "mode": "microgravity_teleop_servicing_subset",
+              "platform_class": "humanoid_concept",
+              "unallocated_hours_per_day": 0.0
+            }
+          },
+          "overall_status": "balanced",
+          "summary": {
+            "deficit_zone_count": 0,
+            "fulfilled_zone_count": 2,
+            "requesting_zone_count": 4,
+            "total_allocated_hours_per_day": 1.0,
+            "total_available_hours_per_day": 1.0,
+            "total_deficit_hours_per_day": 0.0,
+            "total_requested_hours_per_day": 1.0,
+            "total_unallocated_hours_per_day": 0.0,
+            "zero_request_zone_count": 2
+          },
+          "zones": [
+            {
+              "active_operation_count": 1,
+              "active_operation_ids": [
+                "habitat-rejection-spares-restock"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 0.5
+              },
+              "allocated_hours_per_day": 0.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 1,
+              "rationale": "Site 'satellite-platform' baseline allocation for domain 'habitat_maintenance' (1 active registered operations).",
+              "registry_domain": "habitat_maintenance",
+              "requested_hours_per_day": 0.5,
+              "site_baseline_hours_per_day": 0.5,
+              "status": "fulfilled",
+              "zone_id": "life-support"
+            },
+            {
+              "active_operation_count": 0,
+              "active_operation_ids": [],
+              "allocated_by_platform": {},
+              "allocated_hours_per_day": 0.0,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [],
+              "fulfillment_fraction": 1.0,
+              "priority": 2,
+              "rationale": "Site 'satellite-platform' baseline allocation for domain 'farm' (0 active registered operations).",
+              "registry_domain": "farm",
+              "requested_hours_per_day": 0.0,
+              "site_baseline_hours_per_day": 0.0,
+              "status": "zero_request",
+              "zone_id": "farm"
+            },
+            {
+              "active_operation_count": 1,
+              "active_operation_ids": [
+                "oce-ri020-inspection-carry-and-sensor-placement"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 0.5
+              },
+              "allocated_hours_per_day": 0.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 3,
+              "rationale": "Site 'satellite-platform' baseline allocation for domain 'construction' (1 active registered operations).",
+              "registry_domain": "construction",
+              "requested_hours_per_day": 0.5,
+              "site_baseline_hours_per_day": 0.5,
+              "status": "fulfilled",
+              "zone_id": "fabrication-yard"
+            },
+            {
+              "active_operation_count": 0,
+              "active_operation_ids": [],
+              "allocated_by_platform": {},
+              "allocated_hours_per_day": 0.0,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [],
+              "fulfillment_fraction": 1.0,
+              "priority": 4,
+              "rationale": "Site 'satellite-platform' baseline allocation for domain 'lab_bench_receipt' (0 active registered operations).",
+              "registry_domain": "lab_bench_receipt",
+              "requested_hours_per_day": 0.0,
+              "site_baseline_hours_per_day": 0.0,
+              "status": "zero_request",
+              "zone_id": "bio-lab"
+            }
+          ]
+        }
+      },
+      "gravity_g": 0.0,
+      "resupply_mode": "eclipse_cycling_minimal_resupply",
+      "site_id": "satellite-platform",
+      "site_spares_totals": {
+        "dominant_part_category": "gripper_pads",
+        "dominant_part_hours_per_week": 0.105,
+        "expected_parts_per_week": 0.32375,
+        "fabrication_bay_hours_per_day": 0.039375,
+        "fabrication_bay_hours_per_horizon": 1.18125,
+        "fabrication_bay_hours_per_week": 0.275625,
+        "part_mass_status": "not_assessed"
+      },
+      "site_tier": "comparative_exploration",
+      "site_title": "Uncrewed / Tended Satellite Platform",
+      "spares_requests": [
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 1.0,
+          "applicable_robot_hours_per_week": 7.0,
+          "base_rate_per_100_robot_hours": 0.5,
+          "expected_parts_per_week": 0.02625,
+          "fabrication_bay_hours_per_day": 0.009375,
+          "fabrication_bay_hours_per_horizon": 0.28125,
+          "fabrication_bay_hours_per_part": 2.5,
+          "fabrication_bay_hours_per_week": 0.065625,
+          "part_category": "actuator_brackets",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 0.75,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Actuator & Joint Mounting Brackets",
+          "wear_rationale": "0.75x reduced gravitational shock loading on periodic tethered 0.0 g servicing arms.",
+          "workshop_processes": [
+            "cnc_milling",
+            "deburring_and_dimensional_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 1.0,
+          "applicable_robot_hours_per_week": 7.0,
+          "base_rate_per_100_robot_hours": 1.2,
+          "expected_parts_per_week": 0.105,
+          "fabrication_bay_hours_per_day": 0.0075,
+          "fabrication_bay_hours_per_horizon": 0.225,
+          "fabrication_bay_hours_per_part": 0.5,
+          "fabrication_bay_hours_per_week": 0.0525,
+          "part_category": "cable_guides",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.25,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Harness Clips & Joint Cable Guides",
+          "wear_rationale": "1.25x eclipse thermal-cycling and tether-routing fatigue factor.",
+          "workshop_processes": [
+            "polymer_printing_or_machining",
+            "harness_clearance_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 1.0,
+          "applicable_robot_hours_per_week": 7.0,
+          "base_rate_per_100_robot_hours": 1.5,
+          "expected_parts_per_week": 0.0525,
+          "fabrication_bay_hours_per_day": 0.0075,
+          "fabrication_bay_hours_per_horizon": 0.225,
+          "fabrication_bay_hours_per_part": 1.0,
+          "fabrication_bay_hours_per_week": 0.0525,
+          "part_category": "dust_seals",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 0.5,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Joint Bellows, Wipers & Dust-Exclusion Seals",
+          "wear_rationale": "0.5x non-regolith orbital servicing environment; thermal wiper inspection still required.",
+          "workshop_processes": [
+            "seal_cutting_or_molding",
+            "dust_ingress_bench_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 1.0,
+          "applicable_robot_hours_per_week": 7.0,
+          "base_rate_per_100_robot_hours": 2.0,
+          "expected_parts_per_week": 0.14,
+          "fabrication_bay_hours_per_day": 0.015,
+          "fabrication_bay_hours_per_horizon": 0.45,
+          "fabrication_bay_hours_per_part": 0.75,
+          "fabrication_bay_hours_per_week": 0.105,
+          "part_category": "gripper_pads",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "End-Effector Inert-Tote Gripper Pads",
+          "wear_rationale": "1.0x nominal tethered servicing grasp contact pad wear.",
+          "workshop_processes": [
+            "elastomer_molding_or_trimming",
+            "fixture_fit_check"
+          ]
+        }
+      ]
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Comparative high-altitude sky-island habitat (1.0 g, intermittent wind and condensation): limited to indoor Pocket Pal operations derived directly from all 12 registered Pocket Pal operations (12 * 0.5 h = 6.0 robot-h/day, 12.0 kWh/day, 6.0 local crew-h/day); heavy outdoor tracked BF-001 is excluded on the confined elevated platform.",
+      "atmosphere_mode": "high_altitude_wind_condensation",
+      "fleet_operations": {
+        "allocation_policy": "priority_then_zone_id; zone_specialized_platforms_before_general_platforms; strict_registry_domain_eligibility",
+        "resource_status": "derived",
+        "totals": {
+          "electricity_kwh_per_day": 12.0,
+          "local_crew_hours_per_day": 6.0,
+          "remote_supervision_hours_per_day": 0.0,
+          "robot_hours_per_day": 6.0,
+          "robot_hours_per_week": 42.0
+        },
+        "zone_allocation": {
+          "by_platform": {
+            "bf-001": {
+              "active_operation_count": 0,
+              "allocated_hours_per_day": 0.0,
+              "availability_factor": 0.0,
+              "available_hours_per_day": 0.0,
+              "electricity_kwh_per_day": 0.0,
+              "eligible_zones": [],
+              "excluded": true,
+              "mode": "excluded",
+              "platform_class": "farm_yard_equipment_concept",
+              "unallocated_hours_per_day": 0.0
+            },
+            "pocket-pal": {
+              "active_operation_count": 12,
+              "allocated_hours_per_day": 6.0,
+              "availability_factor": 1.0,
+              "available_hours_per_day": 6.0,
+              "electricity_kwh_per_day": 12.0,
+              "eligible_zones": [
+                "bio-lab",
+                "fabrication-yard",
+                "farm",
+                "life-support"
+              ],
+              "excluded": false,
+              "mode": "full_registry",
+              "platform_class": "humanoid_concept",
+              "unallocated_hours_per_day": 0.0
+            }
+          },
+          "overall_status": "balanced",
+          "summary": {
+            "deficit_zone_count": 0,
+            "fulfilled_zone_count": 4,
+            "requesting_zone_count": 4,
+            "total_allocated_hours_per_day": 6.0,
+            "total_available_hours_per_day": 6.0,
+            "total_deficit_hours_per_day": 0.0,
+            "total_requested_hours_per_day": 6.0,
+            "total_unallocated_hours_per_day": 0.0,
+            "zero_request_zone_count": 0
+          },
+          "zones": [
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "habitat-scrubber-spares-restock",
+                "habitat-treatment-spares-restock",
+                "habitat-rejection-spares-restock"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.5
+              },
+              "allocated_hours_per_day": 1.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 1,
+              "rationale": "Site 'sky-island' baseline allocation for domain 'habitat_maintenance' (3 active registered operations).",
+              "registry_domain": "habitat_maintenance",
+              "requested_hours_per_day": 1.5,
+              "site_baseline_hours_per_day": 1.5,
+              "status": "fulfilled",
+              "zone_id": "life-support"
+            },
+            {
+              "active_operation_count": 1,
+              "active_operation_ids": [
+                "farm-pocket-pal-inert-tote-handoff"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 0.5
+              },
+              "allocated_hours_per_day": 0.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 2,
+              "rationale": "Site 'sky-island' baseline allocation for domain 'farm' (1 active registered operations).",
+              "registry_domain": "farm",
+              "requested_hours_per_day": 0.5,
+              "site_baseline_hours_per_day": 0.5,
+              "status": "fulfilled",
+              "zone_id": "farm"
+            },
+            {
+              "active_operation_count": 3,
+              "active_operation_ids": [
+                "oce-ri015-confined-space-valve-and-tool-handoff",
+                "oce-ri019-inspection-carry-and-tool-handoff",
+                "oce-ri020-inspection-carry-and-sensor-placement"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 1.5
+              },
+              "allocated_hours_per_day": 1.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 3,
+              "rationale": "Site 'sky-island' baseline allocation for domain 'construction' (3 active registered operations).",
+              "registry_domain": "construction",
+              "requested_hours_per_day": 1.5,
+              "site_baseline_hours_per_day": 1.5,
+              "status": "fulfilled",
+              "zone_id": "fabrication-yard"
+            },
+            {
+              "active_operation_count": 5,
+              "active_operation_ids": [
+                "lab-bioprinting-inert-custody-receipt",
+                "lab-artificial-womb-facilities-custody-chain",
+                "lab-organoid-size-interval-handoff",
+                "lab-baseevidence-desk-receipt",
+                "lab-iris-desk-receipt"
+              ],
+              "allocated_by_platform": {
+                "pocket-pal": 2.5
+              },
+              "allocated_hours_per_day": 2.5,
+              "deficit_hours_per_day": 0.0,
+              "eligible_platforms": [
+                "pocket-pal"
+              ],
+              "fulfillment_fraction": 1.0,
+              "priority": 4,
+              "rationale": "Site 'sky-island' baseline allocation for domain 'lab_bench_receipt' (5 active registered operations).",
+              "registry_domain": "lab_bench_receipt",
+              "requested_hours_per_day": 2.5,
+              "site_baseline_hours_per_day": 2.5,
+              "status": "fulfilled",
+              "zone_id": "bio-lab"
+            }
+          ]
+        }
+      },
+      "gravity_g": 1.0,
+      "resupply_mode": "wind_and_condensation_intermittent",
+      "site_id": "sky-island",
+      "site_spares_totals": {
+        "dominant_part_category": "dust_seals",
+        "dominant_part_hours_per_week": 0.693,
+        "expected_parts_per_week": 2.2722,
+        "fabrication_bay_hours_per_day": 0.3018,
+        "fabrication_bay_hours_per_horizon": 9.054,
+        "fabrication_bay_hours_per_week": 2.1126,
+        "part_mass_status": "not_assessed"
+      },
+      "site_tier": "comparative_exploration",
+      "site_title": "High-Altitude Sky Island",
+      "spares_requests": [
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 0.5,
+          "expected_parts_per_week": 0.21,
+          "fabrication_bay_hours_per_day": 0.075,
+          "fabrication_bay_hours_per_horizon": 2.25,
+          "fabrication_bay_hours_per_part": 2.5,
+          "fabrication_bay_hours_per_week": 0.525,
+          "part_category": "actuator_brackets",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Actuator & Joint Mounting Brackets",
+          "wear_rationale": "1.0x indoor elevated deck loading (Pocket Pal only; BF-001 excluded).",
+          "workshop_processes": [
+            "cnc_milling",
+            "deburring_and_dimensional_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 1.2,
+          "expected_parts_per_week": 0.5292,
+          "fabrication_bay_hours_per_day": 0.0378,
+          "fabrication_bay_hours_per_horizon": 1.134,
+          "fabrication_bay_hours_per_part": 0.5,
+          "fabrication_bay_hours_per_week": 0.2646,
+          "part_category": "cable_guides",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.05,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Harness Clips & Joint Cable Guides",
+          "wear_rationale": "1.05x wind-vibration and condensation interior routing wear.",
+          "workshop_processes": [
+            "polymer_printing_or_machining",
+            "harness_clearance_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 1.5,
+          "expected_parts_per_week": 0.693,
+          "fabrication_bay_hours_per_day": 0.099,
+          "fabrication_bay_hours_per_horizon": 2.97,
+          "fabrication_bay_hours_per_part": 1.0,
+          "fabrication_bay_hours_per_week": 0.693,
+          "part_category": "dust_seals",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.1,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "Joint Bellows, Wipers & Dust-Exclusion Seals",
+          "wear_rationale": "1.1x atmospheric condensation moisture-wiper wear.",
+          "workshop_processes": [
+            "seal_cutting_or_molding",
+            "dust_ingress_bench_check"
+          ]
+        },
+        {
+          "applicable_platforms": [
+            "pocket-pal"
+          ],
+          "applicable_robot_hours_per_day": 6.0,
+          "applicable_robot_hours_per_week": 42.0,
+          "base_rate_per_100_robot_hours": 2.0,
+          "expected_parts_per_week": 0.84,
+          "fabrication_bay_hours_per_day": 0.09,
+          "fabrication_bay_hours_per_horizon": 2.7,
+          "fabrication_bay_hours_per_part": 0.75,
+          "fabrication_bay_hours_per_week": 0.63,
+          "part_category": "gripper_pads",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "service_id": "fabrication_bay_time",
+          "site_wear_multiplier": 1.0,
+          "status": "declared_assumption",
+          "target_repo": "open-construction-equipment",
+          "target_zone": "fabrication-yard",
+          "title": "End-Effector Inert-Tote Gripper Pads",
+          "wear_rationale": "1.0x indoor inert tote and bench handling wear.",
+          "workshop_processes": [
+            "elastomer_molding_or_trimming",
+            "fixture_fit_check"
+          ]
+        }
+      ]
+    }
+  ],
+  "source_digests": {
+    "operating_cycles_sha256": "4925d70bdecb347d9079e073f4c6536a42a0629292e3c41821fb5fb01f0cc8cf",
+    "registry_sha256": "a0242763336b4ecf014d65bda07b6cbd901e0ab6a0d1a80a3f180fbb7e0b6db3",
+    "scenario_sha256": "6ea84242c01b3dfdb44ce62723e6de99651c0ccab531f7f120cfd0ea1b35e9ea",
+    "sweep_report_sha256": "ba6859acc868c61736cf9c160bbda17f5a3864eb9c854ff6f24143d938cb92b4"
+  },
+  "target_repo": "open-construction-equipment",
+  "target_zone": "fabrication-yard",
+  "zone_id": "robotics-bay"
+}

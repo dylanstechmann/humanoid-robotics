@@ -1,0 +1,639 @@
+{
+  "dependencies": [
+    {
+      "on_repo": "habitat-resource-sandbox",
+      "reason": "7-site settlement-002 comparative contract, shared electrical bus power supply, reserve-margin profiles, and habitat maintenance concept linkage."
+    },
+    {
+      "on_repo": "open-construction-equipment",
+      "reason": "BUNKER-01 robot interface register (RI-015/019/020), work breakdown (BW-015/019/020), BG-001..015 gates, BF-001 recurring operating cycles, and fabrication_bay_time spares workshop support."
+    },
+    {
+      "on_repo": "rural-florida-agriculture",
+      "reason": "Farm dry-yard task schedule (yard-schedule-example.json) and midday solar surplus charging windows for Pocket Pal and BF-001 rehearsals."
+    },
+    {
+      "on_repo": "uniStemCourseSimulators",
+      "reason": "Shared-workspace operator training exercises and formative scheduling lab (humanoid-workspace.csv; link-only boundary preserved)."
+    },
+    {
+      "on_repo": "bioprinting-workbench",
+      "reason": "Inert lab-bench custody receipt and hash-linked custody-chain schemas accepted by audit-custody."
+    },
+    {
+      "on_repo": "organoid-phenotyping",
+      "reason": "Development-only inert size-interval handoff receipt schema accepted by audit-custody."
+    },
+    {
+      "on_repo": "machine-cad-agent",
+      "reason": "Pocket Pal CAD geometry, unmeasured hardware reference, and inert-transfer variant/sweep fixtures (CAD ownership stays upstream)."
+    }
+  ],
+  "gates": [
+    "BG-001..015 remain UNRESOLVED (human authority required; construction_authorized=false, physical_operation_authorized=false).",
+    "Sustainability remains not_assessed across all 7 modeled sites and robotics bay operations.",
+    "Pocket Pal remains at digital_concept stage with checked_poses == 0, manufacturing_release=false, fabrication_release=false, eligible_for_fabrication=false, and all Stage 1-4 readiness gates blocked.",
+    "All 14 operations in examples/robot-operations-registry.json keep simulation_only=true, physical_operation_authorized=false, and human_review_required=true; no autonomous or physical robot operation is claimed or authorized.",
+    "Integrated deep-space-ship remains deferred pending the five physical ledgers recorded in examples/spaceship-concept-boundary.json.",
+    "Owner review and approval of synthetic settlement-002 7-site contribution and fabrication-spares request ledger pending (agent-run personal hobby/learning prototype)."
+  ],
+  "generated_by": "PYTHONPATH=src python3 -B -m humanoid_robotics emit-settlement-002 --out examples/settlement-002/contribution.json",
+  "repo": "humanoid-robotics",
+  "scenario_id": "settlement-002",
+  "scenario_sha256": "6ea84242c01b3dfdb44ce62723e6de99651c0ccab531f7f120cfd0ea1b35e9ea",
+  "schema": "settlement-contribution/2",
+  "services": [
+    {
+      "counterpart_zone": null,
+      "description": "Supervised simulation-only multi-site robot labor capacity spanning all 7 settlement-002 sites: 7.671429 h/day on earth-subsurface (derived), 6.353572 h/day on mars-subsurface and 5.886429 h/day on moon-subsurface (dust-seal derated), 6 h/day indoor Pocket Pal on earth-underwater and 6 h/day on sky-island, 3 h/day anchored microgravity manipulation on orbital-station, and 1 h/day periodic tethered teleop servicing on satellite-platform; simulation-only, no physical operation or hardware readiness claimed.",
+      "direction": "provides",
+      "service_id": "robot_labor",
+      "status": "derived"
+    },
+    {
+      "counterpart_zone": "life-support",
+      "description": "Needs shared electrical bus charging supply across all 7 sites (20.380952 kWh/day on earth-subsurface, 16.485714 kWh/day on mars-subsurface, 15.047619 kWh/day on moon-subsurface, 12 kWh/day indoor Pocket Pal on earth-underwater and 12 kWh/day on sky-island, 6 kWh/day on orbital-station, and 2 kWh/day on satellite-platform) coordinated with habitat shared-bus reserve-margin profiles; robotics bay water demand remains not_assessed.",
+      "direction": "needs",
+      "service_id": "power_and_water_utilities",
+      "status": "derived"
+    },
+    {
+      "counterpart_zone": "fabrication-yard",
+      "description": "Needs shared workshop machining and part fabrication capacity directed to open-construction-equipment for recurring wear-part categories (actuator_brackets, cable_guides, dust_seals, gripper_pads) quantified in examples/settlement-002/spares-requests.json: 0.275625 h/week (satellite-platform) to 2.986927 h/week (moon-subsurface, dust_seals driven), with 2.42895 h/week on earth-subsurface. Stage 3 fabrication remains blocked (fabrication_release=false, eligible_for_fabrication=false, manufacturing_release=false, simulation_only=true).",
+      "direction": "needs",
+      "service_id": "fabrication_bay_time",
+      "status": "derived"
+    },
+    {
+      "counterpart_zone": "fabrication-yard",
+      "description": "Needs mechanical, electrical, actuator, dust-seal, and powertrain inspection and repair support for Pocket Pal and BF-001 concept platforms across surface and orbital sites once subsystem bench qualification exists.",
+      "direction": "needs",
+      "service_id": "equipment_maintenance",
+      "status": "planned"
+    },
+    {
+      "counterpart_zone": "training-center",
+      "description": "Needs operator supervision, dust-seal inspection, and microgravity teleoperation scheduling exercises grounded in examples/course-scheduling-fixture.json and the uniStem humanoid-workspace lab schedule (link-only boundary preserved).",
+      "direction": "needs",
+      "service_id": "crew_training",
+      "status": "derived"
+    }
+  ],
+  "site_profiles": [
+    {
+      "applicability": "applicable",
+      "applicability_note": "Priority integrated Earth subsurface bunker and dry-yard profile (1.0 g): full derived two-platform simulation-only fleet (Pocket Pal 12 registered ops = 6.0 h/day + BF-001 7-day recurring ledger = 1.671429 h/day; total 7.671429 robot-h/day, 20.380952 kWh/day, 7.671429 local crew-h/day).",
+      "resources": [
+        {
+          "basis": "Daily recurring modeled robot electrical demand: 12 registered Pocket Pal operations * 1 kWh/cycle (12 kWh/day; no unmodeled Pocket Pal charger loss imputed) plus BF-001 recurring daily charger input 8.380952 kWh/day (7.542857 kWh/day delivered at 0.9 efficiency over 7 days; one-time construction energy excluded) = 20.380952 kWh/day.",
+          "direction": "demand",
+          "resource": "electricity_kwh_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 20.380952
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts and inert logistics custody only and does not model robotics bay process or cooling water; water budgets remain owned by habitat-resource-sandbox and rural-florida-agriculture (not imputed).",
+          "direction": "demand",
+          "resource": "water_l_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "robots/pocket-pal/profile.json and examples/inert-transfer-variants.json record symbolic workspace classes (mobile_biped_corridor_and_bench) without measured robotics bay floor area m2; not imputed.",
+          "direction": "demand",
+          "resource": "floor_area_m2",
+          "source_ref": "robots/pocket-pal/profile.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "Daily local human supervision/review hours under the mandatory 1:1 oversight boundary (all 14/14 registry ops keep human_review_required=true and physical_operation_authorized=false; BG-001..015 UNRESOLVED): 1.0 crew-h per robot-h = 7.671429 h/day; unmodeled hardware repair hours are not imputed.",
+          "direction": "demand",
+          "resource": "crew_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 7.671429
+        },
+        {
+          "basis": "Daily simulation-only robot operating hours supplied across requesting zones: 12 registered Pocket Pal operations * 30 min/60 (0.5 h/cycle) = 6 h/day plus BF-001 recurring outdoor operating ledger 1.671429 h/day (farm) = 7.671429 h/day; simulation-only, no physical operation authorized.",
+          "direction": "supply",
+          "resource": "robot_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 7.671429
+        },
+        {
+          "basis": "examples/fleet-coverage-check.json audits read-only aggregate synthetic survey receipts from follow-me-drone-agent and does not schedule or consume daily drone flight minutes; aerial scheduling remains owned by drone-ops (not imputed).",
+          "direction": "demand",
+          "resource": "drone_flight_minutes_per_day",
+          "source_ref": "examples/fleet-coverage-check.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts only and does not model crew metabolic or bay oxygen consumption; atmosphere ledgers remain owned by habitat-resource-sandbox (not imputed).",
+          "direction": "demand",
+          "resource": "oxygen_kg_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "examples/pocket-pal-readiness-check.json records hardware_reference and robot spare masses as unmeasured (manufacturing_release=false, fabrication_release=false). Recurring wear-part workshop demand (2.42895 fabrication_bay_time h/week at earth-subsurface) is quantified in examples/settlement-002/spares-requests.json in workshop hours and part counts only; daily spare mass in kg/day is never imputed.",
+          "direction": "demand",
+          "resource": "consumables_kg_per_day",
+          "source_ref": "examples/pocket-pal-readiness-check.json, examples/settlement-002/spares-requests.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models robot concepts and inert custody logistics only and does not model resident caloric food demand; not imputed.",
+          "direction": "demand",
+          "resource": "food_kcal_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        }
+      ],
+      "site_id": "earth-subsurface"
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Comparative pressurized subsea habitat (1.0 g, interruptible surface umbilical): limited to indoor Pocket Pal operations derived directly from all 12 registered Pocket Pal operations (12 * 0.5 h = 6.0 robot-h/day, 12.0 kWh/day, 6.0 local crew-h/day); heavy outdoor tracked BF-001 is excluded inside the subsea envelope.",
+      "resources": [
+        {
+          "basis": "Derived indoor Pocket Pal electrical demand (pressurized subsea interior; heavy outdoor tracked BF-001 excluded): 12 registered Pocket Pal operations * 1 kWh/cycle = 12 kWh/day (no unmodeled charger loss imputed).",
+          "direction": "demand",
+          "resource": "electricity_kwh_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 12.0
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts and inert logistics custody only and does not model robotics bay process or cooling water; water budgets remain owned by habitat-resource-sandbox and rural-florida-agriculture (not imputed).",
+          "direction": "demand",
+          "resource": "water_l_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "robots/pocket-pal/profile.json and examples/inert-transfer-variants.json record symbolic workspace classes (mobile_biped_corridor_and_bench) without measured robotics bay floor area m2; not imputed.",
+          "direction": "demand",
+          "resource": "floor_area_m2",
+          "source_ref": "robots/pocket-pal/profile.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "Derived local human supervision hours under the mandatory 1:1 oversight boundary for indoor Pocket Pal tasks (BF-001 excluded; human_review_required=true, physical_operation_authorized=false): 1.0 crew-h per robot-h = 6 h/day.",
+          "direction": "demand",
+          "resource": "crew_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 6.0
+        },
+        {
+          "basis": "Derived indoor simulation-only Pocket Pal operating hours (pressurized subsea interior; heavy outdoor tracked BF-001 excluded): 12 registered Pocket Pal operations * 30 min/60 (0.5 h/cycle) = 6 h/day across four indoor zones.",
+          "direction": "supply",
+          "resource": "robot_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 6.0
+        },
+        {
+          "basis": "examples/fleet-coverage-check.json audits read-only aggregate synthetic survey receipts from follow-me-drone-agent and does not schedule or consume daily drone flight minutes; aerial scheduling remains owned by drone-ops (not imputed).",
+          "direction": "demand",
+          "resource": "drone_flight_minutes_per_day",
+          "source_ref": "examples/fleet-coverage-check.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts only and does not model crew metabolic or bay oxygen consumption; atmosphere ledgers remain owned by habitat-resource-sandbox (not imputed).",
+          "direction": "demand",
+          "resource": "oxygen_kg_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "examples/pocket-pal-readiness-check.json records hardware_reference and robot spare masses as unmeasured (manufacturing_release=false, fabrication_release=false). Recurring wear-part workshop demand (2.2512 fabrication_bay_time h/week at earth-underwater) is quantified in examples/settlement-002/spares-requests.json in workshop hours and part counts only; daily spare mass in kg/day is never imputed.",
+          "direction": "demand",
+          "resource": "consumables_kg_per_day",
+          "source_ref": "examples/pocket-pal-readiness-check.json, examples/settlement-002/spares-requests.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models robot concepts and inert custody logistics only and does not model resident caloric food demand; not imputed.",
+          "direction": "demand",
+          "resource": "food_kcal_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        }
+      ],
+      "site_id": "earth-underwater"
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Priority integrated Mars subsurface profile (0.38 g, thin CO2 exterior, fine iron-oxide dust and dust-storm energy-spill attenuation): both concept platforms apply across all four zones under a declared-assumption reduced-gravity and dust-seal inspection derate (Pocket Pal 0.85x = 5.1 h/day, BF-001 0.75x = 1.253572 h/day; total 6.353572 robot-h/day) with elevated dust-seal spares demand in examples/settlement-002/spares-requests.json.",
+      "resources": [
+        {
+          "basis": "Declared-assumption daily electrical charging demand under 0.38 g fine Martian dust-seal inspection and dust-storm energy-spill derate: Pocket Pal 0.85x * 12 kWh/day (10.2 kWh/day) + BF-001 0.75x * 8.380952 kWh/day (6.285714 kWh/day) = 16.485714 kWh/day (one-time construction energy excluded).",
+          "direction": "demand",
+          "resource": "electricity_kwh_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 16.485714
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts and inert logistics custody only and does not model robotics bay process or cooling water; water budgets remain owned by habitat-resource-sandbox and rural-florida-agriculture (not imputed).",
+          "direction": "demand",
+          "resource": "water_l_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "robots/pocket-pal/profile.json and examples/inert-transfer-variants.json record symbolic workspace classes (mobile_biped_corridor_and_bench) without measured robotics bay floor area m2; not imputed.",
+          "direction": "demand",
+          "resource": "floor_area_m2",
+          "source_ref": "robots/pocket-pal/profile.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "Declared-assumption local human supervision hours under the mandatory 1:1 oversight boundary (human_review_required=true, physical_operation_authorized=false, BG-001..015 UNRESOLVED): 1.0 crew-h per derated robot-h = 6.353572 h/day; physical repair labor is not imputed.",
+          "direction": "demand",
+          "resource": "crew_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 6.353572
+        },
+        {
+          "basis": "Declared-assumption simulation-only robot operating hours under 0.38 g fine Martian dust-seal inspection and dust-storm energy-spill derate: Pocket Pal 0.85x * 6 h/day (5.1 h/day) + BF-001 0.75x * 1.671429 h/day (1.253572 h/day) = 6.353572 h/day; companion spares demand is quantified in examples/settlement-002/spares-requests.json.",
+          "direction": "supply",
+          "resource": "robot_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 6.353572
+        },
+        {
+          "basis": "examples/fleet-coverage-check.json audits read-only aggregate synthetic survey receipts from follow-me-drone-agent and does not schedule or consume daily drone flight minutes; aerial scheduling remains owned by drone-ops (not imputed).",
+          "direction": "demand",
+          "resource": "drone_flight_minutes_per_day",
+          "source_ref": "examples/fleet-coverage-check.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts only and does not model crew metabolic or bay oxygen consumption; atmosphere ledgers remain owned by habitat-resource-sandbox (not imputed).",
+          "direction": "demand",
+          "resource": "oxygen_kg_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "examples/pocket-pal-readiness-check.json records hardware_reference and robot spare masses as unmeasured (manufacturing_release=false, fabrication_release=false). Recurring wear-part workshop demand (2.799548 fabrication_bay_time h/week at mars-subsurface) is quantified in examples/settlement-002/spares-requests.json in workshop hours and part counts only; daily spare mass in kg/day is never imputed.",
+          "direction": "demand",
+          "resource": "consumables_kg_per_day",
+          "source_ref": "examples/pocket-pal-readiness-check.json, examples/settlement-002/spares-requests.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models robot concepts and inert custody logistics only and does not model resident caloric food demand; not imputed.",
+          "direction": "demand",
+          "resource": "food_kcal_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        }
+      ],
+      "site_id": "mars-subsurface"
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Priority integrated Moon subsurface profile (0.165 g, external vacuum, abrasive electrostatic regolith, lunar-night darkness energy-spill boundary): both concept platforms apply across all four zones under a declared-assumption reduced-gravity and dust-seal inspection derate (Pocket Pal 0.80x = 4.8 h/day, BF-001 0.65x = 1.086429 h/day; total 5.886429 robot-h/day) with elevated dust-seal spares demand in examples/settlement-002/spares-requests.json.",
+      "resources": [
+        {
+          "basis": "Declared-assumption daily electrical charging demand under 0.165 g abrasive lunar regolith dust-seal inspection and lunar-night energy-spill derate: Pocket Pal 0.8x * 12 kWh/day (9.6 kWh/day) + BF-001 0.65x * 8.380952 kWh/day (5.447619 kWh/day) = 15.047619 kWh/day (one-time construction energy excluded).",
+          "direction": "demand",
+          "resource": "electricity_kwh_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 15.047619
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts and inert logistics custody only and does not model robotics bay process or cooling water; water budgets remain owned by habitat-resource-sandbox and rural-florida-agriculture (not imputed).",
+          "direction": "demand",
+          "resource": "water_l_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "robots/pocket-pal/profile.json and examples/inert-transfer-variants.json record symbolic workspace classes (mobile_biped_corridor_and_bench) without measured robotics bay floor area m2; not imputed.",
+          "direction": "demand",
+          "resource": "floor_area_m2",
+          "source_ref": "robots/pocket-pal/profile.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "Declared-assumption local human supervision hours under the mandatory 1:1 oversight boundary (human_review_required=true, physical_operation_authorized=false, BG-001..015 UNRESOLVED): 1.0 crew-h per derated robot-h = 5.886429 h/day; physical repair labor is not imputed.",
+          "direction": "demand",
+          "resource": "crew_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 5.886429
+        },
+        {
+          "basis": "Declared-assumption simulation-only robot operating hours under 0.165 g abrasive lunar regolith dust-seal inspection and lunar-night energy-spill derate: Pocket Pal 0.8x * 6 h/day (4.8 h/day) + BF-001 0.65x * 1.671429 h/day (1.086429 h/day) = 5.886429 h/day; companion spares demand is quantified in examples/settlement-002/spares-requests.json.",
+          "direction": "supply",
+          "resource": "robot_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/operating-cycles-reviewed.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 5.886429
+        },
+        {
+          "basis": "examples/fleet-coverage-check.json audits read-only aggregate synthetic survey receipts from follow-me-drone-agent and does not schedule or consume daily drone flight minutes; aerial scheduling remains owned by drone-ops (not imputed).",
+          "direction": "demand",
+          "resource": "drone_flight_minutes_per_day",
+          "source_ref": "examples/fleet-coverage-check.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts only and does not model crew metabolic or bay oxygen consumption; atmosphere ledgers remain owned by habitat-resource-sandbox (not imputed).",
+          "direction": "demand",
+          "resource": "oxygen_kg_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "examples/pocket-pal-readiness-check.json records hardware_reference and robot spare masses as unmeasured (manufacturing_release=false, fabrication_release=false). Recurring wear-part workshop demand (2.986927 fabrication_bay_time h/week at moon-subsurface) is quantified in examples/settlement-002/spares-requests.json in workshop hours and part counts only; daily spare mass in kg/day is never imputed.",
+          "direction": "demand",
+          "resource": "consumables_kg_per_day",
+          "source_ref": "examples/pocket-pal-readiness-check.json, examples/settlement-002/spares-requests.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models robot concepts and inert custody logistics only and does not model resident caloric food demand; not imputed.",
+          "direction": "demand",
+          "resource": "food_kcal_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        }
+      ],
+      "site_id": "moon-subsurface"
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Comparative ISS-like orbital station (0.0 g pressurized microgravity): zero-g locomotion precludes bipedal walking and heavy tracked BF-001; limited to a declared-assumption anchored/tethered Pocket Pal workstation manipulation subset (6 registered indoor/bench ops * 0.5 h = 3.0 robot-h/day, 6.0 kWh/day, 3.0 onboard crew-h/day under 1:1 supervision).",
+      "resources": [
+        {
+          "basis": "Declared-assumption electrical demand for the anchored/tethered microgravity Pocket Pal workstation manipulation subset (zero-g bipedal locomotion and BF-001 excluded): 6 registered bench/maintenance operations * 1 kWh/cycle = 6 kWh/day.",
+          "direction": "demand",
+          "resource": "electricity_kwh_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 6.0
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts and inert logistics custody only and does not model robotics bay process or cooling water; water budgets remain owned by habitat-resource-sandbox and rural-florida-agriculture (not imputed).",
+          "direction": "demand",
+          "resource": "water_l_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "robots/pocket-pal/profile.json and examples/inert-transfer-variants.json record symbolic workspace classes (mobile_biped_corridor_and_bench) without measured robotics bay floor area m2; not imputed.",
+          "direction": "demand",
+          "resource": "floor_area_m2",
+          "source_ref": "robots/pocket-pal/profile.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "Declared-assumption onboard station crew supervision hours under the mandatory 1:1 oversight boundary for anchored workstation manipulation (human_review_required=true, physical_operation_authorized=false): 1.0 onboard crew-h per robot-h = 3 h/day.",
+          "direction": "demand",
+          "resource": "crew_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 3.0
+        },
+        {
+          "basis": "Declared-assumption anchored/tethered microgravity workstation manipulation subset (0.0 g; bipedal walking inapplicable and BF-001 excluded): 6 registered Pocket Pal operations * 0.5 h/cycle = 3 h/day across anchored life-support, bio-lab, and fabrication-yard workstations.",
+          "direction": "supply",
+          "resource": "robot_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 3.0
+        },
+        {
+          "basis": "examples/fleet-coverage-check.json audits read-only aggregate synthetic survey receipts from follow-me-drone-agent and does not schedule or consume daily drone flight minutes; aerial scheduling remains owned by drone-ops (not imputed).",
+          "direction": "demand",
+          "resource": "drone_flight_minutes_per_day",
+          "source_ref": "examples/fleet-coverage-check.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts only and does not model crew metabolic or bay oxygen consumption; atmosphere ledgers remain owned by habitat-resource-sandbox (not imputed).",
+          "direction": "demand",
+          "resource": "oxygen_kg_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "examples/pocket-pal-readiness-check.json records hardware_reference and robot spare masses as unmeasured (manufacturing_release=false, fabrication_release=false). Recurring wear-part workshop demand (0.814275 fabrication_bay_time h/week at orbital-station) is quantified in examples/settlement-002/spares-requests.json in workshop hours and part counts only; daily spare mass in kg/day is never imputed.",
+          "direction": "demand",
+          "resource": "consumables_kg_per_day",
+          "source_ref": "examples/pocket-pal-readiness-check.json, examples/settlement-002/spares-requests.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models robot concepts and inert custody logistics only and does not model resident caloric food demand; not imputed.",
+          "direction": "demand",
+          "resource": "food_kcal_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        }
+      ],
+      "site_id": "orbital-station"
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Comparative uncrewed/periodically tended satellite platform (0.0 g microgravity, eclipse cycling): zero-g locomotion precludes bipedal walking and heavy tracked BF-001; limited to a declared-assumption periodic tethered/teleoperated servicing envelope (2 registered servicing ops * 0.5 h = 1.0 robot-h/day, 2.0 kWh/day) with 0.0 local resident crew-h/day (1.0 h/day mandatory remote ground/station teleoperation supervision; zero unsupervised autonomy).",
+      "resources": [
+        {
+          "basis": "Declared-assumption electrical demand for periodic tethered/teleoperated microgravity servicing (0.0 g eclipse-cycled platform; bipedal walking and BF-001 excluded): 2 registered servicing operations * 1 kWh/cycle = 2 kWh/day.",
+          "direction": "demand",
+          "resource": "electricity_kwh_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 2.0
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts and inert logistics custody only and does not model robotics bay process or cooling water; water budgets remain owned by habitat-resource-sandbox and rural-florida-agriculture (not imputed).",
+          "direction": "demand",
+          "resource": "water_l_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "robots/pocket-pal/profile.json and examples/inert-transfer-variants.json record symbolic workspace classes (mobile_biped_corridor_and_bench) without measured robotics bay floor area m2; not imputed.",
+          "direction": "demand",
+          "resource": "floor_area_m2",
+          "source_ref": "robots/pocket-pal/profile.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "Declared-assumption local resident crew supervision demand on the uncrewed/tended satellite platform = 0.0 local resident crew-h/day; mandatory 1:1 human-in-the-loop supervision (1 h/day; human_review_required=true, physical_operation_authorized=false, zero unsupervised autonomy) is performed via remote ground/station teleoperation.",
+          "direction": "demand",
+          "resource": "crew_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 0.0
+        },
+        {
+          "basis": "Declared-assumption periodic tethered/teleoperated microgravity servicing envelope (0.0 g; bipedal walking inapplicable and BF-001 excluded): 2 registered Pocket Pal servicing operations * 0.5 h/cycle = 1 h/day across tethered life-support thermal and fabrication-yard sensor tasks.",
+          "direction": "supply",
+          "resource": "robot_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json, examples/settlement-002/spares-requests.json",
+          "status": "declared_assumption",
+          "value": 1.0
+        },
+        {
+          "basis": "examples/fleet-coverage-check.json audits read-only aggregate synthetic survey receipts from follow-me-drone-agent and does not schedule or consume daily drone flight minutes; aerial scheduling remains owned by drone-ops (not imputed).",
+          "direction": "demand",
+          "resource": "drone_flight_minutes_per_day",
+          "source_ref": "examples/fleet-coverage-check.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts only and does not model crew metabolic or bay oxygen consumption; atmosphere ledgers remain owned by habitat-resource-sandbox (not imputed).",
+          "direction": "demand",
+          "resource": "oxygen_kg_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "examples/pocket-pal-readiness-check.json records hardware_reference and robot spare masses as unmeasured (manufacturing_release=false, fabrication_release=false). Recurring wear-part workshop demand (0.275625 fabrication_bay_time h/week at satellite-platform) is quantified in examples/settlement-002/spares-requests.json in workshop hours and part counts only; daily spare mass in kg/day is never imputed.",
+          "direction": "demand",
+          "resource": "consumables_kg_per_day",
+          "source_ref": "examples/pocket-pal-readiness-check.json, examples/settlement-002/spares-requests.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models robot concepts and inert custody logistics only and does not model resident caloric food demand; not imputed.",
+          "direction": "demand",
+          "resource": "food_kcal_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        }
+      ],
+      "site_id": "satellite-platform"
+    },
+    {
+      "applicability": "limited_envelope",
+      "applicability_note": "Comparative high-altitude sky-island habitat (1.0 g, intermittent wind and condensation): limited to indoor Pocket Pal operations derived directly from all 12 registered Pocket Pal operations (12 * 0.5 h = 6.0 robot-h/day, 12.0 kWh/day, 6.0 local crew-h/day); heavy outdoor tracked BF-001 is excluded on the confined elevated platform.",
+      "resources": [
+        {
+          "basis": "Derived indoor Pocket Pal electrical demand (confined high-altitude sky-island interior; heavy outdoor tracked BF-001 excluded): 12 registered Pocket Pal operations * 1 kWh/cycle = 12 kWh/day (no unmodeled charger loss imputed).",
+          "direction": "demand",
+          "resource": "electricity_kwh_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 12.0
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts and inert logistics custody only and does not model robotics bay process or cooling water; water budgets remain owned by habitat-resource-sandbox and rural-florida-agriculture (not imputed).",
+          "direction": "demand",
+          "resource": "water_l_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "robots/pocket-pal/profile.json and examples/inert-transfer-variants.json record symbolic workspace classes (mobile_biped_corridor_and_bench) without measured robotics bay floor area m2; not imputed.",
+          "direction": "demand",
+          "resource": "floor_area_m2",
+          "source_ref": "robots/pocket-pal/profile.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "Derived local human supervision hours under the mandatory 1:1 oversight boundary for indoor Pocket Pal tasks (BF-001 excluded; human_review_required=true, physical_operation_authorized=false): 1.0 crew-h per robot-h = 6 h/day.",
+          "direction": "demand",
+          "resource": "crew_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 6.0
+        },
+        {
+          "basis": "Derived indoor simulation-only Pocket Pal operating hours (confined high-altitude sky-island interior; heavy outdoor tracked BF-001 excluded): 12 registered Pocket Pal operations * 30 min/60 (0.5 h/cycle) = 6 h/day across four indoor zones.",
+          "direction": "supply",
+          "resource": "robot_hours_per_day",
+          "source_ref": "examples/robot-operations-registry.json, examples/inert-transfer-sweep-report.json",
+          "status": "derived",
+          "value": 6.0
+        },
+        {
+          "basis": "examples/fleet-coverage-check.json audits read-only aggregate synthetic survey receipts from follow-me-drone-agent and does not schedule or consume daily drone flight minutes; aerial scheduling remains owned by drone-ops (not imputed).",
+          "direction": "demand",
+          "resource": "drone_flight_minutes_per_day",
+          "source_ref": "examples/fleet-coverage-check.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models electromechanical robot concepts only and does not model crew metabolic or bay oxygen consumption; atmosphere ledgers remain owned by habitat-resource-sandbox (not imputed).",
+          "direction": "demand",
+          "resource": "oxygen_kg_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "examples/pocket-pal-readiness-check.json records hardware_reference and robot spare masses as unmeasured (manufacturing_release=false, fabrication_release=false). Recurring wear-part workshop demand (2.1126 fabrication_bay_time h/week at sky-island) is quantified in examples/settlement-002/spares-requests.json in workshop hours and part counts only; daily spare mass in kg/day is never imputed.",
+          "direction": "demand",
+          "resource": "consumables_kg_per_day",
+          "source_ref": "examples/pocket-pal-readiness-check.json, examples/settlement-002/spares-requests.json",
+          "status": "not_assessed",
+          "value": null
+        },
+        {
+          "basis": "humanoid-robotics models robot concepts and inert custody logistics only and does not model resident caloric food demand; not imputed.",
+          "direction": "demand",
+          "resource": "food_kcal_per_day",
+          "source_ref": "docs/architecture.md",
+          "status": "not_assessed",
+          "value": null
+        }
+      ],
+      "site_id": "sky-island"
+    }
+  ],
+  "synthetic": true,
+  "zone_id": "robotics-bay"
+}
