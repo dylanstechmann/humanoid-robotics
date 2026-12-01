@@ -1,0 +1,53 @@
+{
+  "boundaries": {
+    "human_review_required": true,
+    "manufacturing_release": false,
+    "physical_operation_authorized": false,
+    "simulation_only": true
+  },
+  "fixture_id": "pocket-pal-course-scheduling-fixture",
+  "fixture_version": 1,
+  "generator": "tools/export_course_fixture.py",
+  "multisite": {
+    "concept_reference_labels": [
+      "bunker_quality_gates",
+      "bunker_robot_interfaces",
+      "florida_scenario",
+      "florida_yard_schedule",
+      "habitat_shared_bus",
+      "robot_profile",
+      "spaceship_boundary"
+    ],
+    "concept_reference_projects": [
+      "habitat-resource-sandbox",
+      "humanoid-robotics",
+      "open-construction-equipment",
+      "rural-florida-agriculture"
+    ],
+    "matrix_id": "pocket-pal-earth-moon-mars-bunker01-matrix"
+  },
+  "notice": "Sanitized simulation-only scheduling fixture for formative coursework; no hardware qualification, physical operation or gate resolution.",
+  "robot": {
+    "id": "pocket-pal"
+  },
+  "sanitized": true,
+  "scheduling": {
+    "scenario": "one_surplus_interval",
+    "site": "synthetic-earth-farm",
+    "start_minute": 660,
+    "task_id": "earth-farm-inert-tote-handoff",
+    "zone": "C"
+  },
+  "schema": "humanoid-robotics/course-scheduling-fixture/1",
+  "scope": "simulation_only",
+  "source_documents": {
+    "multisite_matrix": {
+      "artifact_name": "multisite-rehearsal-matrix.json",
+      "sha256": "c0a27bfee77ba2f8953dd9a832ccf74a247cb4df892df094bae930e389869001"
+    },
+    "task_contract": {
+      "artifact_name": "inert-tote-handoff.json",
+      "sha256": "541e80f73b649cde0cccc59d26f8619681473ae8b63520783d1e4ef0feea3c08"
+    }
+  }
+}

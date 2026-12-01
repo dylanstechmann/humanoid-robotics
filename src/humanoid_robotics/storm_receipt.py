@@ -11,11 +11,10 @@ authorizes equipment or operations.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from pathlib import Path
 
+from .strict_json import load_strict
 from .task import TaskContractError
 
 AUDIT_SCHEMA = "humanoid-robotics/storm-receipt-audit/1"
@@ -37,29 +36,8 @@ class _Rejected(ValueError):
         self.missing_record_days = missing_record_days or []
 
 
-def _pairs(items):
-    out = {}
-    for key, value in items:
-        if key in out:
-            raise TaskContractError(f"duplicate JSON key: {key}")
-        out[key] = value
-    return out
-
-
-def _reject_constant(name):
-    raise TaskContractError(f"invalid JSON constant: {name}")
-
-
 def _read_document(path, field):
-    try:
-        raw = Path(path).read_bytes()
-    except OSError as error:
-        raise TaskContractError(f"cannot read {field}: {error}") from error
-    try:
-        document = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_reject_constant)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TaskContractError(f"{field} is not valid JSON: {error}") from error
-    return document, hashlib.sha256(raw).hexdigest()
+    return load_strict(path, field, TaskContractError)
 
 
 def _require(condition, message):
