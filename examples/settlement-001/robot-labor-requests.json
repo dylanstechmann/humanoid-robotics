@@ -1,0 +1,34 @@
+{
+  "data_classification": "synthetic_assumption",
+  "notice": "Synthetic AI-assisted multi-zone robot_labor request fixture for settlement-001 allocation rehearsal only; authorizes no physical robot operation, fabrication release, or gate resolution.",
+  "requests": [
+    {
+      "priority": 1,
+      "rationale": "Life-support subsystem spares restock and maintenance support window (synthetic 2.0 h/day ceiling aligned with habitat maintenance repair context).",
+      "requested_hours_per_day": 2.0,
+      "zone_id": "life-support"
+    },
+    {
+      "priority": 2,
+      "rationale": "Controlled-environment farm dry-yard staging (BF-001 recurring 1.671429 h/day) plus Pocket Pal inert tote-handoff rehearsal (0.5 h/day).",
+      "requested_hours_per_day": 2.171429,
+      "zone_id": "farm"
+    },
+    {
+      "priority": 3,
+      "rationale": "Fabrication-yard BUNKER-01 concept task roles (RI-015, RI-019, RI-020; 1.5 h/day baseline) plus 0.5 h/day fixture staging request (BG-001..015 remain UNRESOLVED).",
+      "requested_hours_per_day": 2.0,
+      "zone_id": "fabrication-yard"
+    },
+    {
+      "priority": 4,
+      "rationale": "Bio-lab inert bench custody receipt and carrier handoff concepts (5 registered lab_bench_receipt operations * 0.5 h/cycle = 2.5 h/day).",
+      "requested_hours_per_day": 2.5,
+      "zone_id": "bio-lab"
+    }
+  ],
+  "scenario_id": "settlement-001",
+  "schema": "humanoid-robotics/robot-labor-requests/1",
+  "scope": "simulation_only",
+  "synthetic": true
+}

@@ -12,6 +12,14 @@ from .operating_cycles import audit_operating_cycles
 from .readiness import audit_readiness
 from .reserve_margin import SHARED_BUS_PROFILE_ARTIFACT, audit_reserve_margin
 from .robot_operations import audit_robot_operations
+from .settlement import (
+    DEFAULT_REPO_ROOT,
+    allocate_robot_labor,
+    build_settlement_contribution,
+    canonical_json_bytes,
+    check_safe_output_path,
+    write_canonical_json,
+)
 from .storm_receipt import audit_storm_receipt
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
@@ -81,8 +89,36 @@ def main(argv=None):
     robot_operations.add_argument("registry", type=Path)
     robot_operations.add_argument("--workspace", type=Path, required=True)
 
+    emit_settlement = commands.add_parser(
+        "emit-settlement",
+        help="emit a deterministic settlement-contribution/1 JSON from checked-in fixtures",
+    )
+    emit_settlement.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_settlement.add_argument("--scenario", type=Path, default=None)
+    emit_settlement.add_argument("--registry", type=Path, default=None)
+    emit_settlement.add_argument("--operating-cycles", type=Path, default=None)
+    emit_settlement.add_argument("--sweep-report", type=Path, default=None)
+    emit_settlement.add_argument("--site", default=None)
+    emit_settlement.add_argument("--out", type=Path, default=None)
+    emit_settlement.add_argument("--force", action="store_true")
+
+    alloc_labor = commands.add_parser(
+        "allocate-robot-labor",
+        help="compute deterministic per-zone robot_labor allocation across requesting settlement zones",
+    )
+    alloc_labor.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    alloc_labor.add_argument("--scenario", type=Path, default=None)
+    alloc_labor.add_argument("--registry", type=Path, default=None)
+    alloc_labor.add_argument("--operating-cycles", type=Path, default=None)
+    alloc_labor.add_argument("--sweep-report", type=Path, default=None)
+    alloc_labor.add_argument("--requests", type=Path, default=None)
+    alloc_labor.add_argument("--out", type=Path, default=None)
+    alloc_labor.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
+        if args.command in ("emit-settlement", "allocate-robot-labor") and args.out is not None:
+            check_safe_output_path(args.out, force=args.force)
         if args.command == "audit-task":
             result = audit_task(_read(args.task), args.workspace)
         elif args.command == "audit-links":
@@ -109,10 +145,43 @@ def main(argv=None):
             result = audit_operating_cycles(args.cycles, args.manifest, args.work_breakdown)
         elif args.command == "audit-robot-operations":
             result = audit_robot_operations(_read(args.registry), args.workspace)
+        elif args.command == "emit-settlement":
+            result = build_settlement_contribution(
+                repo_root=args.repo_root,
+                scenario_path=args.scenario,
+                registry_path=args.registry,
+                operating_cycles_path=args.operating_cycles,
+                sweep_report_path=args.sweep_report,
+                site=args.site,
+            )
+        elif args.command == "allocate-robot-labor":
+            result = allocate_robot_labor(
+                repo_root=args.repo_root,
+                scenario_path=args.scenario,
+                registry_path=args.registry,
+                operating_cycles_path=args.operating_cycles,
+                sweep_report_path=args.sweep_report,
+                requests_path=args.requests,
+            )
         else:
             raise TaskContractError(f"unknown command: {args.command}")
+        if args.command in ("emit-settlement", "allocate-robot-labor") and args.out is not None:
+            payload, digest = write_canonical_json(result, args.out, force=args.force)
+            receipt = {
+                "schema": result["schema"],
+                "status": "exported",
+                "out": str(args.out),
+                "bytes": len(payload),
+                "sha256": digest,
+            }
+            print(canonical_json_bytes(receipt).decode("utf-8"), end="")
+            return 0
     except TaskContractError as error:
         parser.exit(2, f"humanoid robotics audit failed: {error}\n")
+
+    if args.command in ("emit-settlement", "allocate-robot-labor"):
+        print(canonical_json_bytes(result).decode("utf-8"), end="")
+        return 0
 
     print(json.dumps(result, indent=2, allow_nan=False))
     if args.command in ("audit-task", "audit-variants", "audit-multisite", "audit-readiness",

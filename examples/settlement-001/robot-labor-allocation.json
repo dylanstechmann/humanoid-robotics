@@ -1,0 +1,183 @@
+{
+  "allocation_policy": "priority_then_zone_id; zone_specialized_platforms_before_general_platforms; strict_registry_domain_eligibility",
+  "boundaries": {
+    "gates_unresolved": true,
+    "hardware_readiness_claimed": false,
+    "human_review_required": true,
+    "manufacturing_release": false,
+    "physical_operation_authorized": false,
+    "scope": "simulation_only",
+    "sustainability": "not_assessed",
+    "synthetic": true,
+    "unresolved_gate_ids": [
+      "BG-001",
+      "BG-002",
+      "BG-003",
+      "BG-004",
+      "BG-005",
+      "BG-006",
+      "BG-007",
+      "BG-008",
+      "BG-009",
+      "BG-010",
+      "BG-011",
+      "BG-012",
+      "BG-013",
+      "BG-014",
+      "BG-015"
+    ]
+  },
+  "by_platform": {
+    "bf-001": {
+      "allocated_hours_per_day": 1.671429,
+      "available_hours_per_day": 1.671429,
+      "eligible_zones": [
+        "farm"
+      ],
+      "operation_count": 2,
+      "platform_class": "farm_yard_equipment_concept",
+      "unallocated_hours_per_day": 0.0
+    },
+    "pocket-pal": {
+      "allocated_hours_per_day": 6.0,
+      "available_hours_per_day": 6.0,
+      "eligible_zones": [
+        "bio-lab",
+        "fabrication-yard",
+        "farm",
+        "life-support"
+      ],
+      "operation_count": 12,
+      "platform_class": "humanoid_concept",
+      "unallocated_hours_per_day": 0.0
+    }
+  },
+  "notice": "Synthetic AI-assisted simulation-only per-zone robot_labor allocation view. Maps registry-derived daily robot hours across requesting settlement zones without claiming physical robot readiness, hardware validation, or autonomous operation. BG-001..015 remain UNRESOLVED and sustainability remains not_assessed.",
+  "overall_status": "deficit",
+  "repo": "humanoid-robotics",
+  "request_source": "requests_fixture",
+  "scenario_id": "settlement-001",
+  "scenario_sha256": "7f0afd3e4553a3ba2560fba8256aba6ba68c4c8fb0c75b495e51cb2317f73e00",
+  "schema": "humanoid-robotics/robot-labor-allocation/1",
+  "service_id": "robot_labor",
+  "source_digests": {
+    "operating_cycles_sha256": "4925d70bdecb347d9079e073f4c6536a42a0629292e3c41821fb5fb01f0cc8cf",
+    "registry_sha256": "a0242763336b4ecf014d65bda07b6cbd901e0ab6a0d1a80a3f180fbb7e0b6db3",
+    "requests_sha256": "c7d7bea1d9a62c002bed7f52b319af477932fe07274bb92bfbe2ede2db9835d6",
+    "scenario_sha256": "7f0afd3e4553a3ba2560fba8256aba6ba68c4c8fb0c75b495e51cb2317f73e00",
+    "sweep_report_sha256": "ba6859acc868c61736cf9c160bbda17f5a3864eb9c854ff6f24143d938cb92b4"
+  },
+  "summary": {
+    "deficit_zone_count": 1,
+    "fulfilled_zone_count": 3,
+    "requesting_zone_count": 4,
+    "total_allocated_hours_per_day": 7.671429,
+    "total_available_hours_per_day": 7.671429,
+    "total_deficit_hours_per_day": 1.0,
+    "total_requested_hours_per_day": 8.671429,
+    "total_unallocated_hours_per_day": 0.0
+  },
+  "zone_id": "robotics-bay",
+  "zones": [
+    {
+      "allocated_by_platform": {
+        "pocket-pal": 2.0
+      },
+      "allocated_hours_per_day": 2.0,
+      "baseline_registered_hours_per_day": 1.5,
+      "deficit_hours_per_day": 0.0,
+      "eligible_platforms": [
+        "pocket-pal"
+      ],
+      "fulfillment_fraction": 1.0,
+      "priority": 1,
+      "rationale": "Life-support subsystem spares restock and maintenance support window (synthetic 2.0 h/day ceiling aligned with habitat maintenance repair context).",
+      "registered_operation_count": 3,
+      "registered_operation_ids": [
+        "habitat-scrubber-spares-restock",
+        "habitat-treatment-spares-restock",
+        "habitat-rejection-spares-restock"
+      ],
+      "registry_domain": "habitat_maintenance",
+      "requested_hours_per_day": 2.0,
+      "status": "fulfilled",
+      "zone_id": "life-support"
+    },
+    {
+      "allocated_by_platform": {
+        "bf-001": 1.671429,
+        "pocket-pal": 0.5
+      },
+      "allocated_hours_per_day": 2.171429,
+      "baseline_registered_hours_per_day": 2.171429,
+      "deficit_hours_per_day": 0.0,
+      "eligible_platforms": [
+        "bf-001",
+        "pocket-pal"
+      ],
+      "fulfillment_fraction": 1.0,
+      "priority": 2,
+      "rationale": "Controlled-environment farm dry-yard staging (BF-001 recurring 1.671429 h/day) plus Pocket Pal inert tote-handoff rehearsal (0.5 h/day).",
+      "registered_operation_count": 3,
+      "registered_operation_ids": [
+        "farm-pocket-pal-inert-tote-handoff",
+        "farm-bf001-dry-yard-loader-staging",
+        "farm-bf001-storm-standby-contrast"
+      ],
+      "registry_domain": "farm",
+      "requested_hours_per_day": 2.171429,
+      "status": "fulfilled",
+      "zone_id": "farm"
+    },
+    {
+      "allocated_by_platform": {
+        "pocket-pal": 2.0
+      },
+      "allocated_hours_per_day": 2.0,
+      "baseline_registered_hours_per_day": 1.5,
+      "deficit_hours_per_day": 0.0,
+      "eligible_platforms": [
+        "pocket-pal"
+      ],
+      "fulfillment_fraction": 1.0,
+      "priority": 3,
+      "rationale": "Fabrication-yard BUNKER-01 concept task roles (RI-015, RI-019, RI-020; 1.5 h/day baseline) plus 0.5 h/day fixture staging request (BG-001..015 remain UNRESOLVED).",
+      "registered_operation_count": 3,
+      "registered_operation_ids": [
+        "oce-ri015-confined-space-valve-and-tool-handoff",
+        "oce-ri019-inspection-carry-and-tool-handoff",
+        "oce-ri020-inspection-carry-and-sensor-placement"
+      ],
+      "registry_domain": "construction",
+      "requested_hours_per_day": 2.0,
+      "status": "fulfilled",
+      "zone_id": "fabrication-yard"
+    },
+    {
+      "allocated_by_platform": {
+        "pocket-pal": 1.5
+      },
+      "allocated_hours_per_day": 1.5,
+      "baseline_registered_hours_per_day": 2.5,
+      "deficit_hours_per_day": 1.0,
+      "eligible_platforms": [
+        "pocket-pal"
+      ],
+      "fulfillment_fraction": 0.6,
+      "priority": 4,
+      "rationale": "Bio-lab inert bench custody receipt and carrier handoff concepts (5 registered lab_bench_receipt operations * 0.5 h/cycle = 2.5 h/day).",
+      "registered_operation_count": 5,
+      "registered_operation_ids": [
+        "lab-bioprinting-inert-custody-receipt",
+        "lab-artificial-womb-facilities-custody-chain",
+        "lab-organoid-size-interval-handoff",
+        "lab-baseevidence-desk-receipt",
+        "lab-iris-desk-receipt"
+      ],
+      "registry_domain": "lab_bench_receipt",
+      "requested_hours_per_day": 2.5,
+      "status": "partial_deficit",
+      "zone_id": "bio-lab"
+    }
+  ]
+}
