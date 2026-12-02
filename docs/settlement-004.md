@@ -58,6 +58,10 @@ python3 -B ../habitat-resource-sandbox/settlement_004_contract.py validate-contr
   examples/settlement-004/operations-contribution.json \
   --scenario examples/settlement-004/scenario.json \
   --repo-root .
+
+# 4. Phase 4: emit the deterministic CAP-INC simulation impact & OCE fab handoff artifact
+PYTHONPATH=src python3 -B -m humanoid_robotics emit-cap-inc-impact \
+  --out examples/settlement-004/cap-inc-simulation-impact.json --force
 ```
 
 Both commands decode inputs strictly (rejecting duplicate keys and non-finite constants),
@@ -162,6 +166,23 @@ Schema: `operations-contribution/2`, `scenario_id: "settlement-004"`,
 - **Longevity boundary:** `longevity_links: []` with an honest non-empty `longevity_note`
   confirming all 5 lab-bench registry operations remain strictly inert logistics receipts.
 
+## Phase 4 CAP-INC simulation impact & OCE fab handoff
+
+Following the Phase 3 20-repo hub allocation (`habitat-resource-sandbox` commit `6bc04917`),
+the three frozen Phase 3 allocation CSVs are vendored byte-exact under
+`examples/settlement-004/allocation/`, and `emit-cap-inc-impact`
+(`src/humanoid_robotics/cap_inc_impact.py`) emits
+`examples/settlement-004/cap-inc-simulation-impact.json`
+(`humanoid-cap-inc-simulation-impact/1`) quantifying the counterfactual lift across
+`baseline_r0` (`44.0568%` auto, `117.5 / 300.38001` humanoid h/wk),
+`post_cap_inc_same_fleet` (`69.7274%` auto, `+233.88001` crew h/wk freed, `283.88001 / 300.38001`
+humanoid h/wk, all 6 crewed enclosed habitats saturated), and
+`post_cap_inc_with_fleet_relief` (`80.8126%` auto, `+334.875` crew h/wk freed,
+`420.875 / 594.38001` humanoid h/wk, isolating `orbital-station`'s `10.3125` h/wk residual
+`<= S2` overflow above the `164.5` h/wk `S3` floor), together with the synthetic `R0`
+`~1.11` weeks equivalent (`373 / 334.875 = 1.113848` wk) OCE fab-bay payback bookkeeping.
+See [settlement-004 CAP-INC simulation impact & OCE fab handoff](settlement-004-cap-inc-impact.md).
+
 ## Pinned SHA-256 digests
 
 | Artifact | Bytes | SHA-256 |
@@ -170,3 +191,7 @@ Schema: `operations-contribution/2`, `scenario_id: "settlement-004"`,
 | `src/humanoid_robotics/settlement_004_contract.py` (vendored hub contract) | `47100` | `79caca0e4e5c874382bf08ba822a8ce6b73cd934e2cd99ef1244705afa416a47` |
 | `examples/settlement-004/fleet-relief-analysis.json` | `27796` | `fb7c85e9f906e94247d39d94aa9dc43efa4baf068e39b3d8821ec1f7dc0c0f89` |
 | `examples/settlement-004/operations-contribution.json` | `16473` | `c243654677ad27f87a828e32302cdc852876332722f772db21de208bae757629` |
+| `examples/settlement-004/allocation/counterfactual-cap-inc.csv` (vendored Phase 3, hub `6bc04917`) | `6279` | `dda2488f7ee05d3e9878482934e469fc5c8245400f486cda65e166008ebf0776` |
+| `examples/settlement-004/allocation/humanoid-gaps.csv` (vendored Phase 3, hub `6bc04917`) | `3226` | `defe90eb3ca043705a3e7e70615d07c49797d7683213d4c200d59b37da5a3624` |
+| `examples/settlement-004/allocation/site-summary.csv` (vendored Phase 3, hub `6bc04917`) | `1432` | `14bfa63719dc28f845a0505269a60aeffb91675e274f39c168cc789db6f5aac2` |
+| `examples/settlement-004/cap-inc-simulation-impact.json` | `68236` | `605a1b909733c90e34646ac5174e24ea4bd9b415b48ee46679afa559065a28c8` |

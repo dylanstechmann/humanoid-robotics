@@ -1,5 +1,10 @@
 """Humanoid task-contract and evidence utilities."""
 
+from .cap_inc_impact import (
+    CAP_INC_IMPACT_SCHEMA,
+    build_cap_inc_simulation_impact,
+    validate_cap_inc_simulation_impact,
+)
 from .capability_roadmap import (
     CAPABILITY_INCREMENT_SPECS,
     ROADMAP_SCHEMA,
@@ -43,6 +48,7 @@ from .variants import audit_variants
 
 __all__ = [
     "CAPABILITY_INCREMENT_SPECS",
+    "CAP_INC_IMPACT_SCHEMA",
     "FLEET_RELIEF_SCHEMA",
     "OPERATION_SKILL_MAPPING",
     "ROADMAP_SCHEMA",
@@ -61,6 +67,7 @@ __all__ = [
     "audit_sweep",
     "audit_task",
     "audit_variants",
+    "build_cap_inc_simulation_impact",
     "build_capability_roadmap",
     "build_fleet_relief_analysis",
     "build_fleet_spares_ledger",
@@ -70,6 +77,7 @@ __all__ = [
     "build_settlement_operations_contribution",
     "canonical_json_bytes",
     "check_safe_output_path",
+    "validate_cap_inc_simulation_impact",
     "validate_capability_roadmap",
     "validate_fleet_relief_analysis",
     "write_canonical_json",

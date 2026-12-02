@@ -1,0 +1,10 @@
+site_id,tier,task_unit_count,total_demand_hours,automated_hours,crew_hours,unallocated_hours,automation_fraction,crew_class_hours,humanoid_hours,drone_hours,construction_equipment_hours,fabrication_bay_hours,software_agent_hours,settlement_002_crosscheck_status
+earth-subsurface,priority_integrated,52,157.893568,67.018568,90.875,0,0.424454,90.875,26.25,3,0,9.768568,28,exceeds_settlement_002_surplus
+moon-subsurface,priority_integrated,43,121.869427,43.806927,78.0625,0,0.359458,78.0625,12.5,0,0,6.806927,24.5,within_settlement_002_surplus
+mars-subsurface,priority_integrated,45,125.682048,47.119548,78.5625,0,0.374911,78.5625,12.5,0,0,6.619548,28,within_settlement_002_surplus
+earth-underwater,comparative_exploration,43,112.1337,43.0712,69.0625,0,0.384106,69.0625,15.5,0,0,3.0712,24.5,within_settlement_002_surplus
+orbital-station,comparative_exploration,44,109.196775,44.634275,64.5625,0,0.408751,64.5625,15.5,0,0,4.634275,24.5,exceeds_settlement_002_surplus
+satellite-platform,comparative_exploration,2,4,4,0,0,1,0,4,0,0,0,0,within_settlement_002_surplus
+sky-island,comparative_exploration,49,124.514718,55.452218,69.0625,0,0.445347,69.0625,18.5,3,0,5.952218,28,within_settlement_002_surplus
+earth-surface-rural-florida,terrestrial_field_site,27,87.769618,59.769618,28,0,0.680983,28,5.25,5,23,15.019618,11.5,no_baseline
+deep-space-ship,comparative_transit_ledger,36,68.02,36.52,31.5,0,0.536901,31.5,7.5,0,0,2.02,27,no_baseline
