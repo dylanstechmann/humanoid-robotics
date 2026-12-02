@@ -23,8 +23,8 @@ This document records the Phase 4.2 `settlement-006` audit implemented in
 ## Upstream inputs and credits
 
 - **Phase 3 `settlement-006` 14-active-repo allocation (`habitat-resource-sandbox`,
-  commit `24eaaff2254468354c211d31197bbb95903a2768`, `allocation.json` `1591911` B,
-  SHA-256 `11127cd0a0a0f653bbcb14db79ed32e3640648114fc91735d5bfc87c67a21d4e`):**
+  commit `27b8ed8c7a21daa17795bd61fb21335ac5a94143`, `allocation.json` `1592555` B,
+  SHA-256 `c0ba3a89a0501267e5c3a54ebf138d2a6adfd78c59292f9a857c6e4ace77c7c9`):**
   four compact CSV exports vendored byte-identically under `examples/settlement-006/hub/`
   so re-emission, `check`, and unit tests execute 100% offline inside `humanoid-robotics`:
   - `examples/settlement-006/hub/site-summary.csv` (`2203` B)
@@ -40,11 +40,13 @@ This document records the Phase 4.2 `settlement-006` audit implemented in
   - `examples/settlement-004/fleet-relief-analysis.json` (Pocket Pal `2` kWh/robot-h and
     `deep-space-ship` anchored unit profile)
   - `robots/pocket-pal/profile.json` (`digital_concept` evidence baseline)
-- **Pinned radiative physics reference (`habitat-resource-sandbox`, read-only):**
-  `examples/settlement-006/deep-space-radiator-o2-closure.json` (`109654` B, SHA-256
-  `bfd65fa627f9440fd93b25c0c1b16a320d761a887ff66b205de53f9768a3e05a`; CODATA 2018
-  Stefan-Boltzmann `sigma = 5.670374419e-8 W/(m^2 K^4)`, emissivity `eps = 0.85`,
-  passive radiator temperature `T_rad = 290 K`, sink temperatures `50 K` / `200 K` / `240 K`).
+- **Pinned Hub closure-study references (`habitat-resource-sandbox`, read-only):**
+  - `examples/settlement-006/deep-space-radiator-o2-closure.json` (`110129` B, SHA-256
+    `b1bf34a7712a2a0507f8b34c53a48408ff60173cffa70f97eca0225ade607fa6`; CODATA 2018
+    Stefan-Boltzmann `sigma = 5.670374419e-8 W/(m^2 K^4)`, emissivity `eps = 0.85`,
+    passive radiator temperature `T_rad = 290 K`, sink temperatures `50 K` / `200 K` / `240 K`).
+  - `examples/settlement-006/habitat-bus-closure-study.json` (`35029` B, SHA-256
+    `56b808f8bb82fdecefa9cb1d95e271379a0da8b214777a9e7b1ae2253742a9a6`).
 
 ## CLI commands
 
@@ -156,6 +158,13 @@ Using CODATA 2018 `sigma = 5.670374419e-8 W/(m^2 K^4)`, `eps = 0.85`, `T_rad = 2
   `1.468018` / `1.895523` / `2.762636` m² — showing why shift staggering (or thermal
   capacitance buffering) is mandatory whenever peak charging/operation loads are rejected
   directly by the passive `290 K` radiator.
+- **Conservative baseline-superposition note:** The `Peak Combined Sim / Stag` totals above
+  add the full instantaneous `4.0 kW` / `2.0 kW` burst directly on top of the `18.367228 kW`
+  14-repo augmented baseline (which already carries the 1-unit `0.25 kW` daily-average robot
+  heat allowance, `0.734009` / `0.947761` / `1.381318` m² across `50 / 200 / 240 K`). That
+  `+0.25 kW` superposition is a conservative upper bound on combined peak area and cancels
+  out identically in the `2.0 kW` peak reduction and **`5.87 / 7.58 / 11.05` m²**
+  (`5.872071` / `7.58209` / `11.050543` m²) staggering savings.
 - Governance boundary preserved: `physical_flight_ready=false`,
   `habitability_assessed=false`, `sustainability=not_assessed`, `BG-001..015 UNRESOLVED`.
 
@@ -206,8 +215,8 @@ Summary invariants: `current_readiness="R0"`, `checked_poses=0`, `sterile_fluid_
 | `examples/settlement-006/hub/site-summary.csv` (vendored Hub Phase 3) | `2203` | `1b05b34a101a60f4ce982014cd9f19d3675774213e8256dca9b7b25a39923a34` |
 | `examples/settlement-006/hub/counterfactual-cap-inc.csv` (vendored Hub Phase 3) | `11704` | `bc39b6f51908caf6dbcbe7c8473b204e8fa582f126d1e1a22d8274f9923d794f` |
 | `examples/settlement-006/hub/energy-thermal-overlay.csv` (vendored Hub Phase 3) | `5981` | `91258a6c29a733860122159c8f7932dad87f58c2677cd7331429af1a7cfe512c` |
-| `examples/settlement-006/hub/closure-trade-summary.csv` (vendored Hub Phase 3) | `8409` | `0b562438bdac10ac58d888ea01ce88505e09c6579d34cb06c0c38150851853be` |
-| `examples/settlement-006/matched-payback-burst-thermal-and-readiness.json` | `93533` | `f206c61badef6b79a1b4ec51f82ebeda66d43ffb1578c7ab90da3d6265cac410` |
+| `examples/settlement-006/hub/closure-trade-summary.csv` (vendored Hub Phase 3) | `8409` | `35b575569169488e8d92e5d7fadd0c59c5988b72dbea6f9f9d8eb27b41210338` |
+| `examples/settlement-006/matched-payback-burst-thermal-and-readiness.json` | `93533` | `e2e5fd1b3e4e309bf5ea40d135ecbafc76da92f48e43192e5d339a0d9a4b29fa` |
 | `examples/settlement-006/operations-contribution.json` (frozen Phase 2, untouched) | `17132` | `279e6b7857cc9a92f2965f5ba5693f741b17430031f57c1fdff7a89581a9cdc3` |
 | `examples/settlement-006/scenario.json` (frozen Phase 2, untouched) | `16069` | `ede4fbba0218b1fc2a05c4cf329e0730f952c81094161a45395d13ed16e92ff8` |
 | `src/humanoid_robotics/settlement_006_contract.py` (frozen Phase 2, untouched) | `96957` | `334ecabac318a5b1de02e80c9c0de48862f680bea3ca8269428d02e5cadc6aca` |

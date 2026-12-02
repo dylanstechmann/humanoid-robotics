@@ -37,6 +37,7 @@ from humanoid_robotics.settlement_006_audit import (
     ACTIVE_CAP_INC_IDS,
     DEEP_SPACE_SINK_CASES,
     EXPECTED_ACTIVE_PART_COUNT,
+    HUB_PHASE3_COMMIT,
     PASSIVE_RADIATOR_EMISSIVITY,
     PASSIVE_RADIATOR_TEMP_K,
     PINNED_AUDIT_V6_BYTES,
@@ -45,8 +46,11 @@ from humanoid_robotics.settlement_006_audit import (
     PINNED_CLOSURE_TRADE_V6_CSV_SHA256,
     PINNED_COUNTERFACTUAL_V6_CSV_BYTES,
     PINNED_COUNTERFACTUAL_V6_CSV_SHA256,
+    PINNED_DEEP_SPACE_CLOSURE_JSON_SHA256,
     PINNED_ENERGY_THERMAL_V6_CSV_BYTES,
     PINNED_ENERGY_THERMAL_V6_CSV_SHA256,
+    PINNED_HABITAT_BUS_CLOSURE_JSON_SHA256,
+    PINNED_HUB_ALLOCATION_V6_JSON_SHA256,
     PINNED_SITE_SUMMARY_V6_CSV_BYTES,
     PINNED_SITE_SUMMARY_V6_CSV_SHA256,
     RETIRED_CAP_INC_IDS,
@@ -126,6 +130,21 @@ class Settlement006AuditTests(unittest.TestCase):
         )
         self.assertEqual(
             verified["closure_trade_summary_csv"]["sha256"], PINNED_CLOSURE_TRADE_V6_CSV_SHA256
+        )
+
+        # Closure-trade CSV rows & audit provenance must reflect synced Phase-5 Hub study SHAs
+        ct_text = CLOSURE_TRADE_V6_PATH.read_text(encoding="utf-8")
+        self.assertIn(PINNED_DEEP_SPACE_CLOSURE_JSON_SHA256, ct_text)
+        self.assertIn(PINNED_HABITAT_BUS_CLOSURE_JSON_SHA256, ct_text)
+        audit_doc = json.loads(AUDIT_V6_PATH.read_text(encoding="utf-8"))
+        hub_ref = audit_doc["source_inputs"]["hub_phase3_reference"]
+        self.assertEqual(hub_ref["hub_commit"], HUB_PHASE3_COMMIT)
+        self.assertEqual(hub_ref["allocation_json_sha256"], PINNED_HUB_ALLOCATION_V6_JSON_SHA256)
+        self.assertEqual(
+            hub_ref["deep_space_closure_json_sha256"], PINNED_DEEP_SPACE_CLOSURE_JSON_SHA256
+        )
+        self.assertEqual(
+            hub_ref["habitat_bus_closure_json_sha256"], PINNED_HABITAT_BUS_CLOSURE_JSON_SHA256
         )
 
         # Frozen Phase-2 settlement-006 files MUST remain byte-untouched
@@ -479,6 +498,11 @@ class Settlement006AuditTests(unittest.TestCase):
             "CAP05-PART-02",
             "STAGE-0",
             "STAGE-4",
+            "+0.25 kW",
+            HUB_PHASE3_COMMIT,
+            PINNED_HUB_ALLOCATION_V6_JSON_SHA256,
+            PINNED_DEEP_SPACE_CLOSURE_JSON_SHA256,
+            PINNED_HABITAT_BUS_CLOSURE_JSON_SHA256,
             PINNED_AUDIT_V6_SHA256,
             PINNED_SITE_SUMMARY_V6_CSV_SHA256,
             PINNED_COUNTERFACTUAL_V6_CSV_SHA256,

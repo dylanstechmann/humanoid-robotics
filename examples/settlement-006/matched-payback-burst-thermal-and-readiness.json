@@ -1263,7 +1263,7 @@
       "baseline_augmented_heat_load_kw_14_repo": "18.367228",
       "baseline_primary_heat_load_kw_14_repo": "15.360326",
       "closure_trade_csv_relpath": "examples/settlement-006/hub/closure-trade-summary.csv",
-      "closure_trade_source_sha256": "bfd65fa627f9440fd93b25c0c1b16a320d761a887ff66b205de53f9768a3e05a",
+      "closure_trade_source_sha256": "b1bf34a7712a2a0507f8b34c53a48408ff60173cffa70f97eca0225ade607fa6",
       "emissivity": "0.85",
       "formula": "A_m2 = (Q_kw * 1000) / (emissivity * sigma * (T_rad_k^4 - T_sink_k^4))",
       "nominal_radiator_area_m2": "50",
@@ -1799,16 +1799,16 @@
   },
   "source_inputs": {
     "hub_phase3_reference": {
-      "allocation_json_bytes": 1591911,
+      "allocation_json_bytes": 1592555,
       "allocation_json_relpath": "examples/settlement-006/allocation/allocation.json",
-      "allocation_json_sha256": "11127cd0a0a0f653bbcb14db79ed32e3640648114fc91735d5bfc87c67a21d4e",
-      "deep_space_closure_json_bytes": 109654,
+      "allocation_json_sha256": "c0ba3a89a0501267e5c3a54ebf138d2a6adfd78c59292f9a857c6e4ace77c7c9",
+      "deep_space_closure_json_bytes": 110129,
       "deep_space_closure_json_relpath": "examples/settlement-006/deep-space-radiator-o2-closure.json",
-      "deep_space_closure_json_sha256": "bfd65fa627f9440fd93b25c0c1b16a320d761a887ff66b205de53f9768a3e05a",
-      "habitat_bus_closure_json_bytes": 34864,
+      "deep_space_closure_json_sha256": "b1bf34a7712a2a0507f8b34c53a48408ff60173cffa70f97eca0225ade607fa6",
+      "habitat_bus_closure_json_bytes": 35029,
       "habitat_bus_closure_json_relpath": "examples/settlement-006/habitat-bus-closure-study.json",
-      "habitat_bus_closure_json_sha256": "b1039c2b9e65f28e9544276b361db0068c20bb4bb0194b033d1381d20702b29b",
-      "hub_commit": "24eaaff2254468354c211d31197bbb95903a2768",
+      "habitat_bus_closure_json_sha256": "56b808f8bb82fdecefa9cb1d95e271379a0da8b214777a9e7b1ae2253742a9a6",
+      "hub_commit": "27b8ed8c7a21daa17795bd61fb21335ac5a94143",
       "hub_repo": "habitat-resource-sandbox"
     },
     "local_frozen_inputs": {
@@ -1847,7 +1847,7 @@
       "closure_trade_summary_csv": {
         "bytes": 8409,
         "path": "examples/settlement-006/hub/closure-trade-summary.csv",
-        "sha256": "0b562438bdac10ac58d888ea01ce88505e09c6579d34cb06c0c38150851853be"
+        "sha256": "35b575569169488e8d92e5d7fadd0c59c5988b72dbea6f9f9d8eb27b41210338"
       },
       "counterfactual_cap_inc_csv": {
         "bytes": 11704,

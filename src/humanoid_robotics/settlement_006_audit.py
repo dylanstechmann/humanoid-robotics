@@ -3,8 +3,8 @@
 AI-assisted personal hobby and learning prototype. Consumes the four frozen
 Phase 3 ``settlement-006`` allocation CSV exports vendored byte-identically
 from ``habitat-resource-sandbox`` (commit
-``24eaaff2254468354c211d31197bbb95903a2768``, ``allocation.json`` ``1591911`` B,
-SHA-256 ``11127cd0a0a0f653bbcb14db79ed32e3640648114fc91735d5bfc87c67a21d4e``):
+``27b8ed8c7a21daa17795bd61fb21335ac5a94143``, ``allocation.json`` ``1592555`` B,
+SHA-256 ``c0ba3a89a0501267e5c3a54ebf138d2a6adfd78c59292f9a857c6e4ace77c7c9``):
 
 - ``examples/settlement-006/hub/site-summary.csv``
 - ``examples/settlement-006/hub/counterfactual-cap-inc.csv``
@@ -131,25 +131,25 @@ SETTLEMENT_006_AUDIT_SCHEMA = (
 )
 
 HUB_REPO = "habitat-resource-sandbox"
-HUB_PHASE3_COMMIT = "24eaaff2254468354c211d31197bbb95903a2768"
+HUB_PHASE3_COMMIT = "27b8ed8c7a21daa17795bd61fb21335ac5a94143"
 HUB_PHASE3_ALLOCATION_JSON_RELPATH = "examples/settlement-006/allocation/allocation.json"
-PINNED_HUB_ALLOCATION_V6_JSON_BYTES = 1591911
+PINNED_HUB_ALLOCATION_V6_JSON_BYTES = 1592555
 PINNED_HUB_ALLOCATION_V6_JSON_SHA256 = (
-    "11127cd0a0a0f653bbcb14db79ed32e3640648114fc91735d5bfc87c67a21d4e"
+    "c0ba3a89a0501267e5c3a54ebf138d2a6adfd78c59292f9a857c6e4ace77c7c9"
 )
 HUB_DEEP_SPACE_CLOSURE_JSON_RELPATH = (
     "examples/settlement-006/deep-space-radiator-o2-closure.json"
 )
-PINNED_DEEP_SPACE_CLOSURE_JSON_BYTES = 109654
+PINNED_DEEP_SPACE_CLOSURE_JSON_BYTES = 110129
 PINNED_DEEP_SPACE_CLOSURE_JSON_SHA256 = (
-    "bfd65fa627f9440fd93b25c0c1b16a320d761a887ff66b205de53f9768a3e05a"
+    "b1bf34a7712a2a0507f8b34c53a48408ff60173cffa70f97eca0225ade607fa6"
 )
 HUB_HABITAT_BUS_CLOSURE_JSON_RELPATH = (
     "examples/settlement-006/habitat-bus-closure-study.json"
 )
-PINNED_HABITAT_BUS_CLOSURE_JSON_BYTES = 34864
+PINNED_HABITAT_BUS_CLOSURE_JSON_BYTES = 35029
 PINNED_HABITAT_BUS_CLOSURE_JSON_SHA256 = (
-    "b1039c2b9e65f28e9544276b361db0068c20bb4bb0194b033d1381d20702b29b"
+    "56b808f8bb82fdecefa9cb1d95e271379a0da8b214777a9e7b1ae2253742a9a6"
 )
 
 DEFAULT_SITE_SUMMARY_V6_CSV_RELPATH = "examples/settlement-006/hub/site-summary.csv"
@@ -186,13 +186,13 @@ PINNED_ENERGY_THERMAL_V6_CSV_SHA256 = (
 )
 PINNED_CLOSURE_TRADE_V6_CSV_BYTES = 8409
 PINNED_CLOSURE_TRADE_V6_CSV_SHA256 = (
-    "0b562438bdac10ac58d888ea01ce88505e09c6579d34cb06c0c38150851853be"
+    "35b575569169488e8d92e5d7fadd0c59c5988b72dbea6f9f9d8eb27b41210338"
 )
 
 # Pinned Phase 4.2 canonical audit artifact snapshot.
 PINNED_AUDIT_V6_BYTES = 93533
 PINNED_AUDIT_V6_SHA256 = (
-    "f206c61badef6b79a1b4ec51f82ebeda66d43ffb1578c7ab90da3d6265cac410"
+    "e2e5fd1b3e4e309bf5ea40d135ecbafc76da92f48e43192e5d339a0d9a4b29fa"
 )
 
 SITE_SUMMARY_V6_CSV_COLUMNS: tuple[str, ...] = (
