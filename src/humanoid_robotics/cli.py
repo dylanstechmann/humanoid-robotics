@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from .cap_inc_impact import build_cap_inc_simulation_impact
+from .cap_inc_impact_v2 import build_targeted_fleet_relief_and_orbital_closure
 from .capability_roadmap import build_capability_roadmap
 from .custody import audit_custody
 from .fleet import audit_fleet
@@ -48,6 +49,7 @@ CANONICAL_EMIT_COMMANDS = (
     "emit-settlement-004",
     "emit-cap-inc-impact",
     "emit-settlement-005",
+    "emit-targeted-fleet-relief",
 )
 
 
@@ -250,6 +252,25 @@ def main(argv=None):
     emit_s5.add_argument("--out", type=Path, default=None)
     emit_s5.add_argument("--force", action="store_true")
 
+    emit_targeted = commands.add_parser(
+        "emit-targeted-fleet-relief",
+        help="emit a deterministic settlement-005 targeted fleet-relief & orbital closure JSON",
+    )
+    emit_targeted.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_targeted.add_argument("--counterfactual-csv", type=Path, default=None)
+    emit_targeted.add_argument("--energy-thermal-csv", type=Path, default=None)
+    emit_targeted.add_argument("--site-summary-csv", type=Path, default=None)
+    emit_targeted.add_argument("--skill-gaps-csv", type=Path, default=None)
+    emit_targeted.add_argument("--scenario", type=Path, default=None)
+    emit_targeted.add_argument("--contribution", type=Path, default=None)
+    emit_targeted.add_argument("--settlement-004-impact", type=Path, default=None)
+    emit_targeted.add_argument("--fleet-relief", type=Path, default=None)
+    emit_targeted.add_argument("--capability-roadmap", type=Path, default=None)
+    emit_targeted.add_argument("--spares-requests", type=Path, default=None)
+    emit_targeted.add_argument("--profile", type=Path, default=None)
+    emit_targeted.add_argument("--out", type=Path, default=None)
+    emit_targeted.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
@@ -375,6 +396,21 @@ def main(argv=None):
                 contribution_v2_path=args.settlement_002_contribution,
                 spares_requests_path=args.spares_requests,
                 fleet_relief_path=args.fleet_relief,
+            )
+        elif args.command == "emit-targeted-fleet-relief":
+            result = build_targeted_fleet_relief_and_orbital_closure(
+                repo_root=args.repo_root,
+                counterfactual_csv_path=args.counterfactual_csv,
+                energy_thermal_csv_path=args.energy_thermal_csv,
+                site_summary_csv_path=args.site_summary_csv,
+                skill_gaps_csv_path=args.skill_gaps_csv,
+                scenario_path=args.scenario,
+                contribution_path=args.contribution,
+                settlement_004_impact_path=args.settlement_004_impact,
+                fleet_relief_path=args.fleet_relief,
+                capability_roadmap_path=args.capability_roadmap,
+                spares_requests_path=args.spares_requests,
+                profile_path=args.profile,
             )
         else:
             raise TaskContractError(f"unknown command: {args.command}")

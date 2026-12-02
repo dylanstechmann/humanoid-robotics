@@ -5,6 +5,11 @@ from .cap_inc_impact import (
     build_cap_inc_simulation_impact,
     validate_cap_inc_simulation_impact,
 )
+from .cap_inc_impact_v2 import (
+    TARGETED_FLEET_RELIEF_SCHEMA,
+    build_targeted_fleet_relief_and_orbital_closure,
+    validate_targeted_fleet_relief_and_orbital_closure,
+)
 from .capability_roadmap import (
     CAPABILITY_INCREMENT_SPECS,
     ROADMAP_SCHEMA,
@@ -57,6 +62,7 @@ __all__ = [
     "OPERATION_SKILL_MAPPING",
     "ROADMAP_SCHEMA",
     "SETTLEMENT_005_ACTIVE_DEPENDENCIES",
+    "TARGETED_FLEET_RELIEF_SCHEMA",
     "TaskContractError",
     "allocate_multisite_robot_labor",
     "allocate_robot_labor",
@@ -81,11 +87,13 @@ __all__ = [
     "build_settlement_contribution",
     "build_settlement_multisite_contribution",
     "build_settlement_operations_contribution",
+    "build_targeted_fleet_relief_and_orbital_closure",
     "canonical_json_bytes",
     "check_safe_output_path",
     "validate_cap_inc_simulation_impact",
     "validate_capability_roadmap",
     "validate_fleet_relief_analysis",
+    "validate_targeted_fleet_relief_and_orbital_closure",
     "write_canonical_json",
 ]
 __version__ = "0.1.0"

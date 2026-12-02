@@ -16,9 +16,9 @@ This document records the Phase 2 `settlement-005` deliverable implemented in
 `src/humanoid_robotics/settlement_005.py` for the `robotics-bay` zone
 (`humanoid-robotics`), backed by the vendored hub contract
 `src/humanoid_robotics/settlement_005_contract.py` and canonical 9-site / 14-active-repo
-scenario `examples/settlement-005/scenario.json`. Phase 4
-(`targeted-fleet-relief-and-orbital-closure.json`) is deferred until after the Hub
-Phase 3 allocation completes.
+scenario `examples/settlement-005/scenario.json`, and links to the Phase 4.2 analysis
+(`examples/settlement-005/targeted-fleet-relief-and-orbital-closure.json`,
+`src/humanoid_robotics/cap_inc_impact_v2.py`).
 
 ## Upstream inputs, credits, and non-regression boundary
 
@@ -66,7 +66,11 @@ python3 -B src/humanoid_robotics/settlement_005_contract.py validate-contributio
   --scenario examples/settlement-005/scenario.json \
   --repo-root .
 
-# 3. Run the full unit test suite
+# 3. Phase 4.2: emit targeted fleet-relief, orbital closure & 4-increment payback analysis
+PYTHONPATH=src python3 -B -m humanoid_robotics emit-targeted-fleet-relief \
+  --out examples/settlement-005/targeted-fleet-relief-and-orbital-closure.json --force
+
+# 4. Run the full unit test suite
 PYTHONPATH=src python3 -B -m unittest discover -s tests -v
 ```
 
@@ -129,10 +133,33 @@ Exact parity with `settlement-004`:
   (`sterile_fluid_path=false`, no `liquid_handling`, `sterile_technique`,
   `instrument_operation`, or biological/clinical intervention claim).
 
+## Phase 4.2 targeted fleet-relief & orbital-station closure
+
+Following the Phase 3 14-active-repo hub allocation (`habitat-resource-sandbox` commit
+`77cce813e8e77cc1556fadc1c169bbdbab8464cf`, `allocation.json` SHA-256 `9fb0aadcd290...`),
+four compact Phase 3 CSVs are vendored byte-exact under `examples/settlement-005/allocation/`,
+and `emit-targeted-fleet-relief` (`src/humanoid_robotics/cap_inc_impact_v2.py`) emits
+`examples/settlement-005/targeted-fleet-relief-and-orbital-closure.json`
+(`humanoid-targeted-fleet-relief-and-orbital-closure/1`) documenting the 4-way relief
+comparison (targeted 3-site relief `+105` h/wk / `+210` kWh/wk reaching `0` saturated sites
+and the exact `151` h/wk `S3` floor, saving `189` h/wk = `378` kWh/wk = `64.2857%` added
+capacity charging and `96` kWh/wk allocated charging vs. full 8-site relief, plus the
+`+23.819993` h/wk analytical duty-cycle lower bound), `orbital-station` closure under 2
+anchored units (`36.5/42` h/wk, `5.5` h/wk spare — no 3rd orbital unit needed),
+cross-class displacement & least-displacement sensitivity, updated 4-increment `CAP-INC`
+simulated `R0` fab payback (`301 / 219.5 = 1.371298` wk; `346 / 219.5 = 1.57631` wk
+8-site), and `7/7` dual `settlement-002` adjusted robot surplus clearance. See
+[settlement-005 targeted fleet-relief & orbital closure](settlement-005-targeted-fleet-relief.md).
+
 ## Pinned SHA-256 digests
 
 | Artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `examples/settlement-005/scenario.json` (vendored hub scenario) | `15581` | `0be359efe13d7fd471f9e825d8a384507638dda0080895e984ff94ad61611217` |
 | `src/humanoid_robotics/settlement_005_contract.py` (vendored hub contract) | `66976` | `e7835fac2ac0c7d4af753f0c92c229546ca0ee2c5e6a015a1b4ac8db3dfd5607` |
-| `examples/settlement-005/operations-contribution.json` | `16659` | `3f6b1a3c3f39d2541d4e30654e9d9a42c540683af22f149d58886838a3904dc0` |
+| `examples/settlement-005/operations-contribution.json` (frozen Phase 2) | `16659` | `3f6b1a3c3f39d2541d4e30654e9d9a42c540683af22f149d58886838a3904dc0` |
+| `examples/settlement-005/allocation/counterfactual-cap-inc.csv` (vendored Phase 3, hub `77cce813`) | `9175` | `2bdaa2ff855fbb68b980bcdedbb961bbfa1a27d60372391f6ccf218fec711ba4` |
+| `examples/settlement-005/allocation/energy-thermal-overlay.csv` (vendored Phase 3, hub `77cce813`) | `4311` | `ddea3d440b0652ba734f93030590a1f3311d415f5f1f3940abb4d1ea7c190df3` |
+| `examples/settlement-005/allocation/site-summary.csv` (vendored Phase 3, hub `77cce813`) | `1841` | `e81a89b9531c046f522dccbdb310d5dde5e80d1d0f9692a23ff97f3fc81e0c98` |
+| `examples/settlement-005/allocation/humanoid-skill-gaps.csv` (vendored Phase 3, hub `77cce813`) | `1972` | `9b7fb1d1f3ff490c8da1d4c50ba555e72c2c9fb7c65058e142b2d1213d8d1019` |
+| `examples/settlement-005/targeted-fleet-relief-and-orbital-closure.json` | `124930` | `824e606aba3ab792854a3dd79015267069552525b8473dc947c0f8c37a4667e2` |
