@@ -22,6 +22,10 @@ from .settlement import (
     write_canonical_json,
 )
 from .settlement_003 import build_settlement_operations_contribution
+from .settlement_004 import (
+    build_fleet_relief_analysis,
+    build_settlement_004_contribution,
+)
 from .settlement_multisite import (
     build_fleet_spares_ledger,
     build_settlement_multisite_contribution,
@@ -38,6 +42,8 @@ CANONICAL_EMIT_COMMANDS = (
     "fleet-spares-ledger",
     "emit-settlement-003",
     "emit-capability-roadmap",
+    "emit-fleet-relief",
+    "emit-settlement-004",
 )
 
 
@@ -181,6 +187,35 @@ def main(argv=None):
     emit_roadmap.add_argument("--out", type=Path, default=None)
     emit_roadmap.add_argument("--force", action="store_true")
 
+    emit_relief = commands.add_parser(
+        "emit-fleet-relief",
+        help="emit a deterministic humanoid-fleet-relief-analysis/1 JSON for settlement-004",
+    )
+    emit_relief.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_relief.add_argument("--scenario", type=Path, default=None)
+    emit_relief.add_argument("--site-summary-csv", type=Path, default=None)
+    emit_relief.add_argument("--capability-roadmap", type=Path, default=None)
+    emit_relief.add_argument("--registry", type=Path, default=None)
+    emit_relief.add_argument("--profile", type=Path, default=None)
+    emit_relief.add_argument("--settlement-002-contribution", type=Path, default=None)
+    emit_relief.add_argument("--spares-requests", type=Path, default=None)
+    emit_relief.add_argument("--out", type=Path, default=None)
+    emit_relief.add_argument("--force", action="store_true")
+
+    emit_s4 = commands.add_parser(
+        "emit-settlement-004",
+        help="emit a deterministic 9-site operations-contribution/2 JSON for settlement-004",
+    )
+    emit_s4.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_s4.add_argument("--scenario", type=Path, default=None)
+    emit_s4.add_argument("--registry", type=Path, default=None)
+    emit_s4.add_argument("--profile", type=Path, default=None)
+    emit_s4.add_argument("--settlement-002-contribution", type=Path, default=None)
+    emit_s4.add_argument("--spares-requests", type=Path, default=None)
+    emit_s4.add_argument("--fleet-relief", type=Path, default=None)
+    emit_s4.add_argument("--out", type=Path, default=None)
+    emit_s4.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
@@ -263,6 +298,27 @@ def main(argv=None):
                 contribution_path=args.contribution,
                 spares_requests_path=args.spares_requests,
                 profile_path=args.profile,
+            )
+        elif args.command == "emit-fleet-relief":
+            result = build_fleet_relief_analysis(
+                repo_root=args.repo_root,
+                scenario_path=args.scenario,
+                site_summary_csv_path=args.site_summary_csv,
+                capability_roadmap_path=args.capability_roadmap,
+                registry_path=args.registry,
+                profile_path=args.profile,
+                contribution_v2_path=args.settlement_002_contribution,
+                spares_requests_path=args.spares_requests,
+            )
+        elif args.command == "emit-settlement-004":
+            result = build_settlement_004_contribution(
+                repo_root=args.repo_root,
+                scenario_path=args.scenario,
+                registry_path=args.registry,
+                profile_path=args.profile,
+                contribution_v2_path=args.settlement_002_contribution,
+                spares_requests_path=args.spares_requests,
+                fleet_relief_path=args.fleet_relief,
             )
         else:
             raise TaskContractError(f"unknown command: {args.command}")

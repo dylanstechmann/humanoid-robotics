@@ -25,6 +25,12 @@ from .settlement_003 import (
     OPERATION_SKILL_MAPPING,
     build_settlement_operations_contribution,
 )
+from .settlement_004 import (
+    FLEET_RELIEF_SCHEMA,
+    build_fleet_relief_analysis,
+    build_settlement_004_contribution,
+    validate_fleet_relief_analysis,
+)
 from .settlement_multisite import (
     allocate_multisite_robot_labor,
     build_fleet_spares_ledger,
@@ -37,6 +43,7 @@ from .variants import audit_variants
 
 __all__ = [
     "CAPABILITY_INCREMENT_SPECS",
+    "FLEET_RELIEF_SCHEMA",
     "OPERATION_SKILL_MAPPING",
     "ROADMAP_SCHEMA",
     "TaskContractError",
@@ -55,13 +62,16 @@ __all__ = [
     "audit_task",
     "audit_variants",
     "build_capability_roadmap",
+    "build_fleet_relief_analysis",
     "build_fleet_spares_ledger",
+    "build_settlement_004_contribution",
     "build_settlement_contribution",
     "build_settlement_multisite_contribution",
     "build_settlement_operations_contribution",
     "canonical_json_bytes",
     "check_safe_output_path",
     "validate_capability_roadmap",
+    "validate_fleet_relief_analysis",
     "write_canonical_json",
 ]
 __version__ = "0.1.0"
