@@ -45,6 +45,10 @@ from .settlement_005 import (
     SETTLEMENT_005_ACTIVE_DEPENDENCIES,
     build_settlement_005_contribution,
 )
+from .settlement_006 import (
+    SETTLEMENT_006_ACTIVE_DEPENDENCIES,
+    build_settlement_006_contribution,
+)
 from .settlement_multisite import (
     allocate_multisite_robot_labor,
     build_fleet_spares_ledger,
@@ -62,6 +66,7 @@ __all__ = [
     "OPERATION_SKILL_MAPPING",
     "ROADMAP_SCHEMA",
     "SETTLEMENT_005_ACTIVE_DEPENDENCIES",
+    "SETTLEMENT_006_ACTIVE_DEPENDENCIES",
     "TARGETED_FLEET_RELIEF_SCHEMA",
     "TaskContractError",
     "allocate_multisite_robot_labor",
@@ -84,6 +89,7 @@ __all__ = [
     "build_fleet_spares_ledger",
     "build_settlement_004_contribution",
     "build_settlement_005_contribution",
+    "build_settlement_006_contribution",
     "build_settlement_contribution",
     "build_settlement_multisite_contribution",
     "build_settlement_operations_contribution",

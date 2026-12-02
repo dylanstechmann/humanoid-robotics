@@ -1,0 +1,384 @@
+{
+  "capabilities": [
+    {
+      "capability_id": "humanoid-robotics:humanoid-deep-space-ship",
+      "hours_per_week": "21",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "deep-space-ship"
+      ],
+      "skills": [
+        "eva_microgravity_servicing",
+        "fine_manipulation_bench",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/settlement-004/fleet-relief-analysis.json",
+      "status": "declared_assumption"
+    },
+    {
+      "capability_id": "humanoid-robotics:humanoid-earth-subsurface",
+      "hours_per_week": "53.700003",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "earth-subsurface"
+      ],
+      "skills": [
+        "fine_manipulation_bench",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/settlement-002/contribution.json",
+      "status": "derived"
+    },
+    {
+      "capability_id": "humanoid-robotics:humanoid-earth-surface-rural-florida",
+      "hours_per_week": "28",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "earth-surface-rural-florida"
+      ],
+      "skills": [
+        "fine_manipulation_bench",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/robot-operations-registry.json",
+      "status": "declared_assumption"
+    },
+    {
+      "capability_id": "humanoid-robotics:humanoid-earth-underwater",
+      "hours_per_week": "42",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "earth-underwater"
+      ],
+      "skills": [
+        "fine_manipulation_bench",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/settlement-002/contribution.json",
+      "status": "derived"
+    },
+    {
+      "capability_id": "humanoid-robotics:humanoid-mars-subsurface",
+      "hours_per_week": "44.475004",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "mars-subsurface"
+      ],
+      "skills": [
+        "fine_manipulation_bench",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/settlement-002/contribution.json",
+      "status": "derived"
+    },
+    {
+      "capability_id": "humanoid-robotics:humanoid-moon-subsurface",
+      "hours_per_week": "41.205003",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "moon-subsurface"
+      ],
+      "skills": [
+        "fine_manipulation_bench",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/settlement-002/contribution.json",
+      "status": "derived"
+    },
+    {
+      "capability_id": "humanoid-robotics:humanoid-orbital-station",
+      "hours_per_week": "21",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "orbital-station"
+      ],
+      "skills": [
+        "eva_microgravity_servicing",
+        "fine_manipulation_bench",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/settlement-002/contribution.json",
+      "status": "derived"
+    },
+    {
+      "capability_id": "humanoid-robotics:humanoid-satellite-platform",
+      "hours_per_week": "7",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "satellite-platform"
+      ],
+      "skills": [
+        "eva_microgravity_servicing",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/settlement-002/contribution.json",
+      "status": "derived"
+    },
+    {
+      "capability_id": "humanoid-robotics:humanoid-sky-island",
+      "hours_per_week": "42",
+      "max_safety_class": "S2_human_in_loop",
+      "performer_class": "humanoid",
+      "readiness": "R0",
+      "site_ids": [
+        "sky-island"
+      ],
+      "skills": [
+        "fine_manipulation_bench",
+        "machine_maintenance",
+        "manipulation_general",
+        "material_transport"
+      ],
+      "source_ref": "examples/settlement-002/contribution.json",
+      "status": "derived"
+    }
+  ],
+  "dependencies": [
+    {
+      "on_repo": "bioprinting-workbench",
+      "reason": "Inert lab-bench custody receipt and hash-linked custody-chain schemas accepted by audit-custody (inert logistics only; sterile_fluid_path=false; no wet-lab or sterile protocol claim)."
+    },
+    {
+      "on_repo": "follow-me-drone-agent",
+      "reason": "Aggregate synthetic fleet survey coverage receipts audited read-only by audit-fleet (examples/fleet-coverage-check.json; aerial scheduling and flight authority remain owned by drone-ops)."
+    },
+    {
+      "on_repo": "habitat-resource-sandbox",
+      "reason": "9-site settlement-006 operations contract (operations-contribution/4, primary stationary-first tie-break policy prefer_non_humanoid_stationary_first with standard retained for legacy comparison), comparative 5/5 deep-space-ship physical ledgers, shared electrical bus power supply, habitat maintenance concepts, and crew supervision capacity."
+    },
+    {
+      "on_repo": "iris-color-without-contacts",
+      "reason": "Inert barcode logistics desk receipt schema accepted by audit-custody (inert logistics only; no biological or clinical intervention claim)."
+    },
+    {
+      "on_repo": "open-construction-equipment",
+      "reason": "BUNKER-01 robot interface register (RI-015/019/020), work breakdown (BW-015/019/020), BG-001..015 gates, BF-001 recurring operating cycles, and fabrication_bay additive_fabrication capacity for robotics-bay wear-part spares (including onboard compact fab-bay context for deep-space-ship)."
+    },
+    {
+      "on_repo": "rural-florida-agriculture",
+      "reason": "Terrestrial field-site (earth-surface-rural-florida) dry-yard task schedule (yard-schedule-example.json) and midday solar surplus charging windows for Pocket Pal and BF-001 rehearsals."
+    },
+    {
+      "on_repo": "uniStemCourseSimulators",
+      "reason": "Shared-workspace operator supervision training and formative scheduling lab (humanoid-workspace.csv; link-only boundary preserved)."
+    }
+  ],
+  "disclaimer": "AI-assisted personal hobby and learning operations contribution for humanoid-robotics (settlement-006 Phase-2 pin, 14-repo active portfolio, primary tie-break policy prefer_non_humanoid_stationary_first with standard retained for legacy comparison). Retains all 9 site humanoid pools (300.38001 h/wk baseline, R0), including the anchored microgravity deep-space-ship transit unit (21 h/wk = 3 h/day x 7 with zero local ISRU resupply; spares via tanked manifest + onboard compact fab bay) and the honest 5-skill R0 mapping, with live dependencies referencing active settlement-006 contributing_repos exclusively (retired organoid-phenotyping omitted). Matched-payback and burst-thermal audits are deferred to Phase 4 after Hub Phase 3 allocation. All humanoid capabilities, tasks, and spares estimates are synthetic and illustrative (Pocket Pal digital_concept / R0, checked_poses=0, simulation_only=true, physical_operation_authorized=false, sterile_fluid_path=false, human_review_required=true, manufacturing_release=false, fabrication_release=false, eligible_for_fabrication=false, physical_flight_ready=false, habitability_assessed=false). BG-001..015 remain UNRESOLVED and sustainability remains not_assessed. No flight, physical robot, fabrication, clinical, wet-lab, habitation, life-support, or construction readiness is claimed.",
+  "gates": [
+    "BG-001..015 remain UNRESOLVED (human authority required; construction_authorized=false, physical_operation_authorized=false).",
+    "Sustainability remains not_assessed across all 9 settlement-006 sites and robotics-bay operations.",
+    "Pocket Pal remains at digital_concept / R0 stage with checked_poses=0, simulation_only=true, physical_operation_authorized=false, sterile_fluid_path=false, human_review_required=true, manufacturing_release=false, fabrication_release=false, eligible_for_fabrication=false, and all Stage 1-4 qualification gates blocked.",
+    "All 14 operations in examples/robot-operations-registry.json keep simulation_only=true, physical_operation_authorized=false, sterile_fluid_path=false, manufacturing_release=false, human_review_required=true, and gates_unresolved=true; the exact 5-skill R0 mapping and 300.38001 h/wk 9-site baseline are retained for Hub Phase 3 stationary-first allocation (prefer_non_humanoid_stationary_first; standard legacy comparison) and deferred Phase 4 matched-payback and burst-thermal auditing.",
+    "deep-space-ship remains in comparative_transit_ledger operations bookkeeping at 21 h/wk (3 h/day x 7 anchored microgravity R0 unit, zero local ISRU resupply, spares via tanked manifest + onboard compact fab bay documented in examples/settlement-004/fleet-relief-analysis.json), with physical_flight_ready=false and habitability_assessed=false.",
+    "Retired settlement-004 repo organoid-phenotyping remains excluded from live dependencies (recorded read-only in scenario.retired_repos); live dependencies are restricted strictly to active settlement-006 contributing_repos, while Pocket Pal CAD geometry ownership remains an external reference in machine-cad-agent.",
+    "Owner review and approval of synthetic settlement-006 operations contribution pending (AI-assisted personal hobby and learning prototype)."
+  ],
+  "generated_by": "PYTHONPATH=src python3 -B -m humanoid_robotics emit-settlement-006 --out examples/settlement-006/operations-contribution.json",
+  "longevity_links": [],
+  "longevity_note": "humanoid-robotics models supervised, simulation-only inert manipulation, spares restock, custody-handoff support, and fleet-relief bookkeeping for habitat, farm, construction, deep-space transit, drone-survey context, and bio-lab logistics rather than biological aging hallmarks directly. All lab-bench operations in examples/robot-operations-registry.json are strictly inert logistics receipts with sterile_fluid_path=false and no liquid_handling, sterile_technique, instrument_operation, or clinical/biological intervention claim; longevity links with evidence_depth grades, owner_review_status annotations, and owner-s3-adjudication-worksheet/1 packages are authored in the active bio-lab, gene-editing-evidence, medical-research, neonatal-support-research, and training-center repositories.",
+  "repo": "humanoid-robotics",
+  "scenario_id": "settlement-006",
+  "scenario_sha256": "ede4fbba0218b1fc2a05c4cf329e0730f952c81094161a45395d13ed16e92ff8",
+  "schema": "operations-contribution/4",
+  "tasks": [
+    {
+      "hours_per_week": "3",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "machine_maintenance"
+      ],
+      "safety_class": "S2_human_in_loop",
+      "site_ids": [
+        "earth-subsurface",
+        "earth-surface-rural-florida",
+        "earth-underwater",
+        "mars-subsurface",
+        "moon-subsurface",
+        "orbital-station",
+        "sky-island"
+      ],
+      "source_ref": "examples/settlement-002/spares-requests.json",
+      "status": "declared_assumption",
+      "task_id": "humanoid-robotics:actuator-seal-maintenance",
+      "title": "Humanoid actuator, harness, gripper-pad, and dust-seal inspection and self-maintenance",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "2.5",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "machine_maintenance"
+      ],
+      "safety_class": "S2_human_in_loop",
+      "site_ids": [
+        "deep-space-ship"
+      ],
+      "source_ref": "examples/settlement-004/fleet-relief-analysis.json",
+      "status": "declared_assumption",
+      "task_id": "humanoid-robotics:deep-space-anchored-unit-self-maintenance",
+      "title": "Anchored microgravity humanoid actuator, tether, harness, and gripper-pad self-maintenance (deep-space-ship)",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "1",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "machine_maintenance"
+      ],
+      "safety_class": "S2_human_in_loop",
+      "site_ids": [
+        "satellite-platform"
+      ],
+      "source_ref": "examples/settlement-002/spares-requests.json",
+      "status": "declared_assumption",
+      "task_id": "humanoid-robotics:satellite-actuator-seal-inspection",
+      "title": "Tethered microgravity actuator and gripper-pad self-inspection (teleoperated)",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "1.2",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "additive_fabrication"
+      ],
+      "safety_class": "S1_supervised_low_risk",
+      "site_ids": [
+        "deep-space-ship"
+      ],
+      "source_ref": "examples/settlement-004/fleet-relief-analysis.json",
+      "status": "declared_assumption",
+      "task_id": "humanoid-robotics:wear-part-spares-fabrication-deep-space-ship",
+      "title": "Onboard additive wear-part spares fabrication for anchored microgravity transit unit (deep-space-ship; zero local ISRU)",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "2.42895",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "additive_fabrication"
+      ],
+      "safety_class": "S1_supervised_low_risk",
+      "site_ids": [
+        "earth-subsurface"
+      ],
+      "source_ref": "examples/settlement-002/spares-requests.json",
+      "status": "derived",
+      "task_id": "humanoid-robotics:wear-part-spares-fabrication-earth-subsurface",
+      "title": "Wear-part spares fabrication request for robotics bay (earth-subsurface)",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "2.2512",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "additive_fabrication"
+      ],
+      "safety_class": "S1_supervised_low_risk",
+      "site_ids": [
+        "earth-underwater"
+      ],
+      "source_ref": "examples/settlement-002/spares-requests.json",
+      "status": "derived",
+      "task_id": "humanoid-robotics:wear-part-spares-fabrication-earth-underwater",
+      "title": "Wear-part spares fabrication request for robotics bay (earth-underwater)",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "2.799548",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "additive_fabrication"
+      ],
+      "safety_class": "S1_supervised_low_risk",
+      "site_ids": [
+        "mars-subsurface"
+      ],
+      "source_ref": "examples/settlement-002/spares-requests.json",
+      "status": "derived",
+      "task_id": "humanoid-robotics:wear-part-spares-fabrication-mars-subsurface",
+      "title": "Wear-part spares fabrication request for robotics bay (mars-subsurface)",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "2.986927",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "additive_fabrication"
+      ],
+      "safety_class": "S1_supervised_low_risk",
+      "site_ids": [
+        "moon-subsurface"
+      ],
+      "source_ref": "examples/settlement-002/spares-requests.json",
+      "status": "derived",
+      "task_id": "humanoid-robotics:wear-part-spares-fabrication-moon-subsurface",
+      "title": "Wear-part spares fabrication request for robotics bay (moon-subsurface)",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "0.814275",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "additive_fabrication"
+      ],
+      "safety_class": "S1_supervised_low_risk",
+      "site_ids": [
+        "orbital-station"
+      ],
+      "source_ref": "examples/settlement-002/spares-requests.json",
+      "status": "derived",
+      "task_id": "humanoid-robotics:wear-part-spares-fabrication-orbital-station",
+      "title": "Wear-part spares fabrication request for robotics bay (orbital-station)",
+      "zone_id": "robotics-bay"
+    },
+    {
+      "hours_per_week": "2.1126",
+      "longevity_hallmarks": [],
+      "required_skills": [
+        "additive_fabrication"
+      ],
+      "safety_class": "S1_supervised_low_risk",
+      "site_ids": [
+        "sky-island"
+      ],
+      "source_ref": "examples/settlement-002/spares-requests.json",
+      "status": "derived",
+      "task_id": "humanoid-robotics:wear-part-spares-fabrication-sky-island",
+      "title": "Wear-part spares fabrication request for robotics bay (sky-island)",
+      "zone_id": "robotics-bay"
+    }
+  ],
+  "zone_id": "robotics-bay"
+}
