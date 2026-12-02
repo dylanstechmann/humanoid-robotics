@@ -27,6 +27,7 @@ from .settlement_004 import (
     build_fleet_relief_analysis,
     build_settlement_004_contribution,
 )
+from .settlement_005 import build_settlement_005_contribution
 from .settlement_multisite import (
     build_fleet_spares_ledger,
     build_settlement_multisite_contribution,
@@ -46,6 +47,7 @@ CANONICAL_EMIT_COMMANDS = (
     "emit-fleet-relief",
     "emit-settlement-004",
     "emit-cap-inc-impact",
+    "emit-settlement-005",
 )
 
 
@@ -234,6 +236,20 @@ def main(argv=None):
     emit_impact.add_argument("--out", type=Path, default=None)
     emit_impact.add_argument("--force", action="store_true")
 
+    emit_s5 = commands.add_parser(
+        "emit-settlement-005",
+        help="emit a deterministic 9-site operations-contribution/3 JSON for settlement-005",
+    )
+    emit_s5.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_s5.add_argument("--scenario", type=Path, default=None)
+    emit_s5.add_argument("--registry", type=Path, default=None)
+    emit_s5.add_argument("--profile", type=Path, default=None)
+    emit_s5.add_argument("--settlement-002-contribution", type=Path, default=None)
+    emit_s5.add_argument("--spares-requests", type=Path, default=None)
+    emit_s5.add_argument("--fleet-relief", type=Path, default=None)
+    emit_s5.add_argument("--out", type=Path, default=None)
+    emit_s5.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
@@ -349,6 +365,16 @@ def main(argv=None):
                 fleet_relief_path=args.fleet_relief,
                 contribution_path=args.contribution,
                 profile_path=args.profile,
+            )
+        elif args.command == "emit-settlement-005":
+            result = build_settlement_005_contribution(
+                repo_root=args.repo_root,
+                scenario_path=args.scenario,
+                registry_path=args.registry,
+                profile_path=args.profile,
+                contribution_v2_path=args.settlement_002_contribution,
+                spares_requests_path=args.spares_requests,
+                fleet_relief_path=args.fleet_relief,
             )
         else:
             raise TaskContractError(f"unknown command: {args.command}")

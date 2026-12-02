@@ -32,6 +32,7 @@ from humanoid_robotics.settlement import (
     CONTRIBUTION_SCHEMA,
     PINNED_SCENARIO_SHA256,
 )
+from humanoid_robotics.settlement_005_contract import RETIRED_REPOS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE = REPO_ROOT.parent
@@ -552,17 +553,28 @@ class SettlementTests(unittest.TestCase):
             ("interfaces/wave2-portfolio-links.json", 19),
             ("interfaces/wave4-portfolio-links.json", 21),
         )
-        total = 0
+        retired = set(RETIRED_REPOS)
+        total_matched = 0
+        total_retired_missing = 0
         for relpath, expected in expected_counts:
             manifest = json.loads((REPO_ROOT / relpath).read_text(encoding="utf-8"))
             report = audit_links(manifest, WORKSPACE)
             self.assertEqual(report["link_count"], expected, relpath)
-            self.assertEqual(report["matching_pin_count"], expected, relpath)
             self.assertTrue(report["active_inputs_compatible"], relpath)
-            self.assertEqual(report["missing"], [], relpath)
             self.assertEqual(report["mismatched"], [], relpath)
-            total += report["matching_pin_count"]
-        self.assertEqual(total, 55)
+            missing_links = [row for row in report["links"] if not row["exists"]]
+            self.assertEqual(len(missing_links), len(report["missing"]), relpath)
+            for row in missing_links:
+                self.assertIn(row["project"], retired, relpath)
+                self.assertFalse((WORKSPACE / row["project"]).exists(), relpath)
+                self.assertNotEqual(row["status"], "active_input", relpath)
+            self.assertEqual(
+                report["matching_pin_count"] + len(missing_links), expected, relpath
+            )
+            total_matched += report["matching_pin_count"]
+            total_retired_missing += len(missing_links)
+        self.assertEqual(total_matched + total_retired_missing, 55)
+        self.assertGreaterEqual(total_matched, 49)
 
 
 if __name__ == "__main__":
