@@ -1,0 +1,942 @@
+{
+  "boundaries": {
+    "bg_gates_status": "UNRESOLVED",
+    "checked_poses": 0,
+    "consumable_mass_kg_imputed": false,
+    "deep_space_ship_status": "exploratory_deferred",
+    "eligible_for_fabrication": false,
+    "fabrication_release": false,
+    "gates_unresolved": true,
+    "hardware_readiness_claimed": false,
+    "human_review_required": true,
+    "manufacturing_release": false,
+    "physical_operation_authorized": false,
+    "readiness": "R0",
+    "scope": "simulation_only",
+    "simulation_only": true,
+    "sterile_fluid_path_verified": false,
+    "sustainability": "not_assessed",
+    "synthetic": true,
+    "unresolved_gate_ids": [
+      "BG-001",
+      "BG-002",
+      "BG-003",
+      "BG-004",
+      "BG-005",
+      "BG-006",
+      "BG-007",
+      "BG-008",
+      "BG-009",
+      "BG-010",
+      "BG-011",
+      "BG-012",
+      "BG-013",
+      "BG-014",
+      "BG-015"
+    ]
+  },
+  "capability_increments": [
+    {
+      "bg_gates_status": "UNRESOLVED",
+      "crew_hours_freed_per_week": "152.1875",
+      "cumulative_unique_crew_hours_freed_in_rank_order": "128.1875",
+      "eligible_for_fabrication": false,
+      "fabrication_bay_hours_per_site": "14",
+      "fabrication_estimate_status": "declared_assumption",
+      "fabrication_release": false,
+      "gap_metrics_status": "derived",
+      "governance_and_safety_notes": [
+        "Remains strictly R0 / digital_concept; no diagnostic calibration authority, microscope qualification, or airframe flight-readiness sign-off is claimed.",
+        "5 of 8 tasks are longevity-linked (bioprinting-workbench, open-perfusion-rig, organoid-oxygen-lab, organoid-phenotyping); all imaging and calibration steps remain simulation-only and human-in-the-loop (<= S2_human_in_loop).",
+        "Part masses remain null (not_assessed); fabrication_release=false and eligible_for_fabrication=false pending Stage 1-4 qualification and BG-001..015."
+      ],
+      "human_review_required": true,
+      "increment_id": "CAP-INC-01",
+      "longevity_linked_task_count": 5,
+      "longevity_linked_task_ids": [
+        "bioprinting-workbench:printed-construct-imaging",
+        "open-perfusion-rig:flow-rate-pressure-calibration",
+        "organoid-oxygen-lab:perfusion-oxygen-boundary-setup",
+        "organoid-phenotyping:brightfield-organoid-imaging-earth-subsurface",
+        "organoid-phenotyping:brightfield-organoid-imaging-limited-envelope"
+      ],
+      "manufacturing_release": false,
+      "multi_skill_overlap_hours_per_week": "24",
+      "multi_skill_overlap_note": "Overlaps by 24 h/wk with CAP-INC-02 (liquid_handling) on organoid-oxygen-lab:perfusion-oxygen-boundary-setup (4 h/wk x 6 enclosed sites). Completing CAP-INC-01 alone unlocks 128.1875 h/wk across the other 7 single-gap tasks (habitat-resource-sandbox:thermal-loop-servicing also requires machine_maintenance, which Pocket Pal already maps at R0); the remaining 24 h/wk unlocks only once CAP-INC-02 is also delivered. Do not sum 152.1875 h/wk naively with CAP-INC-02.",
+      "multi_skill_overlap_task_ids": [
+        "organoid-oxygen-lab:perfusion-oxygen-boundary-setup"
+      ],
+      "physical_operation_authorized": false,
+      "rank": 1,
+      "readiness": "R0",
+      "required_fabricated_parts": [
+        {
+          "description": "Quick-change wrist kinematic mount and datum-alignment collar for diagnostic and calibration probes",
+          "fabrication_bay_hours_per_site": "6",
+          "fabrication_bay_hours_per_unit": "3",
+          "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+          "part_id": "CAP01-PART-01",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "machining_welding",
+          "total_fabrication_bay_hours_across_sites": "42",
+          "units_per_site": 2
+        },
+        {
+          "description": "Optical microscope stage-indexing cradle and brightfield cassette registration jig",
+          "fabrication_bay_hours_per_site": "5",
+          "fabrication_bay_hours_per_unit": "2.5",
+          "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+          "part_id": "CAP01-PART-02",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "additive_fabrication",
+          "total_fabrication_bay_hours_across_sites": "35",
+          "units_per_site": 2
+        },
+        {
+          "description": "Atmosphere leak-detector wand, thermal probe, and preflight airframe sensor calibration dock shroud",
+          "fabrication_bay_hours_per_site": "3",
+          "fabrication_bay_hours_per_unit": "1.5",
+          "oce_fab_schedule_slot_category": "drone_airframe_and_mount_spares",
+          "part_id": "CAP01-PART-03",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "additive_fabrication",
+          "total_fabrication_bay_hours_across_sites": "21",
+          "units_per_site": 2
+        }
+      ],
+      "simulation_only": true,
+      "site_count": 7,
+      "sites": [
+        "earth-subsurface",
+        "earth-surface-rural-florida",
+        "earth-underwater",
+        "mars-subsurface",
+        "moon-subsurface",
+        "orbital-station",
+        "sky-island"
+      ],
+      "stage_prerequisites": [
+        "Stage 1: whole-body contact/reach simulation in machine-cad-agent (checked_poses > 0)",
+        "Stage 2: calibrated wrist force/torque & optical-alignment bench evidence",
+        "Stage 3: versioned BOM, measured mass/stopping/fault-response, fabrication release",
+        "Stage 4: human-authority sign-off on BG-001..015 and site-specific S2 supervision"
+      ],
+      "standalone_crew_hours_freed_per_week": "128.1875",
+      "sterile_fluid_path": false,
+      "summary": "Conceptual quick-change wrist probe and optical registration fixtures for supervised brightfield organoid/bioprint imaging setup, perfusion flow/pressure sensor calibration, atmosphere-leak and thermal-loop diagnostic checks, and drone preflight sensor alignment.",
+      "target_skills": [
+        "instrument_operation"
+      ],
+      "task_count": 8,
+      "task_ids": [
+        "bioprinting-workbench:printed-construct-imaging",
+        "follow-me-drone-agent:preflight-airframe-sensor-checks",
+        "habitat-resource-sandbox:atmosphere-leak-inspection",
+        "habitat-resource-sandbox:thermal-loop-servicing",
+        "open-perfusion-rig:flow-rate-pressure-calibration",
+        "organoid-oxygen-lab:perfusion-oxygen-boundary-setup",
+        "organoid-phenotyping:brightfield-organoid-imaging-earth-subsurface",
+        "organoid-phenotyping:brightfield-organoid-imaging-limited-envelope"
+      ],
+      "title": "Optical, microscope, and sensor alignment & calibration probe end-effector",
+      "total_fabrication_bay_hours": "98"
+    },
+    {
+      "bg_gates_status": "UNRESOLVED",
+      "crew_hours_freed_per_week": "81",
+      "cumulative_unique_crew_hours_freed_in_rank_order": "188.1875",
+      "eligible_for_fabrication": false,
+      "fabrication_bay_hours_per_site": "14",
+      "fabrication_estimate_status": "declared_assumption",
+      "fabrication_release": false,
+      "gap_metrics_status": "derived",
+      "governance_and_safety_notes": [
+        "sterile_fluid_path=false: conceptual mechanical coupler covers inert metered fluid actuation only and makes no biological, wet-lab protocol, potable-water certification, or clinical dosing claim.",
+        "2 of 3 tasks are longevity-linked (organoid-oxygen-lab, organoid-phenotyping); culture-media-exchange additionally remains blocked behind CAP-INC-06 bio-containment governance.",
+        "Part masses and fluid consumables remain null (not_assessed); fabrication_release=false and BG-001..015 remain UNRESOLVED."
+      ],
+      "human_review_required": true,
+      "increment_id": "CAP-INC-02",
+      "longevity_linked_task_count": 2,
+      "longevity_linked_task_ids": [
+        "organoid-oxygen-lab:perfusion-oxygen-boundary-setup",
+        "organoid-phenotyping:culture-media-exchange"
+      ],
+      "manufacturing_release": false,
+      "multi_skill_overlap_hours_per_week": "45",
+      "multi_skill_overlap_note": "High multi-skill overlap (45 of 81 h/wk): only 36 h/wk (habitat-resource-sandbox:water-loop-maintenance, 6 h/wk x 6 sites, where Pocket Pal already maps machine_maintenance at R0) unlocks standalone. The other 45 h/wk overlaps with CAP-INC-01 (24 h/wk on organoid-oxygen-lab:perfusion-oxygen-boundary-setup) and CAP-INC-06 (21 h/wk on organoid-phenotyping:culture-media-exchange). Delivering CAP-INC-02 after CAP-INC-01 adds 60 h/wk net unique hours (36 + 24); the remaining 21 h/wk requires CAP-INC-06 as well.",
+      "multi_skill_overlap_task_ids": [
+        "organoid-oxygen-lab:perfusion-oxygen-boundary-setup",
+        "organoid-phenotyping:culture-media-exchange"
+      ],
+      "physical_operation_authorized": false,
+      "rank": 2,
+      "readiness": "R0",
+      "required_fabricated_parts": [
+        {
+          "description": "Machined peristaltic pump-head coupler block and dripless quick-disconnect manifold receiver",
+          "fabrication_bay_hours_per_site": "7",
+          "fabrication_bay_hours_per_unit": "3.5",
+          "oce_fab_schedule_slot_category": "scrubber_and_pump_brackets",
+          "part_id": "CAP02-PART-01",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "machining_welding",
+          "total_fabrication_bay_hours_across_sites": "42",
+          "units_per_site": 2
+        },
+        {
+          "description": "Closed inert-fluid dosing manifold carriage and motorized pipette/syringe actuator housing",
+          "fabrication_bay_hours_per_site": "5",
+          "fabrication_bay_hours_per_unit": "2.5",
+          "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+          "part_id": "CAP02-PART-02",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "additive_fabrication",
+          "total_fabrication_bay_hours_across_sites": "30",
+          "units_per_site": 2
+        },
+        {
+          "description": "Spill-containment drip tray, tubing strain-relief clips, and calibration-beaker bench nest",
+          "fabrication_bay_hours_per_site": "2",
+          "fabrication_bay_hours_per_unit": "1",
+          "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+          "part_id": "CAP02-PART-03",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "additive_fabrication",
+          "total_fabrication_bay_hours_across_sites": "12",
+          "units_per_site": 2
+        }
+      ],
+      "simulation_only": true,
+      "site_count": 6,
+      "sites": [
+        "earth-subsurface",
+        "earth-underwater",
+        "mars-subsurface",
+        "moon-subsurface",
+        "orbital-station",
+        "sky-island"
+      ],
+      "stage_prerequisites": [
+        "Stage 1: whole-body spill-envelope and bench-reach simulation (checked_poses > 0)",
+        "Stage 2: inert water/dye metering accuracy, leak-containment, and E-stop bench tests",
+        "Stage 3: material-compatibility review, versioned BOM, and fabrication release",
+        "Stage 4: human-authority sign-off on BG-001..015 (plus CAP-INC-06 for sterile media)"
+      ],
+      "standalone_crew_hours_freed_per_week": "36",
+      "sterile_fluid_path": false,
+      "summary": "Conceptual closed-loop metered fluid-transfer manifold and dripless peristaltic quick-disconnect coupler supporting habitat water-loop servicing, perfusion oxygen-boundary priming, and supervised media transfer actuation (with sterile_fluid_path=false until independently verified).",
+      "target_skills": [
+        "liquid_handling"
+      ],
+      "task_count": 3,
+      "task_ids": [
+        "habitat-resource-sandbox:water-loop-maintenance",
+        "organoid-oxygen-lab:perfusion-oxygen-boundary-setup",
+        "organoid-phenotyping:culture-media-exchange"
+      ],
+      "title": "Closed inert-pipette dosing manifold & peristaltic coupler end-effector",
+      "total_fabrication_bay_hours": "84"
+    },
+    {
+      "bg_gates_status": "UNRESOLVED",
+      "crew_hours_freed_per_week": "58",
+      "cumulative_unique_crew_hours_freed_in_rank_order": "246.1875",
+      "eligible_for_fabrication": false,
+      "fabrication_bay_hours_per_site": "10",
+      "fabrication_estimate_status": "declared_assumption",
+      "fabrication_release": false,
+      "gap_metrics_status": "derived",
+      "governance_and_safety_notes": [
+        "Remains strictly R0 / simulation_only; agronomic_claim_allowed remains false and no live-crop yield, food-safety, or autonomous harvesting authority is claimed.",
+        "0 longevity-linked tasks; serves rural-florida-agriculture CEA tiers across 6 enclosed sites plus parcel harvesting on earth-surface-rural-florida.",
+        "Part masses remain null (not_assessed); fabrication_release=false and BG-001..015 remain UNRESOLVED."
+      ],
+      "human_review_required": true,
+      "increment_id": "CAP-INC-03",
+      "longevity_linked_task_count": 0,
+      "longevity_linked_task_ids": [],
+      "manufacturing_release": false,
+      "multi_skill_overlap_hours_per_week": "0",
+      "multi_skill_overlap_note": "Zero multi-skill overlap across the 6 ranked humanoid skill gaps. All 4 farm tasks (58 h/wk across 7 sites) require only planting_harvesting and would unlock standalone (58 h/wk) once R0-to-R4 hardware, safety, and human-authority gates are met.",
+      "multi_skill_overlap_task_ids": [],
+      "physical_operation_authorized": false,
+      "rank": 3,
+      "readiness": "R0",
+      "required_fabricated_parts": [
+        {
+          "description": "Compliant soft-jaw elastomer finger molds and replaceable crop-harvesting gripper contact pads",
+          "fabrication_bay_hours_per_site": "6",
+          "fabrication_bay_hours_per_unit": "1.5",
+          "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+          "part_id": "CAP03-PART-01",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "additive_fabrication",
+          "total_fabrication_bay_hours_across_sites": "42",
+          "units_per_site": 4
+        },
+        {
+          "description": "Lightweight shear-blade wrist carrier and CEA grow-tray indexing rail guide",
+          "fabrication_bay_hours_per_site": "4",
+          "fabrication_bay_hours_per_unit": "2",
+          "oce_fab_schedule_slot_category": "hydroponic_and_irrigation_fixtures",
+          "part_id": "CAP03-PART-02",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "machining_welding",
+          "total_fabrication_bay_hours_across_sites": "28",
+          "units_per_site": 2
+        }
+      ],
+      "simulation_only": true,
+      "site_count": 7,
+      "sites": [
+        "earth-subsurface",
+        "earth-surface-rural-florida",
+        "earth-underwater",
+        "mars-subsurface",
+        "moon-subsurface",
+        "orbital-station",
+        "sky-island"
+      ],
+      "stage_prerequisites": [
+        "Stage 1: whole-body tray-reach and compliant-grasp simulation (checked_poses > 0)",
+        "Stage 2: pinch-force limiting, food-contact elastomer review, and E-stop bench tests",
+        "Stage 3: versioned BOM, measured reach/payload/stopping evidence, fabrication release",
+        "Stage 4: Earth terrestrial parcel trial prior to any enclosed-habitat CEA rehearsal"
+      ],
+      "standalone_crew_hours_freed_per_week": "58",
+      "sterile_fluid_path": false,
+      "summary": "Conceptual compliant elastomer soft-gripper and lightweight shear/tray-guide carrier targeting controlled-environment agriculture (CEA full, compact-half, compact-quarter) seeding/harvesting and terrestrial rural-Florida parcel harvesting support across 7 active sites.",
+      "target_skills": [
+        "planting_harvesting"
+      ],
+      "task_count": 4,
+      "task_ids": [
+        "rural-florida-agriculture:cea-compact-half-planting-harvesting",
+        "rural-florida-agriculture:cea-compact-quarter-planting-harvesting",
+        "rural-florida-agriculture:cea-full-planting-harvesting",
+        "rural-florida-agriculture:parcel-planting-harvesting"
+      ],
+      "title": "Compliant soft-grip crop harvesting & CEA tray-tending end-effector",
+      "total_fabrication_bay_hours": "70"
+    },
+    {
+      "bg_gates_status": "UNRESOLVED",
+      "crew_hours_freed_per_week": "35",
+      "cumulative_unique_crew_hours_freed_in_rank_order": "281.1875",
+      "eligible_for_fabrication": false,
+      "fabrication_bay_hours_per_site": "0",
+      "fabrication_estimate_status": "declared_assumption",
+      "fabrication_release": false,
+      "gap_metrics_status": "derived",
+      "governance_and_safety_notes": [
+        "Honest hardware boundary: 0 fabrication-bay hours required because data_review_evidence is a software-agent and human-governance handoff boundary, not a physical humanoid manipulator attachment.",
+        "Both tasks (2/2) are longevity-linked (organoid-phenotyping mask-QC and provenance audits); software pre-screening may never auto-approve evidence claims, clinical assertions, or human gates (human_review_required=true).",
+        "Stays strictly at readiness=R0 / simulation_only=true until upstream organoid-phenotyping QC thresholds and human review sign-off protocols are approved."
+      ],
+      "human_review_required": true,
+      "increment_id": "CAP-INC-04",
+      "longevity_linked_task_count": 2,
+      "longevity_linked_task_ids": [
+        "organoid-phenotyping:mask-qc-provenance-audit-earth-subsurface",
+        "organoid-phenotyping:mask-qc-provenance-audit-limited-envelope"
+      ],
+      "manufacturing_release": false,
+      "multi_skill_overlap_hours_per_week": "0",
+      "multi_skill_overlap_note": "Zero multi-skill overlap across the 6 ranked humanoid skill gaps. Both organoid-phenotyping mask-QC tasks (35 h/wk across 6 enclosed sites) require only data_review_evidence; however, because this gap is software/governance rather than hardware manipulation, crew hours only decline if a reviewed S2-to-S0 triage boundary is approved for software_agent pre-screening while preserving human sign-off on anomalies and evidence acceptance.",
+      "multi_skill_overlap_task_ids": [],
+      "physical_operation_authorized": false,
+      "rank": 4,
+      "readiness": "R0",
+      "required_fabricated_parts": [
+        {
+          "description": "No workshop hardware fabricated: deterministic software-assisted mask-QC and SHA-256 provenance pre-screening boundary (S2-to-S0 triage with mandatory human evidence sign-off)",
+          "fabrication_bay_hours_per_site": "0",
+          "fabrication_bay_hours_per_unit": "0",
+          "oce_fab_schedule_slot_category": "none_software_boundary",
+          "part_id": "CAP04-PART-01",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "software_only",
+          "total_fabrication_bay_hours_across_sites": "0",
+          "units_per_site": 0
+        }
+      ],
+      "simulation_only": true,
+      "site_count": 6,
+      "sites": [
+        "earth-subsurface",
+        "earth-underwater",
+        "mars-subsurface",
+        "moon-subsurface",
+        "orbital-station",
+        "sky-island"
+      ],
+      "stage_prerequisites": [
+        "Stage 1: deterministic offline replay of mask-QC telemetry and SHA-256 receipts",
+        "Stage 2: false-negative / anomaly-escalation audit against human-reviewed gold sets",
+        "Stage 3: formal S2-to-S0 triage scope split documented with mandatory human sign-off",
+        "Stage 4: owner and bio-lab reviewer approval (no hardware fabrication required)"
+      ],
+      "standalone_crew_hours_freed_per_week": "35",
+      "sterile_fluid_path": false,
+      "summary": "Software and governance handoff boundary rather than mechanical humanoid hardware: separates deterministic automated mask-QC metric checks and SHA-256 provenance packaging (S0_software_only pre-screening) from irreducible human evidence curation and gate sign-off (0 fabrication-bay hours).",
+      "target_skills": [
+        "data_review_evidence"
+      ],
+      "task_count": 2,
+      "task_ids": [
+        "organoid-phenotyping:mask-qc-provenance-audit-earth-subsurface",
+        "organoid-phenotyping:mask-qc-provenance-audit-limited-envelope"
+      ],
+      "title": "S2-to-S0 software-assisted mask-QC telemetry pre-screening boundary increment",
+      "total_fabrication_bay_hours": "0"
+    },
+    {
+      "bg_gates_status": "UNRESOLVED",
+      "crew_hours_freed_per_week": "28",
+      "cumulative_unique_crew_hours_freed_in_rank_order": "309.1875",
+      "eligible_for_fabrication": false,
+      "fabrication_bay_hours_per_site": "7",
+      "fabrication_estimate_status": "declared_assumption",
+      "fabrication_release": false,
+      "gap_metrics_status": "derived",
+      "governance_and_safety_notes": [
+        "Remains strictly R0 / simulation_only; no water-pressure vessel certification, agronomic yield claim, or unsupervised wet-line servicing is authorized.",
+        "0 longevity-linked tasks; aligns directly with OCE's WO-FRM-001 (hydroponic_and_irrigation_fixtures) fabrication-bay slot family.",
+        "Part masses remain null (not_assessed); fabrication_release=false and BG-001..015 remain UNRESOLVED."
+      ],
+      "human_review_required": true,
+      "increment_id": "CAP-INC-05",
+      "longevity_linked_task_count": 0,
+      "longevity_linked_task_ids": [],
+      "manufacturing_release": false,
+      "multi_skill_overlap_hours_per_week": "0",
+      "multi_skill_overlap_note": "Zero multi-skill overlap across the 6 ranked humanoid skill gaps. All 4 irrigation maintenance tasks (28 h/wk across 7 sites) require only irrigation_maintenance and would unlock standalone (28 h/wk) once hardware and safety gates are satisfied.",
+      "multi_skill_overlap_task_ids": [],
+      "physical_operation_authorized": false,
+      "rank": 5,
+      "readiness": "R0",
+      "required_fabricated_parts": [
+        {
+          "description": "Quick-disconnect drip-emitter wrench and irrigation valve-collar actuation tool head",
+          "fabrication_bay_hours_per_site": "4",
+          "fabrication_bay_hours_per_unit": "2",
+          "oce_fab_schedule_slot_category": "hydroponic_and_irrigation_fixtures",
+          "part_id": "CAP05-PART-01",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "machining_welding",
+          "total_fabrication_bay_hours_across_sites": "28",
+          "units_per_site": 2
+        },
+        {
+          "description": "Irrigation tubing flush-coupler adapter and manifold line-retention clip kit",
+          "fabrication_bay_hours_per_site": "3",
+          "fabrication_bay_hours_per_unit": "1",
+          "oce_fab_schedule_slot_category": "hydroponic_and_irrigation_fixtures",
+          "part_id": "CAP05-PART-02",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "additive_fabrication",
+          "total_fabrication_bay_hours_across_sites": "21",
+          "units_per_site": 3
+        }
+      ],
+      "simulation_only": true,
+      "site_count": 7,
+      "sites": [
+        "earth-subsurface",
+        "earth-surface-rural-florida",
+        "earth-underwater",
+        "mars-subsurface",
+        "moon-subsurface",
+        "orbital-station",
+        "sky-island"
+      ],
+      "stage_prerequisites": [
+        "Stage 1: whole-body reach and tubing-clearance simulation (checked_poses > 0)",
+        "Stage 2: torque-limited valve actuation and wet-environment electrical isolation tests",
+        "Stage 3: versioned BOM, measured stopping/sealing evidence, fabrication release",
+        "Stage 4: Earth parcel trial and BG-001..015 human-authority sign-off"
+      ],
+      "standalone_crew_hours_freed_per_week": "28",
+      "sterile_fluid_path": false,
+      "summary": "Conceptual quick-disconnect emitter wrench, valve-collar actuator, and line-flushing coupler adapter targeting CEA full/compact-half/compact-quarter and rural-Florida parcel irrigation maintenance across 7 active sites.",
+      "target_skills": [
+        "irrigation_maintenance"
+      ],
+      "task_count": 4,
+      "task_ids": [
+        "rural-florida-agriculture:cea-compact-half-irrigation-maintenance",
+        "rural-florida-agriculture:cea-compact-quarter-irrigation-maintenance",
+        "rural-florida-agriculture:cea-full-irrigation-maintenance",
+        "rural-florida-agriculture:parcel-irrigation-line-maintenance"
+      ],
+      "title": "Quick-disconnect emitter, valve, & irrigation-tubing servicing tool head",
+      "total_fabrication_bay_hours": "49"
+    },
+    {
+      "bg_gates_status": "UNRESOLVED",
+      "crew_hours_freed_per_week": "21",
+      "cumulative_unique_crew_hours_freed_in_rank_order": "330.1875",
+      "eligible_for_fabrication": false,
+      "fabrication_bay_hours_per_site": "12",
+      "fabrication_estimate_status": "declared_assumption",
+      "fabrication_release": false,
+      "gap_metrics_status": "derived",
+      "governance_and_safety_notes": [
+        "HIGH BIO-CONTAINMENT GOVERNANCE BARRIER: sterile_fluid_path=false until independent aseptic barrier testing, autoclave/VHP sterilization validation, particulate-shedding qualification, and bio-safety authority sign-off are completed.",
+        "1 of 1 task is longevity-linked (organoid-phenotyping:culture-media-exchange); no wet-lab protocol, aseptic readiness, or clinical/biological intervention capability is claimed at R0.",
+        "Part masses remain null (not_assessed); fabrication_release=false, eligible_for_fabrication=false, and BG-001..015 remain UNRESOLVED."
+      ],
+      "human_review_required": true,
+      "increment_id": "CAP-INC-06",
+      "longevity_linked_task_count": 1,
+      "longevity_linked_task_ids": [
+        "organoid-phenotyping:culture-media-exchange"
+      ],
+      "manufacturing_release": false,
+      "multi_skill_overlap_hours_per_week": "21",
+      "multi_skill_overlap_note": "Complete 100% overlap (21 of 21 h/wk) with CAP-INC-02 (liquid_handling): its sole task (organoid-phenotyping:culture-media-exchange, 3.5 h/wk x 6 enclosed sites) requires BOTH liquid_handling and sterile_technique. Completing CAP-INC-06 without CAP-INC-02 unlocks 0 h/wk standalone; 21 h/wk unlocks only once CAP-INC-02 and CAP-INC-06 are both delivered and cleared through independent sterile bio-containment governance.",
+      "multi_skill_overlap_task_ids": [
+        "organoid-phenotyping:culture-media-exchange"
+      ],
+      "physical_operation_authorized": false,
+      "rank": 6,
+      "readiness": "R0",
+      "required_fabricated_parts": [
+        {
+          "description": "Machined positive-pressure sterile-glovebox port docking ring and sealed flange clamp",
+          "fabrication_bay_hours_per_site": "8",
+          "fabrication_bay_hours_per_unit": "4",
+          "oce_fab_schedule_slot_category": "scrubber_and_pump_brackets",
+          "part_id": "CAP06-PART-01",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "machining_welding",
+          "total_fabrication_bay_hours_across_sites": "48",
+          "units_per_site": 2
+        },
+        {
+          "description": "Sealed-sleeve wrist retention cuff and sterilization-indicator fixture collar",
+          "fabrication_bay_hours_per_site": "4",
+          "fabrication_bay_hours_per_unit": "2",
+          "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+          "part_id": "CAP06-PART-02",
+          "part_mass_kg": null,
+          "part_mass_status": "not_assessed",
+          "process": "additive_fabrication",
+          "total_fabrication_bay_hours_across_sites": "24",
+          "units_per_site": 2
+        }
+      ],
+      "simulation_only": true,
+      "site_count": 6,
+      "sites": [
+        "earth-subsurface",
+        "earth-underwater",
+        "mars-subsurface",
+        "moon-subsurface",
+        "orbital-station",
+        "sky-island"
+      ],
+      "stage_prerequisites": [
+        "Stage 1: whole-body glovebox-port kinematics & sleeve-collision simulation",
+        "Stage 2: positive-pressure leak-integrity, glove-tear detection, and sterile-barrier bench qualification",
+        "Stage 3: biocompatible/sterilizable material certification, BOM, and fabrication release",
+        "Stage 4: independent biosafety authority sign-off, CAP-INC-02 co-delivery, and BG-001..015 clearance"
+      ],
+      "standalone_crew_hours_freed_per_week": "0",
+      "sterile_fluid_path": false,
+      "summary": "Conceptual positive-pressure glovebox docking flange and sealed-sleeve wrist retention cuff separating robot joints from aseptic enclosures for organoid culture-media exchange. Carries the highest bio-containment governance barrier and keeps sterile_fluid_path=false until verified.",
+      "target_skills": [
+        "sterile_technique"
+      ],
+      "task_count": 1,
+      "task_ids": [
+        "organoid-phenotyping:culture-media-exchange"
+      ],
+      "title": "Positive-pressure sterile-glovebox docking cuff & sealed-sleeve interface",
+      "total_fabrication_bay_hours": "72"
+    }
+  ],
+  "disclaimer": "AI-assisted personal hobby and learning humanoid capability gap roadmap for settlement-003 (humanoid-robotics). Translates the 6 ranked Phase 3 humanoid skill gaps from habitat-resource-sandbox (commit 00508c63) into synthetic, illustrative R0 proposed capability increments coupled to open-construction-equipment's fabrication_bay schedule and settlement-002 spares-requests.json. ALL increments remain strictly at readiness=R0, simulation_only=true, physical_operation_authorized=false, human_review_required=true, manufacturing_release=false, fabrication_release=false, eligible_for_fabrication=false, and sterile_fluid_path=false. BG-001..015 remain UNRESOLVED, sustainability remains not_assessed, part/consumable masses are never imputed, and deep-space-ship remains exploratory_deferred. No physical robot, fabrication, clinical, wet-lab, sterile, agronomic, habitation, or construction readiness is claimed.",
+  "fab_bay_coupling_summary": {
+    "by_site": [
+      {
+        "applicable_increment_ids": [],
+        "cargo_resupplied_spares_hours_per_week": "0",
+        "humanoid_current_capability_hours_per_week": "0",
+        "humanoid_recurring_spares_hours_per_week": "0",
+        "notes": "Integrated deep-space-ship remains exploratory_deferred (0 h/wk fabrication-bay capacity and 0 roadmap build hours).",
+        "oce_fab_capability_profile": "none_exploratory_deferred",
+        "oce_fabrication_bay_weekly_capacity_hours": "0",
+        "oce_wo_rob_001_weekly_slot_hours": "0",
+        "phase3_allocated_fabrication_bay_hours_per_week": "0",
+        "phase3_crew_hours_per_week": "0",
+        "phase3_humanoid_allocated_hours_per_week": "0",
+        "remaining_weekly_fab_bay_headroom_hours": "0",
+        "remaining_wo_rob_001_weekly_headroom_hours": "0",
+        "roadmap_one_time_fabrication_bay_hours": "0",
+        "settlement_002_crosscheck_status": "no_baseline",
+        "site_id": "deep-space-ship",
+        "tier": "exploratory_deferred",
+        "weeks_to_fabricate_at_full_site_headroom": null,
+        "weeks_to_fabricate_within_wo_rob_001_headroom": null
+      },
+      {
+        "applicable_increment_ids": [
+          "CAP-INC-01",
+          "CAP-INC-02",
+          "CAP-INC-03",
+          "CAP-INC-04",
+          "CAP-INC-05",
+          "CAP-INC-06"
+        ],
+        "cargo_resupplied_spares_hours_per_week": "0",
+        "humanoid_current_capability_hours_per_week": "53.700003",
+        "humanoid_recurring_spares_hours_per_week": "2.42895",
+        "notes": "Enclosed habitat with 35 h/wk OCE fabrication-bay capacity and 2.42895 h/wk recurring humanoid spares; 57 h one-time initial outfit across all 6 increments. Phase 3 settlement-002 crosscheck already flags exceeds_settlement_002_surplus for humanoid hours, so absorbing newly unlocked tasks also requires expanded fleet and shared-bus energy headroom.",
+        "oce_fab_capability_profile": "open-construction-equipment:fabrication-bay-earth-terrestrial",
+        "oce_fabrication_bay_weekly_capacity_hours": "35",
+        "oce_wo_rob_001_weekly_slot_hours": "5.25",
+        "phase3_allocated_fabrication_bay_hours_per_week": "5.74895",
+        "phase3_crew_hours_per_week": "85.875",
+        "phase3_humanoid_allocated_hours_per_week": "27.25",
+        "remaining_weekly_fab_bay_headroom_hours": "29.25105",
+        "remaining_wo_rob_001_weekly_headroom_hours": "2.82105",
+        "roadmap_one_time_fabrication_bay_hours": "57",
+        "settlement_002_crosscheck_status": "exceeds_settlement_002_surplus",
+        "site_id": "earth-subsurface",
+        "tier": "priority_integrated",
+        "weeks_to_fabricate_at_full_site_headroom": "1.948648",
+        "weeks_to_fabricate_within_wo_rob_001_headroom": "20.205243"
+      },
+      {
+        "applicable_increment_ids": [
+          "CAP-INC-01",
+          "CAP-INC-03",
+          "CAP-INC-05"
+        ],
+        "cargo_resupplied_spares_hours_per_week": "0",
+        "humanoid_current_capability_hours_per_week": "28",
+        "humanoid_recurring_spares_hours_per_week": "0",
+        "notes": "Terrestrial field site participates in 3 of 6 increments (CAP-INC-01, CAP-INC-03, CAP-INC-05 = 31 h one-time fab); uses local road and regional supply rather than the 7-site settlement-002 spares ledger.",
+        "oce_fab_capability_profile": "open-construction-equipment:fabrication-bay-earth-terrestrial",
+        "oce_fabrication_bay_weekly_capacity_hours": "35",
+        "oce_wo_rob_001_weekly_slot_hours": "5.25",
+        "phase3_allocated_fabrication_bay_hours_per_week": "11.25",
+        "phase3_crew_hours_per_week": "28",
+        "phase3_humanoid_allocated_hours_per_week": "6",
+        "remaining_weekly_fab_bay_headroom_hours": "23.75",
+        "remaining_wo_rob_001_weekly_headroom_hours": "5.25",
+        "roadmap_one_time_fabrication_bay_hours": "31",
+        "settlement_002_crosscheck_status": "no_baseline",
+        "site_id": "earth-surface-rural-florida",
+        "tier": "terrestrial_field_site",
+        "weeks_to_fabricate_at_full_site_headroom": "1.305263",
+        "weeks_to_fabricate_within_wo_rob_001_headroom": "5.904762"
+      },
+      {
+        "applicable_increment_ids": [
+          "CAP-INC-01",
+          "CAP-INC-02",
+          "CAP-INC-03",
+          "CAP-INC-04",
+          "CAP-INC-05",
+          "CAP-INC-06"
+        ],
+        "cargo_resupplied_spares_hours_per_week": "0",
+        "humanoid_current_capability_hours_per_week": "42",
+        "humanoid_recurring_spares_hours_per_week": "2.2512",
+        "notes": "Enclosed habitat with 29.75 h/wk OCE fabrication-bay capacity and 2.2512 h/wk recurring humanoid spares; 57 h one-time initial outfit across all 6 increments.",
+        "oce_fab_capability_profile": "open-construction-equipment:fabrication-bay-compact-indoor",
+        "oce_fabrication_bay_weekly_capacity_hours": "29.75",
+        "oce_wo_rob_001_weekly_slot_hours": "5.25",
+        "phase3_allocated_fabrication_bay_hours_per_week": "3.0712",
+        "phase3_crew_hours_per_week": "64.0625",
+        "phase3_humanoid_allocated_hours_per_week": "15.5",
+        "remaining_weekly_fab_bay_headroom_hours": "26.6788",
+        "remaining_wo_rob_001_weekly_headroom_hours": "2.9988",
+        "roadmap_one_time_fabrication_bay_hours": "57",
+        "settlement_002_crosscheck_status": "within_settlement_002_surplus",
+        "site_id": "earth-underwater",
+        "tier": "comparative_exploration",
+        "weeks_to_fabricate_at_full_site_headroom": "2.136528",
+        "weeks_to_fabricate_within_wo_rob_001_headroom": "19.007603"
+      },
+      {
+        "applicable_increment_ids": [
+          "CAP-INC-01",
+          "CAP-INC-02",
+          "CAP-INC-03",
+          "CAP-INC-04",
+          "CAP-INC-05",
+          "CAP-INC-06"
+        ],
+        "cargo_resupplied_spares_hours_per_week": "0",
+        "humanoid_current_capability_hours_per_week": "44.475004",
+        "humanoid_recurring_spares_hours_per_week": "2.799548",
+        "notes": "Elevated dust-seal recurring spares (2.799548 h/wk) within 40.25 h/wk fab-bay capacity; 57 h one-time initial outfit across all 6 increments.",
+        "oce_fab_capability_profile": "open-construction-equipment:fabrication-bay-mars-subsurface",
+        "oce_fabrication_bay_weekly_capacity_hours": "40.25",
+        "oce_wo_rob_001_weekly_slot_hours": "5.25",
+        "phase3_allocated_fabrication_bay_hours_per_week": "6.619548",
+        "phase3_crew_hours_per_week": "73.0625",
+        "phase3_humanoid_allocated_hours_per_week": "12.5",
+        "remaining_weekly_fab_bay_headroom_hours": "33.630452",
+        "remaining_wo_rob_001_weekly_headroom_hours": "2.450452",
+        "roadmap_one_time_fabrication_bay_hours": "57",
+        "settlement_002_crosscheck_status": "within_settlement_002_surplus",
+        "site_id": "mars-subsurface",
+        "tier": "priority_integrated",
+        "weeks_to_fabricate_at_full_site_headroom": "1.694892",
+        "weeks_to_fabricate_within_wo_rob_001_headroom": "23.261015"
+      },
+      {
+        "applicable_increment_ids": [
+          "CAP-INC-01",
+          "CAP-INC-02",
+          "CAP-INC-03",
+          "CAP-INC-04",
+          "CAP-INC-05",
+          "CAP-INC-06"
+        ],
+        "cargo_resupplied_spares_hours_per_week": "0",
+        "humanoid_current_capability_hours_per_week": "41.205003",
+        "humanoid_recurring_spares_hours_per_week": "2.986927",
+        "notes": "Peak recurring robotics-bay spares demand (2.986927 h/wk driven by lunar regolith dust seals) leaves the tightest dedicated WO-ROB-001 surplus while total 42 h/wk fab-bay capacity provides the largest site headroom.",
+        "oce_fab_capability_profile": "open-construction-equipment:fabrication-bay-moon-subsurface",
+        "oce_fabrication_bay_weekly_capacity_hours": "42",
+        "oce_wo_rob_001_weekly_slot_hours": "5.25",
+        "phase3_allocated_fabrication_bay_hours_per_week": "6.806927",
+        "phase3_crew_hours_per_week": "73.0625",
+        "phase3_humanoid_allocated_hours_per_week": "12.5",
+        "remaining_weekly_fab_bay_headroom_hours": "35.193073",
+        "remaining_wo_rob_001_weekly_headroom_hours": "2.263073",
+        "roadmap_one_time_fabrication_bay_hours": "57",
+        "settlement_002_crosscheck_status": "within_settlement_002_surplus",
+        "site_id": "moon-subsurface",
+        "tier": "priority_integrated",
+        "weeks_to_fabricate_at_full_site_headroom": "1.619637",
+        "weeks_to_fabricate_within_wo_rob_001_headroom": "25.186991"
+      },
+      {
+        "applicable_increment_ids": [
+          "CAP-INC-01",
+          "CAP-INC-02",
+          "CAP-INC-03",
+          "CAP-INC-04",
+          "CAP-INC-05",
+          "CAP-INC-06"
+        ],
+        "cargo_resupplied_spares_hours_per_week": "0",
+        "humanoid_current_capability_hours_per_week": "21",
+        "humanoid_recurring_spares_hours_per_week": "0.814275",
+        "notes": "Enclosed habitat with 29.75 h/wk OCE fabrication-bay capacity and 0.814275 h/wk recurring humanoid spares; 57 h one-time initial outfit across all 6 increments. Phase 3 settlement-002 crosscheck already flags exceeds_settlement_002_surplus for humanoid hours, so absorbing newly unlocked tasks also requires expanded fleet and shared-bus energy headroom.",
+        "oce_fab_capability_profile": "open-construction-equipment:fabrication-bay-compact-indoor",
+        "oce_fabrication_bay_weekly_capacity_hours": "29.75",
+        "oce_wo_rob_001_weekly_slot_hours": "5.25",
+        "phase3_allocated_fabrication_bay_hours_per_week": "4.634275",
+        "phase3_crew_hours_per_week": "59.5625",
+        "phase3_humanoid_allocated_hours_per_week": "15.5",
+        "remaining_weekly_fab_bay_headroom_hours": "25.115725",
+        "remaining_wo_rob_001_weekly_headroom_hours": "4.435725",
+        "roadmap_one_time_fabrication_bay_hours": "57",
+        "settlement_002_crosscheck_status": "exceeds_settlement_002_surplus",
+        "site_id": "orbital-station",
+        "tier": "comparative_exploration",
+        "weeks_to_fabricate_at_full_site_headroom": "2.269495",
+        "weeks_to_fabricate_within_wo_rob_001_headroom": "12.850211"
+      },
+      {
+        "applicable_increment_ids": [],
+        "cargo_resupplied_spares_hours_per_week": "0.275625",
+        "humanoid_current_capability_hours_per_week": "7",
+        "humanoid_recurring_spares_hours_per_week": "0",
+        "notes": "Uncrewed satellite-platform hosts no local fabrication bay (0 h/wk local capacity, 0 roadmap build hours); 0.275625 h/wk recurring spares in settlement-002/spares-requests.json remain cargo-resupplied.",
+        "oce_fab_capability_profile": "none_no_local_fabrication_bay",
+        "oce_fabrication_bay_weekly_capacity_hours": "0",
+        "oce_wo_rob_001_weekly_slot_hours": "0",
+        "phase3_allocated_fabrication_bay_hours_per_week": "0",
+        "phase3_crew_hours_per_week": "0",
+        "phase3_humanoid_allocated_hours_per_week": "4",
+        "remaining_weekly_fab_bay_headroom_hours": "0",
+        "remaining_wo_rob_001_weekly_headroom_hours": "0",
+        "roadmap_one_time_fabrication_bay_hours": "0",
+        "settlement_002_crosscheck_status": "within_settlement_002_surplus",
+        "site_id": "satellite-platform",
+        "tier": "comparative_exploration",
+        "weeks_to_fabricate_at_full_site_headroom": null,
+        "weeks_to_fabricate_within_wo_rob_001_headroom": null
+      },
+      {
+        "applicable_increment_ids": [
+          "CAP-INC-01",
+          "CAP-INC-02",
+          "CAP-INC-03",
+          "CAP-INC-04",
+          "CAP-INC-05",
+          "CAP-INC-06"
+        ],
+        "cargo_resupplied_spares_hours_per_week": "0",
+        "humanoid_current_capability_hours_per_week": "42",
+        "humanoid_recurring_spares_hours_per_week": "2.1126",
+        "notes": "Enclosed habitat with 29.75 h/wk OCE fabrication-bay capacity and 2.1126 h/wk recurring humanoid spares; 57 h one-time initial outfit across all 6 increments.",
+        "oce_fab_capability_profile": "open-construction-equipment:fabrication-bay-compact-indoor",
+        "oce_fabrication_bay_weekly_capacity_hours": "29.75",
+        "oce_wo_rob_001_weekly_slot_hours": "5.25",
+        "phase3_allocated_fabrication_bay_hours_per_week": "5.9326",
+        "phase3_crew_hours_per_week": "64.0625",
+        "phase3_humanoid_allocated_hours_per_week": "15.5",
+        "remaining_weekly_fab_bay_headroom_hours": "23.8174",
+        "remaining_wo_rob_001_weekly_headroom_hours": "3.1374",
+        "roadmap_one_time_fabrication_bay_hours": "57",
+        "settlement_002_crosscheck_status": "within_settlement_002_surplus",
+        "site_id": "sky-island",
+        "tier": "comparative_exploration",
+        "weeks_to_fabricate_at_full_site_headroom": "2.393208",
+        "weeks_to_fabricate_within_wo_rob_001_headroom": "18.16791"
+      }
+    ],
+    "comparison_basis": "Comparative alternative sites are evaluated individually per site and are not summed as concurrent multi-planet deployments (matching examples/settlement-002/spares-requests.json); the 7-site study sum (373 h) is reported strictly for cross-increment conservation.",
+    "consumable_mass_kg": null,
+    "consumable_mass_status": "not_assessed",
+    "oce_weekly_schedule_reference": {
+      "bay_fab_01_weekly_hours_per_active_site": "17.5",
+      "compact_indoor_hours_per_week": "29.75",
+      "earth_terrestrial_hours_per_week": "35",
+      "mars_subsurface_hours_per_week": "40.25",
+      "moon_subsurface_hours_per_week": "42",
+      "source_refs": [
+        "open-construction-equipment:examples/settlement-002/fab-schedule.json",
+        "open-construction-equipment:examples/settlement-003/operations-contribution.json"
+      ],
+      "wo_rob_001_robotics_bay_weekly_hours_per_active_site": "5.25",
+      "wo_rob_002_robotics_bay_maint_weekly_hours_per_active_site": "3.5"
+    },
+    "schedule_basis_note": "Capability-increment fabricated parts represent one-time initial end-effector and fixture build batches (declared assumptions at R0, fabrication_release=false), contrasted with recurring weekly wear-part spares in examples/settlement-002/spares-requests.json and Phase 3 allocated fabrication_bay_hours in examples/settlement-003/allocation/site-summary.csv. CAP-INC-04 (data_review_evidence) requires 0 fabrication-bay hours (software_only).",
+    "totals": {
+      "by_oce_slot_category_hours_across_sites": {
+        "drone_airframe_and_mount_spares": "21",
+        "humanoid_wear_parts_and_brackets": "185",
+        "hydroponic_and_irrigation_fixtures": "77",
+        "none_software_boundary": "0",
+        "scrubber_and_pump_brackets": "90"
+      },
+      "by_process_hours_across_sites": {
+        "additive_fabrication": "185",
+        "machining_welding": "188",
+        "software_only": "0"
+      },
+      "enclosed_site_one_time_build_hours": "57",
+      "rural_florida_one_time_build_hours": "31",
+      "satellite_platform_cargo_resupplied_spares_hours_per_week": "0.275625",
+      "total_humanoid_local_spares_hours_per_week": "13.3935",
+      "total_phase3_allocated_fabrication_bay_hours_per_week": "44.0635",
+      "total_roadmap_fabrication_bay_hours_across_sites": "373"
+    }
+  },
+  "gates": [
+    "BG-001..015 remain UNRESOLVED (human authority required; construction_authorized=false, physical_operation_authorized=false).",
+    "Sustainability remains not_assessed across all 9 settlement-003 sites; fabricated part masses and workshop consumables remain null (not_assessed).",
+    "All 6 proposed capability increments (CAP-INC-01..06) remain strictly at readiness=R0 / Pocket Pal digital_concept with checked_poses == 0, simulation_only=true, physical_operation_authorized=false, human_review_required=true, manufacturing_release=false, fabrication_release=false, eligible_for_fabrication=false, and all Stage 1-4 qualification gates blocked.",
+    "CAP-INC-04 (data_review_evidence) is a software/governance S2-to-S0 pre-screening boundary (0 fabrication-bay hours); human reviewers retain final evidence curation and gate approvals.",
+    "CAP-INC-06 (sterile_technique) carries a high bio-containment governance barrier (sterile_fluid_path=false until independent sterilization, contamination-control, and wet-lab authority gates are verified); CAP-INC-02 (liquid_handling) likewise keeps sterile_fluid_path=false.",
+    "Integrated deep-space-ship remains exploratory_deferred (0 h/wk capability, 0 roadmap fabrication hours) pending the five physical ledgers referenced in examples/multisite-rehearsal-matrix.json.",
+    "Owner review and approval of synthetic settlement-003 humanoid capability roadmap pending (AI-assisted personal hobby and learning prototype)."
+  ],
+  "generated_by": "PYTHONPATH=src python3 -B -m humanoid_robotics emit-capability-roadmap --out examples/settlement-003/capability-roadmap.json",
+  "platform_id": "pocket-pal",
+  "platform_stage": "digital_concept",
+  "portfolio_gap_summary": {
+    "fleet_capacity_headroom_note": "Closing skill gaps (CAP-INC-01..06) is necessary but not sufficient to transfer all 330.1875 h/wk off crew: Phase 3 site-summary.csv already flags earth-subsurface (27.25 h/wk humanoid) and orbital-station (15.5 h/wk humanoid) as exceeds_settlement_002_surplus, and current R0 humanoid capability hours remain smaller than total crew demand at every enclosed site. Absorbing newly unlocked workload requires future fleet-sizing and shared-bus energy expansion alongside R0-to-R4 qualification.",
+    "multi_skill_overlap_hours_per_week": "45",
+    "non_additivity_note": "The 6 ranked skill rows sum to 375.1875 h/wk because 2 multi-skill bio-lab tasks appear under two missing prerequisite skills each (24 + 21 = 45 h/wk overlap). The true portfolio ceiling for all <= S2_human_in_loop crew + unallocated workload is 330.1875 h/wk (with 117.5 h/wk remaining in S3_crew_judgement_only tasks that are never automatable, out of 447.6875 h/wk total crew workload).",
+    "non_disjoint_skill_row_sum_hours_per_week": "375.1875",
+    "overlapping_multi_skill_tasks": [
+      {
+        "increment_ids": [
+          "CAP-INC-01",
+          "CAP-INC-02"
+        ],
+        "missing_skills": [
+          "instrument_operation",
+          "liquid_handling"
+        ],
+        "note": "Requires BOTH CAP-INC-01 (instrument_operation) and CAP-INC-02 (liquid_handling) before this 24 h/wk (4 h/wk x 6 enclosed sites) perfusion-boundary task can move off crew; acquiring only one increment unlocks 0 h/wk of this task.",
+        "overlap_hours_per_week": "24",
+        "site_count": 6,
+        "task_id": "organoid-oxygen-lab:perfusion-oxygen-boundary-setup"
+      },
+      {
+        "increment_ids": [
+          "CAP-INC-02",
+          "CAP-INC-06"
+        ],
+        "missing_skills": [
+          "liquid_handling",
+          "sterile_technique"
+        ],
+        "note": "Requires BOTH CAP-INC-02 (liquid_handling) and CAP-INC-06 (sterile_technique) before this 21 h/wk (3.5 h/wk x 6 enclosed sites) media-exchange task can move off crew; CAP-INC-06 alone unlocks 0 h/wk without CAP-INC-02, and both remain blocked behind sterile bio-containment governance (sterile_fluid_path=false).",
+        "overlap_hours_per_week": "21",
+        "site_count": 6,
+        "task_id": "organoid-phenotyping:culture-media-exchange"
+      }
+    ],
+    "ranked_gap_count": 6,
+    "s3_crew_judgement_only_excluded_hours_per_week": "117.5",
+    "total_crew_hours_across_sites_per_week": "447.6875",
+    "total_unallocated_hours_across_sites_per_week": "0",
+    "unique_s2_and_below_crew_hours_ceiling_per_week": "330.1875"
+  },
+  "repo": "humanoid-robotics",
+  "scenario_id": "settlement-003",
+  "scenario_sha256": "c5ec0463af9f6ed752ff8cb39713ca837bd8c80b98f7d0114fa46f3c4c8219c6",
+  "schema": "humanoid-capability-roadmap/1",
+  "source_inputs": {
+    "hub_allocation_commit": "00508c63",
+    "hub_repo": "habitat-resource-sandbox",
+    "humanoid_gaps_csv": {
+      "bytes": 2770,
+      "path": "examples/settlement-003/allocation/humanoid-gaps.csv",
+      "sha256": "da9fdaae2195b0ce57226c4e484b043a212aa7acfdc6830b1498e79aae0b6605"
+    },
+    "oce_fab_schedule_reference": {
+      "fab_schedule_ref": "examples/settlement-002/fab-schedule.json",
+      "note": "Read-only cross-repo schedule capacity and slot-category alignment (35 h/wk Earth, 42 h/wk Moon, 40.25 h/wk Mars, 29.75 h/wk compact indoor; BAY-FAB-01 17.5 h/wk; WO-ROB-001 5.25 h/wk); OCE files remain untouched.",
+      "operations_contribution_ref": "examples/settlement-003/operations-contribution.json",
+      "repo": "open-construction-equipment"
+    },
+    "operations_contribution_json": {
+      "bytes": 14485,
+      "path": "examples/settlement-003/operations-contribution.json",
+      "sha256": "6fa4d5221a02deea49f2bac3296798a40f910b4d008e919510c3b81d57607be3"
+    },
+    "scenario_json": {
+      "bytes": 11221,
+      "path": "examples/settlement-003/scenario.json",
+      "sha256": "c5ec0463af9f6ed752ff8cb39713ca837bd8c80b98f7d0114fa46f3c4c8219c6"
+    },
+    "site_summary_csv": {
+      "bytes": 1371,
+      "path": "examples/settlement-003/allocation/site-summary.csv",
+      "sha256": "5d8506448738a1e22b480001dc7b0a85fac595ae87d881731caa9fc5fa060d74"
+    },
+    "spares_requests_json": {
+      "bytes": 91216,
+      "path": "examples/settlement-002/spares-requests.json",
+      "sha256": "3ad39720c0bb1ca0698c0b534fb013a7a119c02260619343d765fcd631e23a29"
+    }
+  },
+  "zone_id": "robotics-bay"
+}

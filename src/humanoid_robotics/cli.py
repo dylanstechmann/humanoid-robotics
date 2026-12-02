@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from .capability_roadmap import build_capability_roadmap
 from .custody import audit_custody
 from .fleet import audit_fleet
 from .links import audit_links
@@ -36,6 +37,7 @@ CANONICAL_EMIT_COMMANDS = (
     "emit-settlement-002",
     "fleet-spares-ledger",
     "emit-settlement-003",
+    "emit-capability-roadmap",
 )
 
 
@@ -165,6 +167,20 @@ def main(argv=None):
     emit_s3.add_argument("--out", type=Path, default=None)
     emit_s3.add_argument("--force", action="store_true")
 
+    emit_roadmap = commands.add_parser(
+        "emit-capability-roadmap",
+        help="emit a deterministic humanoid-capability-roadmap/1 JSON from Phase 3 allocation gaps",
+    )
+    emit_roadmap.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_roadmap.add_argument("--gaps-csv", type=Path, default=None)
+    emit_roadmap.add_argument("--site-summary-csv", type=Path, default=None)
+    emit_roadmap.add_argument("--scenario", type=Path, default=None)
+    emit_roadmap.add_argument("--contribution", type=Path, default=None)
+    emit_roadmap.add_argument("--spares-requests", type=Path, default=None)
+    emit_roadmap.add_argument("--profile", type=Path, default=None)
+    emit_roadmap.add_argument("--out", type=Path, default=None)
+    emit_roadmap.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
@@ -237,6 +253,16 @@ def main(argv=None):
                 profile_path=args.profile,
                 contribution_v2_path=args.settlement_002_contribution,
                 spares_requests_path=args.spares_requests,
+            )
+        elif args.command == "emit-capability-roadmap":
+            result = build_capability_roadmap(
+                repo_root=args.repo_root,
+                gaps_csv_path=args.gaps_csv,
+                site_summary_csv_path=args.site_summary_csv,
+                scenario_path=args.scenario,
+                contribution_path=args.contribution,
+                spares_requests_path=args.spares_requests,
+                profile_path=args.profile,
             )
         else:
             raise TaskContractError(f"unknown command: {args.command}")

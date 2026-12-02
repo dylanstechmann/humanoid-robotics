@@ -1,5 +1,11 @@
 """Humanoid task-contract and evidence utilities."""
 
+from .capability_roadmap import (
+    CAPABILITY_INCREMENT_SPECS,
+    ROADMAP_SCHEMA,
+    build_capability_roadmap,
+    validate_capability_roadmap,
+)
 from .custody import audit_custody
 from .fleet import audit_fleet
 from .links import audit_links
@@ -30,7 +36,9 @@ from .task import TaskContractError, audit_task
 from .variants import audit_variants
 
 __all__ = [
+    "CAPABILITY_INCREMENT_SPECS",
     "OPERATION_SKILL_MAPPING",
+    "ROADMAP_SCHEMA",
     "TaskContractError",
     "allocate_multisite_robot_labor",
     "allocate_robot_labor",
@@ -46,12 +54,14 @@ __all__ = [
     "audit_sweep",
     "audit_task",
     "audit_variants",
+    "build_capability_roadmap",
     "build_fleet_spares_ledger",
     "build_settlement_contribution",
     "build_settlement_multisite_contribution",
     "build_settlement_operations_contribution",
     "canonical_json_bytes",
     "check_safe_output_path",
+    "validate_capability_roadmap",
     "write_canonical_json",
 ]
 __version__ = "0.1.0"

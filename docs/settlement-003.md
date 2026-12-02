@@ -174,3 +174,14 @@ Notes on site exclusions for local spares fabrication tasks:
 | `examples/robot-operations-registry.json` (input) | `10620` | `a0242763336b4ecf014d65bda07b6cbd901e0ab6a0d1a80a3f180fbb7e0b6db3` |
 | `examples/settlement-002/contribution.json` (input) | `42422` | `692db7ffabc3f8b3ebd01fa485d72b997a527f3aabf3c48f103105d66e888d45` |
 | `examples/settlement-002/spares-requests.json` (input) | `91216` | `3ad39720c0bb1ca0698c0b534fb013a7a119c02260619343d765fcd631e23a29` |
+
+## Phase 4 follow-on: Humanoid Capability Gap Roadmap
+
+Phase 4 (`emit-capability-roadmap`, `src/humanoid_robotics/capability_roadmap.py`) consumes
+the frozen Phase 3 allocation exports vendored from `habitat-resource-sandbox` (commit
+`00508c63`) into `examples/settlement-003/allocation/` (`humanoid-gaps.csv` and
+`site-summary.csv`) and turns all 6 ranked skill gaps into ordered R0 proposed capability
+increments (`CAP-INC-01`..`CAP-INC-06`, `examples/settlement-003/capability-roadmap.json`)
+coupled to `open-construction-equipment`'s weekly `fabrication_bay` schedule and
+`spares-requests.json` without modifying `scenario.json` or `operations-contribution.json`.
+See [settlement-003 capability roadmap](settlement-003-capability-roadmap.md).
