@@ -1,0 +1,1870 @@
+{
+  "boundaries": {
+    "bg_gates_status": "BG-001..015 UNRESOLVED",
+    "checked_poses": 0,
+    "consumable_mass_kg_imputed": false,
+    "counterfactual_simulation_only": true,
+    "current_readiness": "R0",
+    "eligible_for_fabrication": false,
+    "fabrication_release": false,
+    "gates_unresolved": true,
+    "habitability_assessed": false,
+    "hardware_readiness_claimed": false,
+    "human_review_required": true,
+    "manufacturing_release": false,
+    "part_mass_kg_imputed": false,
+    "physical_flight_ready": false,
+    "physical_operation_authorized": false,
+    "readiness": "R0",
+    "scope": "simulation_only",
+    "simulation_only": true,
+    "sterile_fluid_path": false,
+    "sustainability": "not_assessed",
+    "synthetic": true,
+    "unresolved_gate_ids": [
+      "BG-001",
+      "BG-002",
+      "BG-003",
+      "BG-004",
+      "BG-005",
+      "BG-006",
+      "BG-007",
+      "BG-008",
+      "BG-009",
+      "BG-010",
+      "BG-011",
+      "BG-012",
+      "BG-013",
+      "BG-014",
+      "BG-015"
+    ]
+  },
+  "cap_inc_r0_readiness_checklist": {
+    "active_increment_count": 4,
+    "active_increment_ids": [
+      "CAP-INC-01",
+      "CAP-INC-02",
+      "CAP-INC-03",
+      "CAP-INC-05"
+    ],
+    "active_part_count": 10,
+    "bg_gates_status": "BG-001..015 UNRESOLVED",
+    "checked_poses": 0,
+    "current_readiness": "R0",
+    "eligible_for_fabrication": false,
+    "fabrication_release": false,
+    "fail_closed_policy": "Fail-closed sequential engineering gate policy: every CAP-INC-01/02/03/05 part (10 parts total) remains locked at current_readiness='R0' with checked_poses=0, sterile_fluid_path=false, physical_operation_authorized=false, and simulation_only=true until all five stages (STAGE-0 CAD/tolerance -> STAGE-1 bench fixture -> STAGE-2 reachability/IK poses -> STAGE-3 safety-rated force/torque & interlock -> STAGE-4 sterile/orbital qualification) pass in order with measured hardware evidence and human-authority sign-off.",
+    "habitability_assessed": false,
+    "human_review_required": true,
+    "increments": [
+      {
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_fab_hours": "14",
+        "eligible_for_fabrication": false,
+        "fab_hours_per_site": "14",
+        "fabrication_release": false,
+        "full_8_site_total_fab_hours": "112",
+        "increment_id": "CAP-INC-01",
+        "manufacturing_release": false,
+        "oce_7_site_total_fab_hours": "98",
+        "oce_target_site_count": 7,
+        "oce_target_sites": [
+          "earth-subsurface",
+          "earth-surface-rural-florida",
+          "earth-underwater",
+          "mars-subsurface",
+          "moon-subsurface",
+          "orbital-station",
+          "sky-island"
+        ],
+        "part_count": 3,
+        "part_ids": [
+          "CAP01-PART-01",
+          "CAP01-PART-02",
+          "CAP01-PART-03"
+        ],
+        "physical_operation_authorized": false,
+        "simulation_only": true,
+        "sterile_fluid_path": false,
+        "target_skill_id": "instrument_operation",
+        "title": "Optical, microscope, and sensor alignment & calibration probe end-effector"
+      },
+      {
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_fab_hours": "14",
+        "eligible_for_fabrication": false,
+        "fab_hours_per_site": "14",
+        "fabrication_release": false,
+        "full_8_site_total_fab_hours": "98",
+        "increment_id": "CAP-INC-02",
+        "manufacturing_release": false,
+        "oce_7_site_total_fab_hours": "84",
+        "oce_target_site_count": 6,
+        "oce_target_sites": [
+          "earth-subsurface",
+          "earth-underwater",
+          "mars-subsurface",
+          "moon-subsurface",
+          "orbital-station",
+          "sky-island"
+        ],
+        "part_count": 3,
+        "part_ids": [
+          "CAP02-PART-01",
+          "CAP02-PART-02",
+          "CAP02-PART-03"
+        ],
+        "physical_operation_authorized": false,
+        "simulation_only": true,
+        "sterile_fluid_path": false,
+        "target_skill_id": "liquid_handling",
+        "title": "Closed inert-pipette dosing manifold & peristaltic coupler end-effector"
+      },
+      {
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_fab_hours": "10",
+        "eligible_for_fabrication": false,
+        "fab_hours_per_site": "10",
+        "fabrication_release": false,
+        "full_8_site_total_fab_hours": "80",
+        "increment_id": "CAP-INC-03",
+        "manufacturing_release": false,
+        "oce_7_site_total_fab_hours": "70",
+        "oce_target_site_count": 7,
+        "oce_target_sites": [
+          "earth-subsurface",
+          "earth-surface-rural-florida",
+          "earth-underwater",
+          "mars-subsurface",
+          "moon-subsurface",
+          "orbital-station",
+          "sky-island"
+        ],
+        "part_count": 2,
+        "part_ids": [
+          "CAP03-PART-01",
+          "CAP03-PART-02"
+        ],
+        "physical_operation_authorized": false,
+        "simulation_only": true,
+        "sterile_fluid_path": false,
+        "target_skill_id": "planting_harvesting",
+        "title": "Compliant soft-grip crop harvesting & CEA tray-tending end-effector"
+      },
+      {
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_fab_hours": "7",
+        "eligible_for_fabrication": false,
+        "fab_hours_per_site": "7",
+        "fabrication_release": false,
+        "full_8_site_total_fab_hours": "56",
+        "increment_id": "CAP-INC-05",
+        "manufacturing_release": false,
+        "oce_7_site_total_fab_hours": "49",
+        "oce_target_site_count": 7,
+        "oce_target_sites": [
+          "earth-subsurface",
+          "earth-surface-rural-florida",
+          "earth-underwater",
+          "mars-subsurface",
+          "moon-subsurface",
+          "orbital-station",
+          "sky-island"
+        ],
+        "part_count": 2,
+        "part_ids": [
+          "CAP05-PART-01",
+          "CAP05-PART-02"
+        ],
+        "physical_operation_authorized": false,
+        "simulation_only": true,
+        "sterile_fluid_path": false,
+        "target_skill_id": "irrigation_maintenance",
+        "title": "Quick-disconnect emitter, valve, & irrigation-tubing servicing tool head"
+      }
+    ],
+    "manufacturing_release": false,
+    "parts": [
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "6",
+        "description": "Quick-change wrist kinematic mount and datum-alignment collar for diagnostic and calibration probes",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "6",
+        "fabrication_bay_hours_per_unit": "3",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-01",
+        "manufacturing_release": false,
+        "oce_7_site_count": 7,
+        "oce_7_site_total_fab_hours": "42",
+        "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+        "part_id": "CAP01-PART-01",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "machining_welding",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Quick-change wrist kinematic mount datum tolerances, fastener preload, and alloy spec unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Bench coupling repeatability and radial/axial runout fixture test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Wrist collar mass/inertia and diagnostic rack IK pose reachability unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Breakaway torque limit and wrist F/T overload interlock unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Microgravity latch retention and BG-001..015 site authority sign-off unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "instrument_operation",
+        "units_per_site": 2
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "5",
+        "description": "Optical microscope stage-indexing cradle and brightfield cassette registration jig",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "5",
+        "fabrication_bay_hours_per_unit": "2.5",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-01",
+        "manufacturing_release": false,
+        "oce_7_site_count": 7,
+        "oce_7_site_total_fab_hours": "35",
+        "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+        "part_id": "CAP01-PART-02",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "additive_fabrication",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Optical stage-indexing cradle and brightfield cassette datum drawings unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Optical bench registration repeatability and vibration-damping coupon test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Microscope bench approach and optical collision-envelope IK sweep unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Contact force ceiling against optical stage glass and E-stop recovery unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Bio-lab inert-handoff boundary audit (sterile_fluid_path=false) and orbital qualification unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "instrument_operation",
+        "units_per_site": 2
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "3",
+        "description": "Atmosphere leak-detector wand, thermal probe, and preflight airframe sensor calibration dock shroud",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "3",
+        "fabrication_bay_hours_per_unit": "1.5",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-01",
+        "manufacturing_release": false,
+        "oce_7_site_count": 7,
+        "oce_7_site_total_fab_hours": "21",
+        "oce_fab_schedule_slot_category": "drone_airframe_and_mount_spares",
+        "part_id": "CAP01-PART-03",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "additive_fabrication",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Leak-detector wand, thermal probe, and airframe dock shroud CAD/thermal tolerances unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Bench probe retention and calibration-dock seating verification not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Habitat bulkhead/thermal-loop inspection IK poses unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Probe contact-force limit and live electrical/thermal loop interlock unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Orbital/deep-space cabin sensor calibration protocol and BG-001..015 authority unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "instrument_operation",
+        "units_per_site": 2
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "7",
+        "description": "Machined peristaltic pump-head coupler block and dripless quick-disconnect manifold receiver",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "7",
+        "fabrication_bay_hours_per_unit": "3.5",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-02",
+        "manufacturing_release": false,
+        "oce_7_site_count": 6,
+        "oce_7_site_total_fab_hours": "42",
+        "oce_fab_schedule_slot_category": "scrubber_and_pump_brackets",
+        "part_id": "CAP02-PART-01",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "machining_welding",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Peristaltic pump-head coupler and dripless quick-disconnect manifold GD&T drawings unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Inert water/dye pressure-cycle, seal-wear, and zero-drip bench fixture test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Water-loop rack clearance and spill-envelope IK poses unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Coupler mating-force limit, pressure-relief interlock, and wet electrical isolation unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Potable/wet-lab material compatibility (sterile_fluid_path=false) and microgravity fluid containment unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "liquid_handling",
+        "units_per_site": 2
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "5",
+        "description": "Closed inert-fluid dosing manifold carriage and motorized pipette/syringe actuator housing",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "5",
+        "fabrication_bay_hours_per_unit": "2.5",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-02",
+        "manufacturing_release": false,
+        "oce_7_site_count": 6,
+        "oce_7_site_total_fab_hours": "30",
+        "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+        "part_id": "CAP02-PART-02",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "additive_fabrication",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Closed inert-fluid dosing manifold carriage and syringe actuator housing CAD/BOM unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Inert volumetric dosing accuracy and stall-detection bench fixture test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Benchtop dosing reach and spill-clearance IK poses unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Actuator pinch-force limit, over-pressure cutoff, and E-stop safe-state unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Independent sterile fluid-path boundary (sterile_fluid_path=false) and orbital containment unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "liquid_handling",
+        "units_per_site": 2
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "2",
+        "description": "Spill-containment drip tray, tubing strain-relief clips, and calibration-beaker bench nest",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "2",
+        "fabrication_bay_hours_per_unit": "1",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-02",
+        "manufacturing_release": false,
+        "oce_7_site_count": 6,
+        "oce_7_site_total_fab_hours": "12",
+        "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+        "part_id": "CAP02-PART-03",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "additive_fabrication",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Spill-containment drip tray, tubing clips, and calibration-beaker nest CAD/material spec unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Inert spill-capture volume and clip retention bench test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Tray placement and tubing-snag avoidance IK poses unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Slip/tip force margin and wet-surface isolation interlock unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Microgravity capillary-containment substitute qualification (sterile_fluid_path=false) unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "liquid_handling",
+        "units_per_site": 2
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "6",
+        "description": "Compliant soft-jaw elastomer finger molds and replaceable crop-harvesting gripper contact pads",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "6",
+        "fabrication_bay_hours_per_unit": "1.5",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-03",
+        "manufacturing_release": false,
+        "oce_7_site_count": 7,
+        "oce_7_site_total_fab_hours": "42",
+        "oce_fab_schedule_slot_category": "humanoid_wear_parts_and_brackets",
+        "part_id": "CAP03-PART-01",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "additive_fabrication",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Compliant soft-jaw elastomer finger molds and gripper pad durometer/CAD spec unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Elastomer cure repeatability, cyclic fatigue, and inert crop-surrogate bench test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "CEA grow-tray and rural parcel harvesting IK reachability unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Pinch-force ceiling, compliant slip recovery, and food-contact safety review unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Earth terrestrial parcel trial, CEA hygiene boundary, and orbital crop-tray qualification unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "planting_harvesting",
+        "units_per_site": 4
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "4",
+        "description": "Lightweight shear-blade wrist carrier and CEA grow-tray indexing rail guide",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "4",
+        "fabrication_bay_hours_per_unit": "2",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-03",
+        "manufacturing_release": false,
+        "oce_7_site_count": 7,
+        "oce_7_site_total_fab_hours": "28",
+        "oce_fab_schedule_slot_category": "hydroponic_and_irrigation_fixtures",
+        "part_id": "CAP03-PART-02",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "machining_welding",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Lightweight shear-blade wrist carrier and CEA grow-tray indexing rail guide CAD/BOM unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Shear alignment, blade-guard retention, and tray-rail friction bench test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Tray-indexing and guarded-shear clearance IK poses unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Guarded shear-blade safety interlock, force cutoff, and measured stopping unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Terrestrial field trial, crew shared-workspace safety approval, and orbital debris/FOD qualification unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "planting_harvesting",
+        "units_per_site": 2
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "4",
+        "description": "Quick-disconnect drip-emitter wrench and irrigation valve-collar actuation tool head",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "4",
+        "fabrication_bay_hours_per_unit": "2",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-05",
+        "manufacturing_release": false,
+        "oce_7_site_count": 7,
+        "oce_7_site_total_fab_hours": "28",
+        "oce_fab_schedule_slot_category": "hydroponic_and_irrigation_fixtures",
+        "part_id": "CAP05-PART-01",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "machining_welding",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Quick-disconnect drip-emitter wrench and irrigation valve-collar tool CAD/torque spec unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Bench valve-collar engagement, torque repeatability, and wear coupon test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Dense irrigation manifold reach and obstructed-aisle IK poses unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Torque-limited valve actuation ceiling and wet-environment electrical isolation unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Earth parcel irrigation trial, habitat water-loop isolation sign-off, and orbital capillary qualification unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "irrigation_maintenance",
+        "units_per_site": 2
+      },
+      {
+        "bg_gates_status": "BG-001..015 UNRESOLVED",
+        "checked_poses": 0,
+        "current_readiness": "R0",
+        "deep_space_kit_applicable": true,
+        "deep_space_kit_fab_hours": "3",
+        "description": "Irrigation tubing flush-coupler adapter and manifold line-retention clip kit",
+        "eligible_for_fabrication": false,
+        "fabrication_bay_hours_per_site": "3",
+        "fabrication_bay_hours_per_unit": "1",
+        "fabrication_release": false,
+        "highest_passed_stage": null,
+        "human_review_required": true,
+        "increment_id": "CAP-INC-05",
+        "manufacturing_release": false,
+        "oce_7_site_count": 7,
+        "oce_7_site_total_fab_hours": "21",
+        "oce_fab_schedule_slot_category": "hydroponic_and_irrigation_fixtures",
+        "part_id": "CAP05-PART-02",
+        "part_mass_kg": null,
+        "part_mass_status": "not_assessed",
+        "physical_operation_authorized": false,
+        "process": "additive_fabrication",
+        "simulation_only": true,
+        "stage_gates": [
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Irrigation tubing flush-coupler adapter and manifold line-retention clip CAD/material spec unreleased.",
+            "required_evidence": [
+              "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+              "GD&T tolerance stackup and structural/fastener FEA review",
+              "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+            ],
+            "stage_code": "cad_and_tolerance_specification",
+            "stage_id": "STAGE-0",
+            "status": "concept_only_unreleased",
+            "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Bench flush-coupler sealing under inert pressure and clip pull-out test not performed.",
+            "required_evidence": [
+              "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+              "Dimensional metrology report and bench fixture fitment inspection",
+              "Inert bench durability, wear, and leak/containment test logs"
+            ],
+            "stage_code": "bench_fixture_verification",
+            "stage_id": "STAGE-1",
+            "status": "blocked",
+            "title": "Stage 1: Bench Fixture & Prototype Verification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Tubing routing and manifold clip seating IK poses unverified (checked_poses=0).",
+            "required_evidence": [
+              "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+              "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+              "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+            ],
+            "stage_code": "reachability_and_ik_poses",
+            "stage_id": "STAGE-2",
+            "status": "blocked",
+            "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Insertion-force limiting, leak-shutoff interlock, and E-stop depressurization unmeasured.",
+            "required_evidence": [
+              "Measured stopping performance under worst-case end-effector payload and inertia",
+              "Safety-rated wrist force/torque and pinch-force limiting certification",
+              "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+            ],
+            "stage_code": "safety_rated_force_torque_and_interlock",
+            "stage_id": "STAGE-3",
+            "status": "blocked",
+            "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+          },
+          {
+            "gate_passed": false,
+            "part_specific_blocker": "Microgravity capillary-hydroponics servicing qualification and BG-001..015 authority unresolved.",
+            "required_evidence": [
+              "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+              "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+              "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+            ],
+            "stage_code": "sterile_and_orbital_qualification",
+            "stage_id": "STAGE-4",
+            "status": "blocked",
+            "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+          }
+        ],
+        "sterile_fluid_path": false,
+        "target_skill_id": "irrigation_maintenance",
+        "units_per_site": 3
+      }
+    ],
+    "physical_flight_ready": false,
+    "physical_operation_authorized": false,
+    "platform_evidence_snapshot": {
+      "evidence": {
+        "balance_and_contact": "missing",
+        "manufacturing_release": "missing",
+        "measured_stopping": "missing",
+        "protective_functions": "missing",
+        "whole_body_simulation": "missing"
+      },
+      "platform_id": "pocket-pal",
+      "stage": "digital_concept"
+    },
+    "retired_increment_ids": [
+      "CAP-INC-04",
+      "CAP-INC-06"
+    ],
+    "simulation_only": true,
+    "stage_gate_definitions": [
+      {
+        "current_portfolio_status": "concept_only_unreleased",
+        "description": "Parametric CAD geometry, GD&T tolerance stackup, material and mass BOM, and versioned engineering drawings matching measured hardware references.",
+        "fail_closed_block_rule": "Blocked at concept_only_unreleased while part_mass_kg is null, hardware references remain unmeasured, and manufacturing_release/fabrication_release=false.",
+        "gate_passed": false,
+        "required_evidence": [
+          "Versioned CAD geometry in machine-cad-agent with measured mating dimensions",
+          "GD&T tolerance stackup and structural/fastener FEA review",
+          "Released BOM with measured part_mass_kg and feedstock specification (currently null)"
+        ],
+        "stage_code": "cad_and_tolerance_specification",
+        "stage_id": "STAGE-0",
+        "title": "Stage 0: CAD, Tolerance Stackup & Material Specification"
+      },
+      {
+        "current_portfolio_status": "blocked",
+        "description": "Physical bench test fixture fabrication, coupon dimensional metrology, mechanical/coupler fitment, and repeatable inert bench cycle verification.",
+        "fail_closed_block_rule": "Blocked until Stage 0 passes and verified bench fixture metrology exists (eligible_for_fabrication=false).",
+        "gate_passed": false,
+        "required_evidence": [
+          "Stage 0 sign-off and fabrication_release=true for inert bench test coupon",
+          "Dimensional metrology report and bench fixture fitment inspection",
+          "Inert bench durability, wear, and leak/containment test logs"
+        ],
+        "stage_code": "bench_fixture_verification",
+        "stage_id": "STAGE-1",
+        "title": "Stage 1: Bench Fixture & Prototype Verification"
+      },
+      {
+        "current_portfolio_status": "blocked",
+        "description": "Whole-body inverse kinematics pose coverage (checked_poses > 0), collision and spill-envelope margins, and dynamic balance/anchoring contact simulation.",
+        "fail_closed_block_rule": "Blocked while checked_poses == 0 and robots/pocket-pal/profile.json records whole_body_simulation='missing' and balance_and_contact='missing'.",
+        "gate_passed": false,
+        "required_evidence": [
+          "Whole-body kinematic and contact simulation across target workstation poses (checked_poses > 0)",
+          "Verified balance/anchoring reaction loads for terrestrial and microgravity mounts",
+          "Collision, tether, and spill-envelope clearance verification across site racks/benches"
+        ],
+        "stage_code": "reachability_and_ik_poses",
+        "stage_id": "STAGE-2",
+        "title": "Stage 2: Whole-Body Reachability, IK Poses & Contact Simulation"
+      },
+      {
+        "current_portfolio_status": "blocked",
+        "description": "Calibrated wrist force/torque limiting, measured emergency stopping time and distance, protective functions, and electrical/fluid hardware interlock verification.",
+        "fail_closed_block_rule": "Blocked while robots/pocket-pal/profile.json records measured_stopping='missing' and protective_functions='missing'.",
+        "gate_passed": false,
+        "required_evidence": [
+          "Measured stopping performance under worst-case end-effector payload and inertia",
+          "Safety-rated wrist force/torque and pinch-force limiting certification",
+          "Hardware E-stop, wet/electrical isolation, and S2_human_in_loop interlock test records"
+        ],
+        "stage_code": "safety_rated_force_torque_and_interlock",
+        "stage_id": "STAGE-3",
+        "title": "Stage 3: Safety-Rated Force/Torque Limiting & Interlock Qualification"
+      },
+      {
+        "current_portfolio_status": "blocked",
+        "description": "Independent sterile fluid-path or bio-containment qualification (where applicable), orbital/microgravity anchoring and thermal-vacuum qualification, and formal human-authority sign-off on BG-001..015.",
+        "fail_closed_block_rule": "Blocked while sterile_fluid_path=false, physical_flight_ready=false, habitability_assessed=false, physical_operation_authorized=false, and BG-001..015 remain UNRESOLVED.",
+        "gate_passed": false,
+        "required_evidence": [
+          "Independent sterile/cleanability validation if any non-inert fluid path is sought (sterile_fluid_path=false)",
+          "Microgravity/orbital anchoring, thermal rejection, and zero-ISRU spares qualification for space sites",
+          "Formal human-authority acceptance across all 15 BG-001..015 gates and owner review sign-off"
+        ],
+        "stage_code": "sterile_and_orbital_qualification",
+        "stage_id": "STAGE-4",
+        "title": "Stage 4: Sterile, Bio-Containment, Orbital/Microgravity & Site-Authority Qualification"
+      }
+    ],
+    "sterile_fluid_path": false,
+    "summary_counts": {
+      "parts_at_r0": 10,
+      "parts_authorized_for_fabrication": 0,
+      "parts_authorized_for_physical_operation": 0,
+      "parts_passing_stage_0": 0,
+      "parts_passing_stage_1": 0,
+      "parts_passing_stage_2": 0,
+      "parts_passing_stage_3": 0,
+      "parts_passing_stage_4": 0,
+      "parts_with_measured_mass": 0
+    }
+  },
+  "deep_space_burst_thermal_radiator_smoothing": {
+    "governance": {
+      "bg_gates_status": "BG-001..015 UNRESOLVED",
+      "habitability_assessed": false,
+      "physical_flight_ready": false,
+      "physical_operation_authorized": false,
+      "readiness": "R0",
+      "simulation_only": true,
+      "sustainability": "not_assessed"
+    },
+    "radiator_physics_parameters": {
+      "areal_mass_sweep_kg_per_m2": [
+        "5",
+        "8",
+        "10",
+        "12"
+      ],
+      "baseline_augmented_heat_load_kw_14_repo": "18.367228",
+      "baseline_primary_heat_load_kw_14_repo": "15.360326",
+      "closure_trade_csv_relpath": "examples/settlement-006/hub/closure-trade-summary.csv",
+      "closure_trade_source_sha256": "bfd65fa627f9440fd93b25c0c1b16a320d761a887ff66b205de53f9768a3e05a",
+      "emissivity": "0.85",
+      "formula": "A_m2 = (Q_kw * 1000) / (emissivity * sigma * (T_rad_k^4 - T_sink_k^4))",
+      "nominal_radiator_area_m2": "50",
+      "passive_radiator_temperature_k": "290",
+      "stefan_boltzmann_sigma_w_m2_k4": "5.670374419E-8"
+    },
+    "sink_temperature_cases": [
+      {
+        "baseline_augmented_delta_dry_mass_10kg_m2_kg": "39.268327",
+        "baseline_augmented_margin_at_50m2_kw": "-1.337461",
+        "baseline_augmented_required_area_m2": "53.926833",
+        "burst_radiator_dry_mass_saved_by_areal_mass": [
+          {
+            "areal_mass_kg_per_m2": "5",
+            "dry_mass_saved_by_staggering_kg": "29.360354",
+            "simultaneous_2_unit_burst_mass_kg": "58.720708",
+            "staggered_1_unit_burst_mass_kg": "29.360354"
+          },
+          {
+            "areal_mass_kg_per_m2": "8",
+            "dry_mass_saved_by_staggering_kg": "46.976566",
+            "simultaneous_2_unit_burst_mass_kg": "93.953133",
+            "staggered_1_unit_burst_mass_kg": "46.976566"
+          },
+          {
+            "areal_mass_kg_per_m2": "10",
+            "dry_mass_saved_by_staggering_kg": "58.720708",
+            "simultaneous_2_unit_burst_mass_kg": "117.441416",
+            "staggered_1_unit_burst_mass_kg": "58.720708"
+          },
+          {
+            "areal_mass_kg_per_m2": "12",
+            "dry_mass_saved_by_staggering_kg": "70.464849",
+            "simultaneous_2_unit_burst_mass_kg": "140.929699",
+            "staggered_1_unit_burst_mass_kg": "70.464849"
+          }
+        ],
+        "case_id": "deep_space_cruise_nominal_50K",
+        "daily_avg_0p25kw_one_unit_area_m2": "0.734009",
+        "daily_avg_0p5kw_two_unit_area_m2": "1.468018",
+        "net_radiative_flux_w_per_m2": "340.595349",
+        "nominal_50m2_rejected_kw": "17.029767",
+        "peak_combined_required_area_simultaneous_m2": "65.670975",
+        "peak_combined_required_area_staggered_m2": "59.798904",
+        "peak_margin_at_50m2_simultaneous_kw": "-5.337461",
+        "peak_margin_at_50m2_staggered_kw": "-3.337461",
+        "radiator_area_saved_by_staggering_m2": "5.872071",
+        "radiator_area_saved_rounded_2dp_m2": "5.87",
+        "simultaneous_2_unit_burst_area_m2": "11.744142",
+        "sink_temperature_k": "50",
+        "staggered_1_unit_burst_area_m2": "5.872071"
+      },
+      {
+        "baseline_augmented_delta_dry_mass_10kg_m2_kg": "196.309938",
+        "baseline_augmented_margin_at_50m2_kw": "-5.178254",
+        "baseline_augmented_required_area_m2": "69.630994",
+        "burst_radiator_dry_mass_saved_by_areal_mass": [
+          {
+            "areal_mass_kg_per_m2": "5",
+            "dry_mass_saved_by_staggering_kg": "37.910452",
+            "simultaneous_2_unit_burst_mass_kg": "75.820905",
+            "staggered_1_unit_burst_mass_kg": "37.910452"
+          },
+          {
+            "areal_mass_kg_per_m2": "8",
+            "dry_mass_saved_by_staggering_kg": "60.656724",
+            "simultaneous_2_unit_burst_mass_kg": "121.313448",
+            "staggered_1_unit_burst_mass_kg": "60.656724"
+          },
+          {
+            "areal_mass_kg_per_m2": "10",
+            "dry_mass_saved_by_staggering_kg": "75.820905",
+            "simultaneous_2_unit_burst_mass_kg": "151.641809",
+            "staggered_1_unit_burst_mass_kg": "75.820905"
+          },
+          {
+            "areal_mass_kg_per_m2": "12",
+            "dry_mass_saved_by_staggering_kg": "90.985086",
+            "simultaneous_2_unit_burst_mass_kg": "181.970171",
+            "staggered_1_unit_burst_mass_kg": "90.985086"
+          }
+        ],
+        "case_id": "sunlit_near_planet_conservative_200K",
+        "daily_avg_0p25kw_one_unit_area_m2": "0.947761",
+        "daily_avg_0p5kw_two_unit_area_m2": "1.895523",
+        "net_radiative_flux_w_per_m2": "263.779496",
+        "nominal_50m2_rejected_kw": "13.188975",
+        "peak_combined_required_area_simultaneous_m2": "84.795175",
+        "peak_combined_required_area_staggered_m2": "77.213084",
+        "peak_margin_at_50m2_simultaneous_kw": "-9.178254",
+        "peak_margin_at_50m2_staggered_kw": "-7.178254",
+        "radiator_area_saved_by_staggering_m2": "7.58209",
+        "radiator_area_saved_rounded_2dp_m2": "7.58",
+        "simultaneous_2_unit_burst_area_m2": "15.164181",
+        "sink_temperature_k": "200",
+        "staggered_1_unit_burst_area_m2": "7.58209"
+      },
+      {
+        "baseline_augmented_delta_dry_mass_10kg_m2_kg": "514.839214",
+        "baseline_augmented_margin_at_50m2_kw": "-9.317899",
+        "baseline_augmented_required_area_m2": "101.483921",
+        "burst_radiator_dry_mass_saved_by_areal_mass": [
+          {
+            "areal_mass_kg_per_m2": "5",
+            "dry_mass_saved_by_staggering_kg": "55.252714",
+            "simultaneous_2_unit_burst_mass_kg": "110.505428",
+            "staggered_1_unit_burst_mass_kg": "55.252714"
+          },
+          {
+            "areal_mass_kg_per_m2": "8",
+            "dry_mass_saved_by_staggering_kg": "88.404342",
+            "simultaneous_2_unit_burst_mass_kg": "176.808684",
+            "staggered_1_unit_burst_mass_kg": "88.404342"
+          },
+          {
+            "areal_mass_kg_per_m2": "10",
+            "dry_mass_saved_by_staggering_kg": "110.505428",
+            "simultaneous_2_unit_burst_mass_kg": "221.010855",
+            "staggered_1_unit_burst_mass_kg": "110.505428"
+          },
+          {
+            "areal_mass_kg_per_m2": "12",
+            "dry_mass_saved_by_staggering_kg": "132.606513",
+            "simultaneous_2_unit_burst_mass_kg": "265.213026",
+            "staggered_1_unit_burst_mass_kg": "132.606513"
+          }
+        ],
+        "case_id": "warm_planetary_high_beta_stress_240K",
+        "daily_avg_0p25kw_one_unit_area_m2": "1.381318",
+        "daily_avg_0p5kw_two_unit_area_m2": "2.762636",
+        "net_radiative_flux_w_per_m2": "180.986585",
+        "nominal_50m2_rejected_kw": "9.049329",
+        "peak_combined_required_area_simultaneous_m2": "123.585007",
+        "peak_combined_required_area_staggered_m2": "112.534464",
+        "peak_margin_at_50m2_simultaneous_kw": "-13.317899",
+        "peak_margin_at_50m2_staggered_kw": "-11.317899",
+        "radiator_area_saved_by_staggering_m2": "11.050543",
+        "radiator_area_saved_rounded_2dp_m2": "11.05",
+        "simultaneous_2_unit_burst_area_m2": "22.101086",
+        "sink_temperature_k": "240",
+        "staggered_1_unit_burst_area_m2": "11.050543"
+      }
+    ],
+    "site_id": "deep-space-ship",
+    "tier": "comparative_transit_ledger",
+    "unit_power_model": {
+      "anchored_unit_duty_hours_per_day": "3",
+      "anchored_unit_duty_hours_per_week": "21",
+      "charging_or_active_power_per_unit_kw": "2",
+      "charging_or_active_power_per_unit_w": "2000",
+      "one_unit_daily_avg_power_kw": "0.25",
+      "peak_power_reduction_factor": "2",
+      "peak_power_reduction_kw": "2",
+      "peak_power_reduction_pct": "50",
+      "peak_power_reduction_w": "2000",
+      "platform_id": "pocket-pal",
+      "simultaneous_2_unit_burst_kw": "4",
+      "simultaneous_2_unit_burst_w": "4000",
+      "staggered_1_unit_burst_kw": "2",
+      "staggered_1_unit_burst_w": "2000",
+      "staggered_schedule_feasibility": {
+        "idle_thermal_recovery_hours_per_day": "18",
+        "non_overlapping_1_unit_shifts_per_day": 2,
+        "operational_scheduling_note": "Under post_cap_inc_targeted_fleet_relief, deep-space-ship remains on 1 anchored unit (18/21 h/wk, 3 h/wk spare, 2.0 kW peak). Whenever a 2nd unit is carried (full_fleet_relief or redundant transit backup: 42 h/wk, 84 kWh/wk = 12 kWh/d), staggering the two 3 h/d shifts into disjoint 1-unit windows (6 h/d active, 18 h/d idle recovery) cuts unbuffered peak electrical-to-thermal burst load 2x (4.0 -> 2.0 kW) at zero energy loss.",
+        "post_cap_inc_allocated_energy_kwh_per_day": "5.142857",
+        "post_cap_inc_allocated_energy_kwh_per_week": "36",
+        "shift_duration_hours_each": "3",
+        "targeted_fleet_relief_units_on_deep_space_ship": 1,
+        "total_active_hours_per_day": "6",
+        "two_unit_capacity_energy_preserved_kwh_per_day": "12"
+      },
+      "two_unit_combined_duty_hours_per_day": "6",
+      "two_unit_combined_duty_hours_per_week": "42",
+      "two_unit_daily_avg_power_kw": "0.5"
+    }
+  },
+  "disclaimer": "AI-assisted personal hobby and learning Phase 4.2 audit for humanoid-robotics (settlement-006; agent-run analysis; owner review pending). Reconciles site-matched CAP-INC fabrication payback across the 7-site OCE-supported scope (301 h / 204.5 h/wk = 1.471883 wk targeted; 301 / 180.680007 = 1.665929 wk same-fleet) versus the 8-site full scope including deep-space-ship (346 h / 219.5 h/wk = 1.57631 wk targeted; 346 / 195.680007 = 1.768193 wk same-fleet), verifies Hub Phase-3 prefer_non_humanoid_stationary_first least-displacement savings (65 / 0 / 6 / 102 kWh/wk saved vs legacy standard; 0 fabrication_bay -> humanoid displacement; 0 crew loss), quantifies deep-space-ship staggered 1-unit (2.0 kW) vs simultaneous 2-unit (4.0 kW) passive 290 K burst radiator smoothing (saving 5.872071 / 7.58209 / 11.050543 m^2 across 50 / 200 / 240 K sinks), and records the fail-closed Stage-0 to Stage-4 R0 readiness checklist for all 10 CAP-INC-01/02/03/05 parts. All figures are synthetic and illustrative; current_readiness=R0, checked_poses=0, simulation_only=true, counterfactual_simulation_only=true, sterile_fluid_path=false, physical_operation_authorized=false, manufacturing_release=false, fabrication_release=false, eligible_for_fabrication=false, human_review_required=true, physical_flight_ready=false, habitability_assessed=false, sustainability=not_assessed, and BG-001..015 remain UNRESOLVED. No flight, physical robot, fabrication, clinical, wet-lab, habitation, life-support, agronomic, or construction readiness is claimed.",
+  "gates": [
+    "BG-001..015 remain UNRESOLVED (human authority required; construction_authorized=false, physical_operation_authorized=false).",
+    "Sustainability remains not_assessed across all 9 settlement-006 sites.",
+    "Pocket Pal and all 10 CAP-INC-01/02/03/05 parts remain strictly at current_readiness=R0 with checked_poses=0, simulation_only=true, counterfactual_simulation_only=true, sterile_fluid_path=false, physical_operation_authorized=false, manufacturing_release=false, fabrication_release=false, eligible_for_fabrication=false, human_review_required=true, and Stage 0-4 gates unpassed.",
+    "Frozen Phase-2 examples/settlement-006/operations-contribution.json remains byte-untouched (17132 B, SHA-256 279e6b7857cc9a92f2965f5ba5693f741b17430031f57c1fdff7a89581a9cdc3).",
+    "deep-space-ship burst-thermal smoothing remains comparative_transit_ledger bookkeeping only with physical_flight_ready=false and habitability_assessed=false.",
+    "Owner review and approval of synthetic settlement-006 Phase 4.2 matched-payback, burst-thermal, and R0 readiness audit pending (AI-assisted personal hobby and learning prototype)."
+  ],
+  "generated_by": "PYTHONPATH=src python3 -B -m humanoid_robotics emit-settlement-006-audit --out examples/settlement-006/matched-payback-burst-thermal-and-readiness.json",
+  "legacy_comparison_tie_break_mode": "standard",
+  "primary_tie_break_mode": "prefer_non_humanoid_stationary_first",
+  "repo": "humanoid-robotics",
+  "scenario_id": "settlement-006",
+  "scenario_sha256": "ede4fbba0218b1fc2a05c4cf329e0730f952c81094161a45395d13ed16e92ff8",
+  "schema": "humanoid-settlement-006-matched-payback-burst-thermal-readiness/1",
+  "site_matched_payback_reconciliation": {
+    "active_hardware_increment_ids": [
+      "CAP-INC-01",
+      "CAP-INC-02",
+      "CAP-INC-03",
+      "CAP-INC-05"
+    ],
+    "active_part_count": 10,
+    "arithmetic_method": "Decimal (ROUND_HALF_EVEN, <=6 dp)",
+    "caveats": [
+      "Strictly synthetic R0 bookkeeping; assumes CAP-INC-01/02/03/05 end-effectors are already designed, fabricated, and verified through Stage 0-4 gates.",
+      "Excludes R1-R5 engineering, metrology, whole-body IK/contact validation (checked_poses == 0), and safety-rated stopping/interlock testing effort.",
+      "Excludes unassessed part/feedstock masses (part_mass_kg=null), shared electrical bus generation expansion, and recurring wear-part spares fabrication.",
+      "sterile_fluid_path remains false, physical_operation_authorized remains false, and BG-001..015 remain UNRESOLVED."
+    ],
+    "cross_scope_mismatch_eliminated": {
+      "explanation": "settlement-005 divided 7-site OCE fab hours (301 h) by 8-site portfolio crew hours freed (219.5 h/wk targeted; 195.680007 h/wk same-fleet), which included deep-space-ship's 15 h/wk crew freed without its 45 h kit in the numerator. Matching numerator and denominator strictly by site scope yields 301 / 204.5 = 1.471883 wk (same-fleet 301 / 180.680007 = 1.665929 wk) on the 7 OCE-supported sites and 346 / 219.5 = 1.57631 wk (same-fleet 346 / 195.680007 = 1.768193 wk) on the full 8 crewed sites.",
+      "reconciled_7_site_oce_same_fleet_weeks": "1.665929",
+      "reconciled_7_site_oce_targeted_weeks": "1.471883",
+      "same_fleet_understatement_corrected_pct": "8.30197",
+      "same_fleet_understatement_corrected_weeks": "0.127703",
+      "settlement_005_mismatched_same_fleet_weeks": "1.538226",
+      "settlement_005_mismatched_targeted_weeks": "1.371298",
+      "targeted_understatement_corrected_pct": "7.334963",
+      "targeted_understatement_corrected_weeks": "0.100584"
+    },
+    "least_displacement_policy_verification": {
+      "invariants": {
+        "charging_saved_vs_legacy_standard_sequence_kwh_per_week": [
+          "65",
+          "0",
+          "6",
+          "102"
+        ],
+        "energy_thermal_overlay_crosscheck_matched": true,
+        "fabrication_bay_invariant_hours_per_week": "80.652354",
+        "humanoid_invariant_targeted_and_full_hours_per_week": "295.5",
+        "pocket_pal_alloc_invariant_targeted_and_full_kwh_per_week": "591",
+        "site_summary_baseline_crosscheck_matched": true,
+        "targeted_vs_full_allocated_charging_delta_kwh_per_week": "0",
+        "targeted_vs_full_capacity_charging_saved_kwh_per_week": "378",
+        "zero_crew_loss_all_sites_and_scenarios": true,
+        "zero_fabrication_bay_to_humanoid_displacement": true
+      },
+      "legacy_comparison_tie_break_mode": "standard",
+      "primary_tie_break_mode": "prefer_non_humanoid_stationary_first",
+      "scenarios": [
+        {
+          "automated_hours": "352.402354",
+          "automation_fraction": "0.487483",
+          "charging_saved_vs_legacy_standard_kwh_per_week": "65",
+          "crew_delta_vs_legacy_standard_hours": "0",
+          "crew_hours": "370.5",
+          "crew_hours_freed_vs_baseline": "0",
+          "fabrication_bay_allocated_hours": "80.652354",
+          "fabrication_bay_to_humanoid_displacement_hours_primary": "0",
+          "humanoid_allocated_hours": "76",
+          "humanoid_capacity_hours": "300.38001",
+          "legacy_standard_fab_bay_shift_vs_stationary_first_hours": "32.5",
+          "legacy_standard_fabrication_bay_allocated_hours": "48.152354",
+          "legacy_standard_humanoid_allocated_hours": "108.5",
+          "legacy_standard_pocket_pal_allocated_charging_kwh_per_week": "217",
+          "pocket_pal_allocated_charging_kwh_per_week": "152",
+          "pocket_pal_capacity_charging_kwh_per_week": "600.76002",
+          "s2_or_lower_residual_hours": "219.5",
+          "s3_crew_hours": "151",
+          "saturated_site_count": 0,
+          "scenario_name": "baseline_r0",
+          "total_demand_hours": "722.902354"
+        },
+        {
+          "automated_hours": "548.082361",
+          "automation_fraction": "0.758169",
+          "charging_saved_vs_legacy_standard_kwh_per_week": "0",
+          "crew_delta_vs_legacy_standard_hours": "0",
+          "crew_hours": "174.819993",
+          "crew_hours_freed_vs_baseline": "195.680007",
+          "fabrication_bay_allocated_hours": "80.652354",
+          "fabrication_bay_to_humanoid_displacement_hours_primary": "0",
+          "humanoid_allocated_hours": "271.680007",
+          "humanoid_capacity_hours": "300.38001",
+          "legacy_standard_fab_bay_shift_vs_stationary_first_hours": "0",
+          "legacy_standard_fabrication_bay_allocated_hours": "80.652354",
+          "legacy_standard_humanoid_allocated_hours": "271.680007",
+          "legacy_standard_pocket_pal_allocated_charging_kwh_per_week": "543.360014",
+          "pocket_pal_allocated_charging_kwh_per_week": "543.360014",
+          "pocket_pal_capacity_charging_kwh_per_week": "600.76002",
+          "s2_or_lower_residual_hours": "23.819993",
+          "s3_crew_hours": "151",
+          "saturated_site_count": 3,
+          "scenario_name": "post_cap_inc_same_fleet",
+          "total_demand_hours": "722.902354"
+        },
+        {
+          "automated_hours": "571.902354",
+          "automation_fraction": "0.79112",
+          "charging_saved_vs_legacy_standard_kwh_per_week": "6",
+          "crew_delta_vs_legacy_standard_hours": "0",
+          "crew_hours": "151",
+          "crew_hours_freed_vs_baseline": "219.5",
+          "fabrication_bay_allocated_hours": "80.652354",
+          "fabrication_bay_to_humanoid_displacement_hours_primary": "0",
+          "humanoid_allocated_hours": "295.5",
+          "humanoid_capacity_hours": "405.38001",
+          "legacy_standard_fab_bay_shift_vs_stationary_first_hours": "3",
+          "legacy_standard_fabrication_bay_allocated_hours": "77.652354",
+          "legacy_standard_humanoid_allocated_hours": "298.5",
+          "legacy_standard_pocket_pal_allocated_charging_kwh_per_week": "597",
+          "pocket_pal_allocated_charging_kwh_per_week": "591",
+          "pocket_pal_capacity_charging_kwh_per_week": "810.76002",
+          "s2_or_lower_residual_hours": "0",
+          "s3_crew_hours": "151",
+          "saturated_site_count": 0,
+          "scenario_name": "post_cap_inc_targeted_fleet_relief",
+          "total_demand_hours": "722.902354"
+        },
+        {
+          "automated_hours": "571.902354",
+          "automation_fraction": "0.79112",
+          "charging_saved_vs_legacy_standard_kwh_per_week": "102",
+          "crew_delta_vs_legacy_standard_hours": "0",
+          "crew_hours": "151",
+          "crew_hours_freed_vs_baseline": "219.5",
+          "fabrication_bay_allocated_hours": "80.652354",
+          "fabrication_bay_to_humanoid_displacement_hours_primary": "0",
+          "humanoid_allocated_hours": "295.5",
+          "humanoid_capacity_hours": "594.38001",
+          "legacy_standard_fab_bay_shift_vs_stationary_first_hours": "51",
+          "legacy_standard_fabrication_bay_allocated_hours": "29.652354",
+          "legacy_standard_humanoid_allocated_hours": "346.5",
+          "legacy_standard_pocket_pal_allocated_charging_kwh_per_week": "693",
+          "pocket_pal_allocated_charging_kwh_per_week": "591",
+          "pocket_pal_capacity_charging_kwh_per_week": "1188.76002",
+          "s2_or_lower_residual_hours": "0",
+          "s3_crew_hours": "151",
+          "saturated_site_count": 0,
+          "scenario_name": "post_cap_inc_full_fleet_relief",
+          "total_demand_hours": "722.902354"
+        }
+      ]
+    },
+    "per_site_breakdown": [
+      {
+        "crew_hours_freed_per_week_same_fleet": "39.5",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "39.5",
+        "in_7_site_oce_scope": true,
+        "in_8_site_full_scope": true,
+        "one_time_fab_hours": "45",
+        "payback_scope_note": "included_in_both_7_site_oce_and_8_site_full_scopes",
+        "same_fleet_residual_s2_hours": "0",
+        "same_fleet_saturated": false,
+        "simulated_payback_weeks_same_fleet": "1.139241",
+        "simulated_payback_weeks_targeted_fleet_relief": "1.139241",
+        "site_id": "earth-subsurface",
+        "tier": "priority_integrated"
+      },
+      {
+        "crew_hours_freed_per_week_same_fleet": "30.205003",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "36",
+        "in_7_site_oce_scope": true,
+        "in_8_site_full_scope": true,
+        "one_time_fab_hours": "45",
+        "payback_scope_note": "included_in_both_7_site_oce_and_8_site_full_scopes",
+        "same_fleet_residual_s2_hours": "5.794997",
+        "same_fleet_saturated": true,
+        "simulated_payback_weeks_same_fleet": "1.489819",
+        "simulated_payback_weeks_targeted_fleet_relief": "1.25",
+        "site_id": "moon-subsurface",
+        "tier": "priority_integrated"
+      },
+      {
+        "crew_hours_freed_per_week_same_fleet": "33.475004",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "36",
+        "in_7_site_oce_scope": true,
+        "in_8_site_full_scope": true,
+        "one_time_fab_hours": "45",
+        "payback_scope_note": "included_in_both_7_site_oce_and_8_site_full_scopes",
+        "same_fleet_residual_s2_hours": "2.524996",
+        "same_fleet_saturated": true,
+        "simulated_payback_weeks_same_fleet": "1.344287",
+        "simulated_payback_weeks_targeted_fleet_relief": "1.25",
+        "site_id": "mars-subsurface",
+        "tier": "priority_integrated"
+      },
+      {
+        "crew_hours_freed_per_week_same_fleet": "27",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "27",
+        "in_7_site_oce_scope": true,
+        "in_8_site_full_scope": true,
+        "one_time_fab_hours": "45",
+        "payback_scope_note": "included_in_both_7_site_oce_and_8_site_full_scopes",
+        "same_fleet_residual_s2_hours": "0",
+        "same_fleet_saturated": false,
+        "simulated_payback_weeks_same_fleet": "1.666667",
+        "simulated_payback_weeks_targeted_fleet_relief": "1.666667",
+        "site_id": "earth-underwater",
+        "tier": "comparative_exploration"
+      },
+      {
+        "crew_hours_freed_per_week_same_fleet": "7",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "22.5",
+        "in_7_site_oce_scope": true,
+        "in_8_site_full_scope": true,
+        "one_time_fab_hours": "45",
+        "payback_scope_note": "included_in_both_7_site_oce_and_8_site_full_scopes",
+        "same_fleet_residual_s2_hours": "15.5",
+        "same_fleet_saturated": true,
+        "simulated_payback_weeks_same_fleet": "6.428571",
+        "simulated_payback_weeks_targeted_fleet_relief": "2",
+        "site_id": "orbital-station",
+        "tier": "comparative_exploration"
+      },
+      {
+        "crew_hours_freed_per_week_same_fleet": "0",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "0",
+        "in_7_site_oce_scope": false,
+        "in_8_site_full_scope": false,
+        "one_time_fab_hours": "0",
+        "payback_scope_note": "uncrewed_zero_s2_gap_not_applicable",
+        "same_fleet_residual_s2_hours": "0",
+        "same_fleet_saturated": false,
+        "simulated_payback_weeks_same_fleet": null,
+        "simulated_payback_weeks_targeted_fleet_relief": null,
+        "site_id": "satellite-platform",
+        "tier": "comparative_exploration"
+      },
+      {
+        "crew_hours_freed_per_week_same_fleet": "26",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "26",
+        "in_7_site_oce_scope": true,
+        "in_8_site_full_scope": true,
+        "one_time_fab_hours": "45",
+        "payback_scope_note": "included_in_both_7_site_oce_and_8_site_full_scopes",
+        "same_fleet_residual_s2_hours": "0",
+        "same_fleet_saturated": false,
+        "simulated_payback_weeks_same_fleet": "1.730769",
+        "simulated_payback_weeks_targeted_fleet_relief": "1.730769",
+        "site_id": "sky-island",
+        "tier": "comparative_exploration"
+      },
+      {
+        "crew_hours_freed_per_week_same_fleet": "17.5",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "17.5",
+        "in_7_site_oce_scope": true,
+        "in_8_site_full_scope": true,
+        "one_time_fab_hours": "31",
+        "payback_scope_note": "included_in_both_7_site_oce_and_8_site_full_scopes",
+        "same_fleet_residual_s2_hours": "0",
+        "same_fleet_saturated": false,
+        "simulated_payback_weeks_same_fleet": "1.771429",
+        "simulated_payback_weeks_targeted_fleet_relief": "1.771429",
+        "site_id": "earth-surface-rural-florida",
+        "tier": "terrestrial_field_site"
+      },
+      {
+        "crew_hours_freed_per_week_same_fleet": "15",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "15",
+        "in_7_site_oce_scope": false,
+        "in_8_site_full_scope": true,
+        "one_time_fab_hours": "45",
+        "payback_scope_note": "optional_onboard_or_tanked_kit_excluded_from_7_site_oce_scope",
+        "same_fleet_residual_s2_hours": "0",
+        "same_fleet_saturated": false,
+        "simulated_payback_weeks_same_fleet": "3",
+        "simulated_payback_weeks_targeted_fleet_relief": "3",
+        "site_id": "deep-space-ship",
+        "tier": "comparative_transit_ledger"
+      }
+    ],
+    "retired_increment_ids": [
+      "CAP-INC-04",
+      "CAP-INC-06"
+    ],
+    "scopes": {
+      "deep_space_ship_standalone_kit_scope": {
+        "additive_fabrication_hours": "24",
+        "crew_hours_freed_per_week_same_fleet": "15",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "15",
+        "machining_welding_hours": "21",
+        "one_time_fab_hours": "45",
+        "simulated_payback_weeks_same_fleet": "3",
+        "simulated_payback_weeks_targeted_fleet_relief": "3",
+        "site_count": 1,
+        "site_ids": [
+          "deep-space-ship"
+        ]
+      },
+      "full_8_site_scope_including_deep_space_ship": {
+        "additive_fabrication_hours": "185",
+        "crew_hours_freed_per_week_full_fleet_relief": "219.5",
+        "crew_hours_freed_per_week_same_fleet": "195.680007",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "219.5",
+        "deep_space_ship_kit_fab_hours": "45",
+        "excluded_sites": {
+          "satellite-platform": "Uncrewed comparative site with 0 <= S2 crew gap and 0 CAP-INC fab hours."
+        },
+        "machining_welding_hours": "161",
+        "oce_7_site_fab_hours": "301",
+        "one_time_fab_hours": "346",
+        "simulated_payback_weeks_full_fleet_relief": "1.57631",
+        "simulated_payback_weeks_same_fleet": "1.768193",
+        "simulated_payback_weeks_targeted_fleet_relief": "1.57631",
+        "site_count": 8,
+        "site_ids": [
+          "earth-subsurface",
+          "moon-subsurface",
+          "mars-subsurface",
+          "earth-underwater",
+          "orbital-station",
+          "sky-island",
+          "earth-surface-rural-florida",
+          "deep-space-ship"
+        ]
+      },
+      "oce_supported_7_site_scope": {
+        "additive_fabrication_hours": "161",
+        "crew_hours_freed_per_week_full_fleet_relief": "204.5",
+        "crew_hours_freed_per_week_same_fleet": "180.680007",
+        "crew_hours_freed_per_week_targeted_fleet_relief": "204.5",
+        "excluded_sites": {
+          "deep-space-ship": "Excluded from 7-site OCE-supported scope; accounted separately with its 45 h kit in full_8_site_scope_including_deep_space_ship.",
+          "satellite-platform": "Uncrewed comparative site with 0 <= S2 crew gap and 0 CAP-INC fab hours."
+        },
+        "machining_welding_hours": "140",
+        "one_time_fab_hours": "301",
+        "simulated_payback_weeks_full_fleet_relief": "1.471883",
+        "simulated_payback_weeks_same_fleet": "1.665929",
+        "simulated_payback_weeks_targeted_fleet_relief": "1.471883",
+        "site_count": 7,
+        "site_ids": [
+          "earth-subsurface",
+          "moon-subsurface",
+          "mars-subsurface",
+          "earth-underwater",
+          "orbital-station",
+          "sky-island",
+          "earth-surface-rural-florida"
+        ]
+      }
+    }
+  },
+  "source_inputs": {
+    "hub_phase3_reference": {
+      "allocation_json_bytes": 1591911,
+      "allocation_json_relpath": "examples/settlement-006/allocation/allocation.json",
+      "allocation_json_sha256": "11127cd0a0a0f653bbcb14db79ed32e3640648114fc91735d5bfc87c67a21d4e",
+      "deep_space_closure_json_bytes": 109654,
+      "deep_space_closure_json_relpath": "examples/settlement-006/deep-space-radiator-o2-closure.json",
+      "deep_space_closure_json_sha256": "bfd65fa627f9440fd93b25c0c1b16a320d761a887ff66b205de53f9768a3e05a",
+      "habitat_bus_closure_json_bytes": 34864,
+      "habitat_bus_closure_json_relpath": "examples/settlement-006/habitat-bus-closure-study.json",
+      "habitat_bus_closure_json_sha256": "b1039c2b9e65f28e9544276b361db0068c20bb4bb0194b033d1381d20702b29b",
+      "hub_commit": "24eaaff2254468354c211d31197bbb95903a2768",
+      "hub_repo": "habitat-resource-sandbox"
+    },
+    "local_frozen_inputs": {
+      "capability_roadmap_json": {
+        "bytes": 51697,
+        "path": "examples/settlement-003/capability-roadmap.json",
+        "sha256": "ab1434ba09064fe0dbc0df20cedf1034f9dba9afd232d2c0e269aa2d592ebae4"
+      },
+      "fleet_relief_analysis_json": {
+        "bytes": 27796,
+        "path": "examples/settlement-004/fleet-relief-analysis.json",
+        "sha256": "fb7c85e9f906e94247d39d94aa9dc43efa4baf068e39b3d8821ec1f7dc0c0f89"
+      },
+      "operations_contribution_json": {
+        "bytes": 17132,
+        "path": "examples/settlement-006/operations-contribution.json",
+        "sha256": "279e6b7857cc9a92f2965f5ba5693f741b17430031f57c1fdff7a89581a9cdc3"
+      },
+      "pocket_pal_profile_json": {
+        "bytes": 542,
+        "path": "robots/pocket-pal/profile.json",
+        "sha256": "1a14fce5c086627c3e0df86cfd4e5cc1801b071b7c6e7cc230cc8fc80ae3030d"
+      },
+      "scenario_json": {
+        "bytes": 16069,
+        "path": "examples/settlement-006/scenario.json",
+        "sha256": "ede4fbba0218b1fc2a05c4cf329e0730f952c81094161a45395d13ed16e92ff8"
+      },
+      "settlement_006_contract_py": {
+        "bytes": 96957,
+        "path": "src/humanoid_robotics/settlement_006_contract.py",
+        "sha256": "334ecabac318a5b1de02e80c9c0de48862f680bea3ca8269428d02e5cadc6aca"
+      }
+    },
+    "vendored_hub_phase3_csvs": {
+      "closure_trade_summary_csv": {
+        "bytes": 8409,
+        "path": "examples/settlement-006/hub/closure-trade-summary.csv",
+        "sha256": "0b562438bdac10ac58d888ea01ce88505e09c6579d34cb06c0c38150851853be"
+      },
+      "counterfactual_cap_inc_csv": {
+        "bytes": 11704,
+        "path": "examples/settlement-006/hub/counterfactual-cap-inc.csv",
+        "sha256": "bc39b6f51908caf6dbcbe7c8473b204e8fa582f126d1e1a22d8274f9923d794f"
+      },
+      "energy_thermal_overlay_csv": {
+        "bytes": 5981,
+        "path": "examples/settlement-006/hub/energy-thermal-overlay.csv",
+        "sha256": "91258a6c29a733860122159c8f7932dad87f58c2677cd7331429af1a7cfe512c"
+      },
+      "site_summary_csv": {
+        "bytes": 2203,
+        "path": "examples/settlement-006/hub/site-summary.csv",
+        "sha256": "1b05b34a101a60f4ce982014cd9f19d3675774213e8256dca9b7b25a39923a34"
+      }
+    }
+  },
+  "zone_id": "robotics-bay"
+}

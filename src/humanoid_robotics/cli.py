@@ -30,6 +30,7 @@ from .settlement_004 import (
 )
 from .settlement_005 import build_settlement_005_contribution
 from .settlement_006 import build_settlement_006_contribution
+from .settlement_006_audit import build_settlement_006_audit
 from .settlement_multisite import (
     build_fleet_spares_ledger,
     build_settlement_multisite_contribution,
@@ -52,6 +53,7 @@ CANONICAL_EMIT_COMMANDS = (
     "emit-settlement-005",
     "emit-targeted-fleet-relief",
     "emit-settlement-006",
+    "emit-settlement-006-audit",
 )
 
 
@@ -287,6 +289,23 @@ def main(argv=None):
     emit_s6.add_argument("--out", type=Path, default=None)
     emit_s6.add_argument("--force", action="store_true")
 
+    emit_s6_audit = commands.add_parser(
+        "emit-settlement-006-audit",
+        help="emit a deterministic settlement-006 matched-payback, burst-thermal & CAP-INC R0 readiness audit JSON",
+    )
+    emit_s6_audit.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_s6_audit.add_argument("--site-summary-csv", type=Path, default=None)
+    emit_s6_audit.add_argument("--counterfactual-csv", type=Path, default=None)
+    emit_s6_audit.add_argument("--energy-thermal-csv", type=Path, default=None)
+    emit_s6_audit.add_argument("--closure-trade-csv", type=Path, default=None)
+    emit_s6_audit.add_argument("--scenario", type=Path, default=None)
+    emit_s6_audit.add_argument("--contribution", type=Path, default=None)
+    emit_s6_audit.add_argument("--capability-roadmap", type=Path, default=None)
+    emit_s6_audit.add_argument("--fleet-relief", type=Path, default=None)
+    emit_s6_audit.add_argument("--profile", type=Path, default=None)
+    emit_s6_audit.add_argument("--out", type=Path, default=None)
+    emit_s6_audit.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
@@ -437,6 +456,19 @@ def main(argv=None):
                 contribution_v2_path=args.settlement_002_contribution,
                 spares_requests_path=args.spares_requests,
                 fleet_relief_path=args.fleet_relief,
+            )
+        elif args.command == "emit-settlement-006-audit":
+            result = build_settlement_006_audit(
+                repo_root=args.repo_root,
+                site_summary_csv_path=args.site_summary_csv,
+                counterfactual_csv_path=args.counterfactual_csv,
+                energy_thermal_csv_path=args.energy_thermal_csv,
+                closure_trade_csv_path=args.closure_trade_csv,
+                scenario_path=args.scenario,
+                contribution_path=args.contribution,
+                capability_roadmap_path=args.capability_roadmap,
+                fleet_relief_path=args.fleet_relief,
+                profile_path=args.profile,
             )
         else:
             raise TaskContractError(f"unknown command: {args.command}")

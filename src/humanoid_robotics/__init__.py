@@ -49,6 +49,11 @@ from .settlement_006 import (
     SETTLEMENT_006_ACTIVE_DEPENDENCIES,
     build_settlement_006_contribution,
 )
+from .settlement_006_audit import (
+    SETTLEMENT_006_AUDIT_SCHEMA,
+    build_settlement_006_audit,
+    validate_settlement_006_audit,
+)
 from .settlement_multisite import (
     allocate_multisite_robot_labor,
     build_fleet_spares_ledger,
@@ -67,6 +72,7 @@ __all__ = [
     "ROADMAP_SCHEMA",
     "SETTLEMENT_005_ACTIVE_DEPENDENCIES",
     "SETTLEMENT_006_ACTIVE_DEPENDENCIES",
+    "SETTLEMENT_006_AUDIT_SCHEMA",
     "TARGETED_FLEET_RELIEF_SCHEMA",
     "TaskContractError",
     "allocate_multisite_robot_labor",
@@ -89,6 +95,7 @@ __all__ = [
     "build_fleet_spares_ledger",
     "build_settlement_004_contribution",
     "build_settlement_005_contribution",
+    "build_settlement_006_audit",
     "build_settlement_006_contribution",
     "build_settlement_contribution",
     "build_settlement_multisite_contribution",
@@ -99,6 +106,7 @@ __all__ = [
     "validate_cap_inc_simulation_impact",
     "validate_capability_roadmap",
     "validate_fleet_relief_analysis",
+    "validate_settlement_006_audit",
     "validate_targeted_fleet_relief_and_orbital_closure",
     "write_canonical_json",
 ]
