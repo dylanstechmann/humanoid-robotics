@@ -36,6 +36,7 @@ from .settlement_multisite import (
     build_fleet_spares_ledger,
     build_settlement_multisite_contribution,
 )
+from .stage0_stage1_envelope_spec import build_stage0_stage1_envelope_spec
 from .storm_receipt import audit_storm_receipt
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
@@ -56,6 +57,7 @@ CANONICAL_EMIT_COMMANDS = (
     "emit-settlement-006",
     "emit-settlement-006-audit",
     "emit-settlement-007",
+    "emit-stage0-stage1-spec",
 )
 
 
@@ -322,6 +324,23 @@ def main(argv=None):
     emit_s7.add_argument("--out", type=Path, default=None)
     emit_s7.add_argument("--force", action="store_true")
 
+    emit_s7_spec = commands.add_parser(
+        "emit-stage0-stage1-spec",
+        help="emit a deterministic settlement-007 CAP-INC Stage-0->Stage-1 GD&T, R0 kinematic envelope & metrology JSON",
+    )
+    emit_s7_spec.add_argument("--repo-root", type=Path, default=DEFAULT_REPO_ROOT)
+    emit_s7_spec.add_argument("--counterfactual-csv", type=Path, default=None)
+    emit_s7_spec.add_argument("--skill-gaps-csv", type=Path, default=None)
+    emit_s7_spec.add_argument("--scenario", type=Path, default=None)
+    emit_s7_spec.add_argument("--contribution", type=Path, default=None)
+    emit_s7_spec.add_argument("--capability-roadmap", type=Path, default=None)
+    emit_s7_spec.add_argument("--settlement-006-audit", type=Path, default=None)
+    emit_s7_spec.add_argument("--profile", type=Path, default=None)
+    emit_s7_spec.add_argument("--readiness-check", type=Path, default=None)
+    emit_s7_spec.add_argument("--sweep-report", type=Path, default=None)
+    emit_s7_spec.add_argument("--out", type=Path, default=None)
+    emit_s7_spec.add_argument("--force", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command in CANONICAL_EMIT_COMMANDS and args.out is not None:
@@ -495,6 +514,19 @@ def main(argv=None):
                 contribution_v2_path=args.settlement_002_contribution,
                 spares_requests_path=args.spares_requests,
                 fleet_relief_path=args.fleet_relief,
+            )
+        elif args.command == "emit-stage0-stage1-spec":
+            result = build_stage0_stage1_envelope_spec(
+                repo_root=args.repo_root,
+                counterfactual_csv_path=args.counterfactual_csv,
+                skill_gaps_csv_path=args.skill_gaps_csv,
+                scenario_path=args.scenario,
+                contribution_path=args.contribution,
+                capability_roadmap_path=args.capability_roadmap,
+                settlement_006_audit_path=args.settlement_006_audit,
+                profile_path=args.profile,
+                readiness_check_path=args.readiness_check,
+                sweep_report_path=args.sweep_report,
             )
         else:
             raise TaskContractError(f"unknown command: {args.command}")

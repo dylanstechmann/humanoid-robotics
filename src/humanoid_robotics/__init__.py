@@ -63,6 +63,11 @@ from .settlement_multisite import (
     build_fleet_spares_ledger,
     build_settlement_multisite_contribution,
 )
+from .stage0_stage1_envelope_spec import (
+    STAGE0_STAGE1_ENVELOPE_SPEC_SCHEMA,
+    build_stage0_stage1_envelope_spec,
+    validate_stage0_stage1_envelope_spec,
+)
 from .storm_receipt import audit_storm_receipt
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
@@ -78,6 +83,7 @@ __all__ = [
     "SETTLEMENT_006_ACTIVE_DEPENDENCIES",
     "SETTLEMENT_006_AUDIT_SCHEMA",
     "SETTLEMENT_007_ACTIVE_DEPENDENCIES",
+    "STAGE0_STAGE1_ENVELOPE_SPEC_SCHEMA",
     "TARGETED_FLEET_RELIEF_SCHEMA",
     "TaskContractError",
     "allocate_multisite_robot_labor",
@@ -106,6 +112,7 @@ __all__ = [
     "build_settlement_contribution",
     "build_settlement_multisite_contribution",
     "build_settlement_operations_contribution",
+    "build_stage0_stage1_envelope_spec",
     "build_targeted_fleet_relief_and_orbital_closure",
     "canonical_json_bytes",
     "check_safe_output_path",
@@ -113,6 +120,7 @@ __all__ = [
     "validate_capability_roadmap",
     "validate_fleet_relief_analysis",
     "validate_settlement_006_audit",
+    "validate_stage0_stage1_envelope_spec",
     "validate_targeted_fleet_relief_and_orbital_closure",
     "write_canonical_json",
 ]
