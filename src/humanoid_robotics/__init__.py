@@ -54,6 +54,10 @@ from .settlement_006_audit import (
     build_settlement_006_audit,
     validate_settlement_006_audit,
 )
+from .settlement_007 import (
+    SETTLEMENT_007_ACTIVE_DEPENDENCIES,
+    build_settlement_007_contribution,
+)
 from .settlement_multisite import (
     allocate_multisite_robot_labor,
     build_fleet_spares_ledger,
@@ -73,6 +77,7 @@ __all__ = [
     "SETTLEMENT_005_ACTIVE_DEPENDENCIES",
     "SETTLEMENT_006_ACTIVE_DEPENDENCIES",
     "SETTLEMENT_006_AUDIT_SCHEMA",
+    "SETTLEMENT_007_ACTIVE_DEPENDENCIES",
     "TARGETED_FLEET_RELIEF_SCHEMA",
     "TaskContractError",
     "allocate_multisite_robot_labor",
@@ -97,6 +102,7 @@ __all__ = [
     "build_settlement_005_contribution",
     "build_settlement_006_audit",
     "build_settlement_006_contribution",
+    "build_settlement_007_contribution",
     "build_settlement_contribution",
     "build_settlement_multisite_contribution",
     "build_settlement_operations_contribution",
