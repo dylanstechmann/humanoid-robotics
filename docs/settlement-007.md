@@ -18,8 +18,9 @@ This document records the Phase 2 `settlement-007` deliverable implemented in
 `src/humanoid_robotics/settlement_007_contract.py` and canonical 9-site / 14-active-repo
 scenario `examples/settlement-007/scenario.json` (primary stationary-first tie-break
 policy `prefer_non_humanoid_stationary_first`, with `standard` retained for legacy
-comparison). Phase 4 Stage-0 to Stage-1 parametric GD&T and kinematic envelope
-specification is deferred until after Hub Phase 3 allocation.
+comparison). The companion Phase 4.3 Stage-0 to Stage-1 parametric GD&T, analytical `R0`
+kinematic envelope, and Stage-1 bench-fixture metrology specification is delivered in
+[docs/settlement-007-stage0-stage1-spec.md](settlement-007-stage0-stage1-spec.md).
 
 ## Upstream inputs, credits, and non-regression boundary
 
@@ -136,9 +137,12 @@ Exact parity with `settlement-004`, `settlement-005`, and `settlement-006`:
   `instrument_operation`, or biological/clinical intervention claim). Optional
   `virtual_cell_tool_hooks` are omitted because `humanoid-robotics` authors no
   virtual-cell models.
-- **Deferred Phase 4 work:** Stage-0 to Stage-1 parametric GD&T and kinematic envelope
-  specification will be added in Phase 4 after Hub Phase 3 completes, without modifying
-  the frozen Phase 2 `examples/settlement-007/operations-contribution.json` bytes.
+- **Completed Phase 4.3 work:** The Stage-0 to Stage-1 parametric GD&T, analytical `R0`
+  kinematic workstation envelope, and Stage-1 inert bench-fixture metrology specification
+  is delivered in
+  [docs/settlement-007-stage0-stage1-spec.md](settlement-007-stage0-stage1-spec.md)
+  (`examples/settlement-007/cap-inc-stage0-stage1-spec.json`) without modifying the
+  frozen Phase 2 `examples/settlement-007/operations-contribution.json` bytes.
 
 ## Pinned SHA-256 digests
 
