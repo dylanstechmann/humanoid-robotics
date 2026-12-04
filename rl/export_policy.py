@@ -91,8 +91,9 @@ OBS_LAYOUT: list[dict[str, Any]] = [
         "components": ["com_z", "com_vx", "com_vy", "com_vz"],
         "description": (
             "Whole-body COM height and linear velocity from mj_subtreeVel "
-            "(identical to mass-weighted sum of cvel_lin + cross(cvel_ang, "
-            "xipos - subtree_com[body_rootid]) over bodies 1..103)."
+            "(identical to mass-weighted average (sum divided by "
+            "model.body_subtreemass[1]) of cvel_lin + cross(cvel_ang, "
+            "xipos - subtree_com[1]) over bodies 1..103)."
         ),
     },
     {
@@ -653,7 +654,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--task",
-        type=str,
+        choices=("stand_balance", "track_reference_gait"),
         default="stand_balance",
         help="Task label when exporting from --sb3-model.",
     )
@@ -692,7 +693,9 @@ def main(argv: list[str] | None = None) -> int:
 
         sb3_model = PPO.load(str(args.sb3_model), device="cpu")
         if args.vecnorm is not None:
-            dummy = DummyVecEnv([lambda: AnthroEnv(task=args.task)])
+            dummy = DummyVecEnv(
+                [lambda: AnthroEnv(task=args.task, physics_xml_path=args.physics_xml)]
+            )
             vn = VecNormalize.load(str(args.vecnorm), dummy)
             obs_mean = vn.obs_rms.mean.astype(np.float32).tolist()
             obs_std = np.maximum(

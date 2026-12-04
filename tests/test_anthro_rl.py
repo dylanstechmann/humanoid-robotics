@@ -8,6 +8,8 @@ automatically whenever those packages are importable.
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import json
 import math
 from pathlib import Path
@@ -32,6 +34,7 @@ from rl.export_policy import (
     POLICY_SCHEMA,
     infer_policy_numpy,
     infer_policy_stdlib,
+    main as export_policy_main,
     validate_policy_dict,
 )
 from rl.reference_gait import (
@@ -261,6 +264,14 @@ class AnthroRLStdlibTests(unittest.TestCase):
             self.assertEqual(set(parsed["hand_postures"].keys()), set(HAND_POSTURE_NAMES))
             self.assertEqual(len(payload["clips"]["walk"]["qpos_frames"]), 8)
 
+    def test_export_policy_cli_validates_smoke_policy(self) -> None:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = export_policy_main(["--policy-json", str(SMOKE_POLICY_PATH)])
+        self.assertEqual(rc, 0)
+        self.assertIn("Validated", buf.getvalue())
+        self.assertIn("smoke_untrained", buf.getvalue())
+
     def test_zero_host_paths_and_pure_ascii(self) -> None:
         paths = [
             REPO_ROOT / "rl" / "__init__.py",
@@ -347,6 +358,78 @@ class AnthroRLMuJoCoEnvTests(unittest.TestCase):
                 self.assertTrue(math.isfinite(reward))
                 self.assertFalse(terminated)
             self.assertAlmostEqual(info["reward_terms"]["pelvis_z"], 0.9455, delta=0.01)
+        finally:
+            env.close()
+
+    def test_walk_reference_gait_kinematic_signs_and_floor_clearance(self) -> None:
+        rig = load_rig_manifest()
+        env = AnthroEnv(task="stand_balance")
+        try:
+            model = env.model
+            data = env.data
+
+            # Baseline standing reference positions (robot faces -Y, left=+X, up=+Z).
+            data.qpos[:] = build_standing_qpos(rig)
+            mujoco.mj_fwdPosition(model, data)
+            standing_pelvis_x = float(data.body("pelvis").xpos[0])
+            standing_head_y = float(data.body("head").xpos[1])
+
+            # Phase 0.0: right leg ahead (-Y), contralateral left shoulder ahead (-Y).
+            data.qpos[:] = sample_reference_qpos(rig, "walk", 0.0, hand_posture="open")
+            mujoco.mj_fwdPosition(model, data)
+            self.assertLess(
+                float(data.body("calcn_r").xpos[1]),
+                float(data.body("calcn_l").xpos[1]),
+                "Walk phase=0.0 must advance right foot ahead of left (-Y)",
+            )
+            self.assertLess(
+                float(data.body("humerus_l").xpos[1]),
+                float(data.body("humerus_r").xpos[1]),
+                "Walk phase=0.0 must counter-rotate left shoulder ahead of right (-Y)",
+            )
+            self.assertLess(
+                float(data.body("head").xpos[1]),
+                standing_head_y,
+                "Walk posture must incline slightly forward toward -Y",
+            )
+
+            # Phase 0.25: right mid-stance shifts pelvis toward right foot (-X).
+            data.qpos[:] = sample_reference_qpos(rig, "walk", 0.25, hand_posture="open")
+            mujoco.mj_fwdPosition(model, data)
+            self.assertLess(
+                float(data.body("pelvis").xpos[0]),
+                standing_pelvis_x,
+                "Walk phase=0.25 must shift pelvis over right stance foot (-X)",
+            )
+
+            # Floor clearance across 16 evenly spaced walk phases: no foot/toe below z=0.
+            for idx in range(16):
+                phase = idx / 16.0
+                data.qpos[:] = sample_reference_qpos(rig, "walk", phase, hand_posture="open")
+                mujoco.mj_fwdPosition(model, data)
+                min_z = min(
+                    float(data.body(bname).xpos[2])
+                    for bname in ("calcn_r", "calcn_l", "toes_r", "toes_l")
+                )
+                self.assertGreaterEqual(
+                    min_z,
+                    0.0,
+                    f"Walk phase={phase:.4f} dipped foot/toe below floor (z={min_z:.4f})",
+                )
+
+            # Work reach also inclines slightly forward (-Y) with non-negative foot/toe z.
+            for idx in range(8):
+                phase = idx / 8.0
+                data.qpos[:] = sample_reference_qpos(
+                    rig, "work_reach", phase, hand_posture="power_grasp"
+                )
+                mujoco.mj_fwdPosition(model, data)
+                self.assertLess(float(data.body("head").xpos[1]), standing_head_y)
+                min_z = min(
+                    float(data.body(bname).xpos[2])
+                    for bname in ("calcn_r", "calcn_l", "toes_r", "toes_l")
+                )
+                self.assertGreaterEqual(min_z, 0.0)
         finally:
             env.close()
 

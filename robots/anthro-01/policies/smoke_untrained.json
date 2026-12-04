@@ -75,7 +75,7 @@
         "com_vy",
         "com_vz"
       ],
-      "description": "Whole-body COM height and linear velocity from mj_subtreeVel (identical to mass-weighted sum of cvel_lin + cross(cvel_ang, xipos - subtree_com[body_rootid]) over bodies 1..103).",
+      "description": "Whole-body COM height and linear velocity from mj_subtreeVel (identical to mass-weighted average (sum divided by model.body_subtreemass[1]) of cvel_lin + cross(cvel_ang, xipos - subtree_com[1]) over bodies 1..103).",
       "length": 4,
       "name": "com_state",
       "offset": 1503,

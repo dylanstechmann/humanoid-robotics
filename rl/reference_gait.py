@@ -331,19 +331,21 @@ def _apply_walk_cycle(
     theta = 2.0 * math.pi * p_r
 
     # Pelvis vertical bob (double frequency: peaks in mid-stance p=0.25, 0.75),
-    # lateral shift over stance leg, anterior tilt, pelvic obliquity, axial yaw.
-    qpos[0] += 0.016 * math.sin(theta)
-    qpos[2] += -0.018 - 0.020 * math.cos(2.0 * theta)
-    pelvis_pitch = -0.035 + 0.014 * math.cos(2.0 * theta)  # forward lean (-X rot)
-    pelvis_roll = 0.030 * math.sin(theta)  # frontal obliquity
-    pelvis_yaw = -0.055 * math.cos(theta)  # right hip forward -> CW pelvis yaw
+    # lateral shift over stance leg (-X at p=0.25 right stance), anterior tilt
+    # (+X rot leans toward -Y), pelvic obliquity, and axial yaw (+Z advances
+    # right hip at -X toward -Y).
+    qpos[0] -= 0.016 * math.sin(theta)
+    qpos[2] += 0.006 - 0.014 * math.cos(2.0 * theta)
+    pelvis_pitch = 0.035 - 0.014 * math.cos(2.0 * theta)
+    pelvis_roll = 0.030 * math.sin(theta)
+    pelvis_yaw = 0.055 * math.cos(theta)
     qw, qx, qy, qz = _quat_from_euler_xyz(pelvis_pitch, pelvis_roll, pelvis_yaw)
     qpos[3], qpos[4], qpos[5], qpos[6] = qw, qx, qy, qz
 
-    # Counter-rotating torso to stabilize head/shoulders against pelvis yaw.
+    # Counter-rotating torso and lateral counter-bend to stabilize head/shoulders.
     _set_joint(qpos, joint_by_name, "flex_extension", -0.045 + 0.015 * math.cos(2.0 * theta))
-    _set_joint(qpos, joint_by_name, "lat_bending", -0.028 * math.sin(theta))
-    _set_joint(qpos, joint_by_name, "axial_rotation", 0.095 * math.cos(theta))
+    _set_joint(qpos, joint_by_name, "lat_bending", 0.028 * math.sin(theta))
+    _set_joint(qpos, joint_by_name, "axial_rotation", -0.095 * math.cos(theta))
 
     # Bilateral lower-limb gait curves (right phase = p_r, left phase = p_l).
     for side, p_leg in (("r", p_r), ("l", p_l)):
@@ -369,13 +371,14 @@ def _apply_walk_cycle(
         )
 
         # Normative ankle rocker: heel strike plantarflexion, mid-stance dorsiflexion,
-        # push-off plantarflexion, and swing clearance dorsiflexion.
+        # push-off plantarflexion (preserving trailing-toe clearance), and swing
+        # clearance dorsiflexion.
         ankle = (
-            0.012
-            - 0.095 * _periodic_bump(p_leg, 0.07, 6.0)
+            0.015
+            - 0.085 * _periodic_bump(p_leg, 0.07, 6.0)
             + 0.160 * _periodic_bump(p_leg, 0.42, 3.5)
-            - 0.265 * _periodic_bump(p_leg, 0.62, 6.0)
-            + 0.065 * _periodic_bump(p_leg, 0.85, 4.0)
+            - 0.180 * _periodic_bump(p_leg, 0.64, 6.0)
+            + 0.075 * _periodic_bump(p_leg, 0.85, 4.0)
         )
 
         # Toe dorsiflexion during terminal-stance push-off.
@@ -413,10 +416,10 @@ def _apply_work_reach(
     s1 = math.sin(theta)
     c1 = math.cos(theta)
 
-    # Stable athletic stance with slight forward inclination toward workbench.
-    qpos[2] -= 0.012 + 0.004 * (0.5 - 0.5 * c1)
+    # Stable athletic stance with slight forward inclination (+X rot -> -Y).
+    qpos[2] -= 0.008 + 0.004 * (0.5 - 0.5 * c1)
     qw, qx, qy, qz = _quat_from_euler_xyz(
-        roll_x=-0.035 - 0.010 * s1,
+        roll_x=0.035 + 0.010 * s1,
         pitch_y=0.010 * c1,
         yaw_z=0.025 * s1,
     )
