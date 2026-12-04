@@ -206,6 +206,32 @@ def _obj_triangle_quality(
     return n_degen, n_sliver, max_aspect
 
 
+def _obj_edge_topology(
+    verts: list[tuple[float, float, float]],
+    faces: list[tuple[int, int, int]],
+) -> tuple[int, int, float]:
+    """Return (n_boundary_edges, n_nonmanifold_edges, max_edge_len_m)."""
+    counts: dict[tuple[int, int], int] = {}
+    for a, b, c in faces:
+        for u, w in ((a, b), (b, c), (c, a)):
+            key = (u, w) if u < w else (w, u)
+            counts[key] = counts.get(key, 0) + 1
+    n_bdy = 0
+    n_nonman = 0
+    max_edge = 0.0
+    for (u, w), cnt in counts.items():
+        if cnt == 1:
+            n_bdy += 1
+        elif cnt > 2:
+            n_nonman += 1
+        ux, uy, uz = verts[u]
+        wx, wy, wz = verts[w]
+        dist = math.sqrt((wx - ux) ** 2 + (wy - uy) ** 2 + (wz - uz) ** 2)
+        if dist > max_edge:
+            max_edge = dist
+    return n_bdy, n_nonman, max_edge
+
+
 def _count_connected_components(n_verts: int, faces: list[tuple[int, int, int]]) -> int:
     parent = list(range(n_verts))
 
@@ -227,6 +253,33 @@ def _count_connected_components(n_verts: int, faces: list[tuple[int, int, int]])
         _union(a, b)
         _union(b, c)
     return len({_find(a) for a, _, _ in faces})
+
+
+def _max_component_faces(n_verts: int, faces: list[tuple[int, int, int]]) -> int:
+    parent = list(range(n_verts))
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    for a, b, c in faces:
+        _union(a, b)
+        _union(b, c)
+    comp_sizes: dict[int, int] = {}
+    for a, _, _ in faces:
+        r = _find(a)
+        comp_sizes[r] = comp_sizes.get(r, 0) + 1
+    return max(comp_sizes.values()) if comp_sizes else 0
 
 
 def _pure_python_fk(rig: dict, qpos: list[float]) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float, float]]]:
@@ -552,11 +605,26 @@ class AnthroModelStdlibTests(unittest.TestCase):
                 )
 
             if bname == "torso":
+                min_sternum = {"lod0": 650, "lod1": 350, "lod2": 200}
                 for lod_label, verts, faces in (("lod0", v0, f0), ("lod1", v1, f1), ("lod2", v2, f2)):
                     ext = _obj_extents(verts)
                     comps = _count_connected_components(len(verts), faces)
+                    self.assertEqual(
+                        comps, 37, f"torso {lod_label} expected 37 anatomical components, got {comps}"
+                    )
+                    n_bdy, n_nonman, max_edge = _obj_edge_topology(verts, faces)
+                    self.assertEqual(n_bdy, 0, f"torso {lod_label} has {n_bdy} boundary edges")
+                    self.assertEqual(n_nonman, 0, f"torso {lod_label} has {n_nonman} non-manifold edges")
+                    self.assertLessEqual(
+                        max_edge,
+                        0.040 + 1e-5,
+                        f"torso {lod_label} max_edge={max_edge * 1000.0:.2f} mm > 40.0 mm",
+                    )
+                    sternum_tris = _max_component_faces(len(verts), faces)
                     self.assertGreaterEqual(
-                        comps, 37, f"torso {lod_label} lost anatomical components: {comps} < 37"
+                        sternum_tris,
+                        min_sternum[lod_label],
+                        f"torso {lod_label} sternum+costal arch tris={sternum_tris} < {min_sternum[lod_label]}",
                     )
                     self.assertTrue(0.18 <= ext[0] <= 0.23, f"torso {lod_label} X extent {ext[0]:.4f}")
                     self.assertTrue(0.29 <= ext[1] <= 0.33, f"torso {lod_label} Y extent {ext[1]:.4f}")

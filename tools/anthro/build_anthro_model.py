@@ -116,20 +116,23 @@ SMALL_BONE_TOKENS = (
 
 # Decimation tiers:
 #   (lod_name, target_total_tris, small_floor, large_floor, hard_min_small,
-#    comp_struct_floor, comp_tiny_floor, min_aabb_retention, comp_target_retention)
+#    comp_struct_floor, comp_tiny_floor, min_aabb_retention, comp_target_retention, torso_floor)
 LOD_CONFIGS = (
-    ("lod0", 40000, 110, 150, 48, 56, 12, 0.85, 0.88),
-    ("lod1", 15000, 56, 72, 28, 32, 8, 0.80, 0.86),
-    ("lod2", 6800, 34, 44, 16, 18, 6, 0.65, 0.78),
+    ("lod0", 39000, 100, 135, 48, 56, 12, 0.85, 0.88, 3600),
+    ("lod1", 14500, 50, 86, 28, 30, 8, 0.80, 0.88, 1400),
+    ("lod2", 4600, 24, 32, 16, 12, 6, 0.65, 0.78, 1200),
 )
 
-MULTI_COMP_MAX_SHARE = 0.25
+MULTI_COMP_MAX_SHARE = 0.35
 TINY_COMP_FACE_THRESHOLD = 40
 WELD_DIGITS_VERTEX = 5
 MIN_TRI_AREA = 1e-14
 MAX_ASPECT_RATIO = 40.0
+SELECT_ASPECT_RATIO = 38.0
 MAX_SLIVER_FRACTION = 0.01
 MAX_AABB_OVERSHOOT_M = 0.002
+TORSO_MAX_EDGE_M = 0.040
+TORSO_MIN_STERNUM_TRIS = {"lod0": 650, "lod1": 350, "lod2": 200}
 
 # Exact 20 anatomical landmark sites spanning cervical/torso, bilateral
 # shoulders/elbows/wrists, bilateral thumb/index/pinky fingertips, and
@@ -543,6 +546,25 @@ def _tri_aspect_ratios(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray
     return aspect, area
 
 
+def _edge_topology_stats(verts: np.ndarray, faces: np.ndarray) -> tuple[int, int, float]:
+    """Return (n_boundary_edges, n_nonmanifold_edges, max_edge_len_m)."""
+    if len(faces) == 0:
+        return 0, 0, 0.0
+    edges = np.vstack(
+        [
+            np.sort(faces[:, [0, 1]], axis=1),
+            np.sort(faces[:, [1, 2]], axis=1),
+            np.sort(faces[:, [2, 0]], axis=1),
+        ]
+    )
+    uniq, counts = np.unique(edges, axis=0, return_counts=True)
+    n_bdy = int((counts == 1).sum())
+    n_nonman = int((counts > 2).sum())
+    v64 = verts.astype(np.float64)
+    lens = np.linalg.norm(v64[uniq[:, 1]] - v64[uniq[:, 0]], axis=1)
+    return n_bdy, n_nonman, float(lens.max())
+
+
 def _count_boundary_edges(faces: np.ndarray) -> int:
     if len(faces) == 0:
         return 0
@@ -762,59 +784,142 @@ def _mesh_surface_area(verts: np.ndarray, faces: np.ndarray) -> float:
 
 
 def _decimate_single_component(
-    verts: np.ndarray, faces: np.ndarray, target_count: int, min_ret: float
+    verts: np.ndarray,
+    faces: np.ndarray,
+    target_count: int,
+    min_ret: float,
+    max_edge_limit: float | None = None,
+    enforce_watertight: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
+    orig_bdy, orig_nonman, orig_max_edge = _edge_topology_stats(verts, faces)
+    is_orig_watertight = orig_bdy == 0 and orig_nonman == 0
+    keep_watertight = enforce_watertight and is_orig_watertight
+    edge_cap = (
+        max_edge_limit
+        if max_edge_limit is not None
+        else (max(orig_max_edge * 2.2, 0.045) if keep_watertight else None)
+    )
+
     if target_count >= len(faces):
-        return _flip_sliver_edges(verts, faces, aspect_limit=MAX_ASPECT_RATIO)
-    has_border = _count_boundary_edges(faces) > 0
+        out_v, out_f = _flip_sliver_edges(verts, faces, aspect_limit=MAX_ASPECT_RATIO)
+        if keep_watertight:
+            nb, nm, me = _edge_topology_stats(out_v, out_f)
+            if nb != 0 or nm != 0 or (edge_cap is not None and me > edge_cap):
+                return verts, faces
+        return out_v, out_f
+
+    has_border = orig_bdy > 0
     cmin = verts.min(axis=0).astype(np.float64)
     cmax = verts.max(axis=0).astype(np.float64)
     cext = np.maximum(cmax - cmin, 1e-9)
 
-    candidates = []
-    for agg in (5.0, 3.0, 7.0, 10.0):
-        vo_raw, fo_raw = fast_simplification.simplify(
-            verts,
-            faces,
-            target_count=max(4, target_count),
-            agg=agg,
-            preserve_border=has_border,
-        )
-        vo, fo = _clean_faces_and_compact(vo_raw, fo_raw)
-        if len(vo) < 3 or len(fo) < 1:
-            continue
-
-        # Also evaluate softly-clamped variant if QEM drifted past the original AABB.
-        variants = [(False, vo, fo)]
-        raw_ov = float(max((vo.max(axis=0) - cmax).max(), (cmin - vo.min(axis=0)).max()))
-        if raw_ov > 0.00095:
-            vc = np.clip(vo.astype(np.float64), cmin, cmax).astype(np.float32)
-            vc, fc = _clean_faces_and_compact(vc, fo)
-            if len(vc) >= 3 and len(fc) >= 1:
-                variants.append((True, vc, fc))
-
-        for was_clipped, vv, ff in variants:
-            vv, ff = _flip_sliver_edges(vv, ff, aspect_limit=MAX_ASPECT_RATIO)
-            asp, _ = _tri_aspect_ratios(vv, ff)
-            sliver_frac = float((asp > MAX_ASPECT_RATIO).mean())
-            overshoot = float(max((vv.max(axis=0) - cmax).max(), (cmin - vv.min(axis=0)).max()))
-            ret = float(((vv.max(axis=0) - vv.min(axis=0)) / cext).min())
-            ok_ov = overshoot <= 0.00095
-            ok_ret = ret >= min_ret
-            ok_sliv = sliver_frac <= MAX_SLIVER_FRACTION
-            candidates.append(
-                (not ok_ov, not ok_sliv, not ok_ret, was_clipped, sliver_frac, max(0.0, overshoot), vv, ff)
+    def _try_target(tgt: int) -> tuple[bool, tuple[np.ndarray, np.ndarray] | None, list]:
+        local_cands = []
+        if tgt >= len(faces):
+            return True, (verts, faces), local_cands
+        for agg in (5.0, 3.0, 7.0, 10.0):
+            vo_raw, fo_raw = fast_simplification.simplify(
+                verts,
+                faces,
+                target_count=max(4, tgt),
+                agg=agg,
+                preserve_border=has_border,
             )
-            if ok_ov and ok_sliv and ok_ret and not was_clipped:
-                return vv, ff
+            vo, fo = _clean_faces_and_compact(vo_raw, fo_raw)
+            if len(vo) < 3 or len(fo) < 1:
+                continue
 
-    if candidates:
-        candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4], x[5]))
-        return candidates[0][6], candidates[0][7]
+            variants = [(False, vo, fo)]
+            raw_ov = float(max((vo.max(axis=0) - cmax).max(), (cmin - vo.min(axis=0)).max()))
+            if raw_ov > 0.00095:
+                vc = np.clip(vo.astype(np.float64), cmin, cmax).astype(np.float32)
+                vc, fc = _clean_faces_and_compact(vc, fo)
+                if len(vc) >= 3 and len(fc) >= 1:
+                    variants.append((True, vc, fc))
+
+            for was_clipped, vv, ff in variants:
+                vv_f, ff_f = _flip_sliver_edges(vv, ff, aspect_limit=MAX_ASPECT_RATIO)
+                # Keep pre-flip if flipping broke watertightness or max_edge.
+                if keep_watertight:
+                    nb_f, nm_f, me_f = _edge_topology_stats(vv_f, ff_f)
+                    if nb_f == 0 and nm_f == 0 and (edge_cap is None or me_f <= edge_cap):
+                        vv, ff = vv_f, ff_f
+                else:
+                    vv, ff = vv_f, ff_f
+
+                # Evaluate on 5-decimal quantized coordinates matching OBJ serialization.
+                vv_q = np.round(vv.astype(np.float64), 5)
+                asp, _ = _tri_aspect_ratios(vv_q, ff)
+                sliver_frac = float((asp > SELECT_ASPECT_RATIO).mean())
+                overshoot = float(max((vv_q.max(axis=0) - cmax).max(), (cmin - vv_q.min(axis=0)).max()))
+                ret = float(((vv_q.max(axis=0) - vv_q.min(axis=0)) / cext).min())
+                ok_ov = overshoot <= 0.00095
+                ok_ret = ret >= min_ret
+                ok_sliv = sliver_frac <= MAX_SLIVER_FRACTION
+
+                ok_topo = True
+                if keep_watertight:
+                    nb, nm, me = _edge_topology_stats(vv_q, ff)
+                    ok_topo = (
+                        nb == 0
+                        and nm == 0
+                        and (edge_cap is None or me <= edge_cap)
+                        and len(_split_connected_components(vv, ff)) == 1
+                    )
+
+                local_cands.append(
+                    (
+                        not ok_topo,
+                        not ok_ov,
+                        not ok_sliv,
+                        not ok_ret,
+                        was_clipped,
+                        sliver_frac,
+                        max(0.0, overshoot),
+                        vv,
+                        ff,
+                    )
+                )
+                if ok_topo and ok_ov and ok_sliv and ok_ret and not was_clipped:
+                    return True, (vv, ff), local_cands
+        return False, None, local_cands
+
+    if keep_watertight:
+        # Ramp target_count deterministically upward until watertight + max_edge holds.
+        n_orig = len(faces)
+        ramp: list[int] = [target_count]
+        cur = target_count
+        while cur < n_orig:
+            nxt = min(n_orig, max(cur + 12, int(round(cur * 1.15))))
+            ramp.append(nxt)
+            cur = nxt
+        all_cands = []
+        for tgt in ramp:
+            ok, best, cands = _try_target(tgt)
+            if ok and best is not None:
+                return best
+            good_topo = [c for c in cands if not c[0] and not c[1] and not c[2]]
+            if good_topo:
+                good_topo.sort(key=lambda x: (x[3], x[4], x[5], x[6]))
+                return good_topo[0][7], good_topo[0][8]
+            all_cands.extend(cands)
+        if all_cands:
+            all_cands.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4], x[5], x[6]))
+            if not all_cands[0][0]:
+                return all_cands[0][7], all_cands[0][8]
+        return verts, faces
+
+    ok, best, cands = _try_target(target_count)
+    if ok and best is not None:
+        return best
+    if cands:
+        cands.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4], x[5], x[6]))
+        return cands[0][7], cands[0][8]
     return _flip_sliver_edges(verts, faces, aspect_limit=MAX_ASPECT_RATIO)
 
 
 def _decimate_body_mesh(
+    body_name: str,
     verts: np.ndarray,
     faces: np.ndarray,
     comps: list[tuple[np.ndarray, np.ndarray]],
@@ -841,9 +946,11 @@ def _decimate_body_mesh(
     )
     caps = [min(nc, max(fl, max_comp_tris)) for nc, fl in zip(orig_counts, floors)]
 
+    # Weight excess allocation by both surface area and topological triangle complexity
+    # so complex branching bones (like the 1,450-tri sternum+costal-arch) are never starved.
     targets = list(floors)
     remaining = max(0, eff_budget - sum(targets))
-    weights = [a ** 0.85 for a in areas]
+    weights = [(a ** 0.7) * (nc ** 0.5) for a, nc in zip(areas, orig_counts)]
     for _ in range(8):
         if remaining <= 0:
             break
@@ -867,11 +974,20 @@ def _decimate_body_mesh(
             break
         remaining = max(0, eff_budget - sum(targets))
 
+    is_torso = body_name == "torso"
+    edge_limit = TORSO_MAX_EDGE_M if is_torso else None
     out_vs: list[np.ndarray] = []
     out_fs: list[np.ndarray] = []
     offset = 0
     for (cv, cf), tc in zip(comps, targets):
-        dvo, dfo = _decimate_single_component(cv, cf, tc, comp_target_ret)
+        dvo, dfo = _decimate_single_component(
+            cv,
+            cf,
+            tc,
+            comp_target_ret,
+            max_edge_limit=edge_limit,
+            enforce_watertight=is_torso,
+        )
         out_vs.append(dvo)
         out_fs.append(dfo + offset)
         offset += len(dvo)
@@ -887,6 +1003,7 @@ def _allocate_lod_targets(
     large_floor: int,
     comp_struct_floor: int,
     comp_tiny_floor: int,
+    torso_floor: int,
 ) -> dict[str, int]:
     orig = {b: int(len(faces)) for b, (_, faces) in merged.items()}
     floors: dict[str, int] = {}
@@ -904,6 +1021,8 @@ def _allocate_lod_targets(
             else 0
         )
         base_floor = min(orig[b], small_floor if _is_small_bone(b) else large_floor)
+        if b == "torso":
+            base_floor = max(base_floor, torso_floor)
         floors[b] = min(orig[b], max(base_floor, mc_floor))
 
     remaining = max(0, target_total - sum(floors.values()))
@@ -982,6 +1101,7 @@ def build_visual_meshes(
         comp_tiny_floor,
         min_aabb_retention,
         comp_target_ret,
+        torso_floor,
     ) in LOD_CONFIGS:
         targets = _allocate_lod_targets(
             cleaned,
@@ -991,6 +1111,7 @@ def build_visual_meshes(
             large_floor,
             comp_struct_floor,
             comp_tiny_floor,
+            torso_floor,
         )
         lod_tris = 0
         for bname in sorted(cleaned):
@@ -998,6 +1119,7 @@ def build_visual_meshes(
             orig_faces = int(len(faces))
             comps = comps_by_body[bname]
             vo, fo = _decimate_body_mesh(
+                bname,
                 verts,
                 faces,
                 comps,
@@ -1007,8 +1129,10 @@ def build_visual_meshes(
                 comp_target_ret,
             )
 
-            # Flip shared obtuse diagonals on any remaining high-aspect slivers.
-            vo, fo = _flip_sliver_edges(vo, fo, aspect_limit=MAX_ASPECT_RATIO)
+            # Flip shared obtuse diagonals on non-torso bodies (torso components are
+            # already sliver-checked under watertight + max-edge guards inside _decimate_body_mesh).
+            if bname != "torso":
+                vo, fo = _flip_sliver_edges(vo, fo, aspect_limit=MAX_ASPECT_RATIO)
 
             if len(vo) < 3 or len(fo) < 1:
                 raise AssertionError(f"Degenerate decimated mesh for {bname} {lod_name}")
@@ -1023,8 +1147,10 @@ def build_visual_meshes(
                         f"Small bone {bname} {lod_name} collapsed to {len(fo)} < {req_min} tris"
                     )
 
-            # Enforce zero degenerate triangles and <= 1% high-aspect (> 40.0) triangles.
-            aspects, areas = _tri_aspect_ratios(vo, fo)
+            # Enforce zero degenerate triangles and <= 1% high-aspect (> 40.0) triangles
+            # on the exact 5-decimal quantized coordinates serialized to OBJ.
+            vo_q = np.round(vo.astype(np.float64), 5)
+            aspects, areas = _tri_aspect_ratios(vo_q, fo)
             n_degen = int((areas <= MIN_TRI_AREA).sum())
             if n_degen > 0:
                 raise AssertionError(f"Degenerate triangles on {bname} {lod_name}: {n_degen}")
@@ -1040,8 +1166,8 @@ def build_visual_meshes(
             omin, omax = orig_bounds[bname]
             overshoot = float(
                 max(
-                    (vo.max(axis=0).astype(np.float64) - omax).max(),
-                    (omin - vo.min(axis=0).astype(np.float64)).max(),
+                    (vo_q.max(axis=0) - omax).max(),
+                    (omin - vo_q.min(axis=0)).max(),
                 )
             )
             if overshoot > MAX_AABB_OVERSHOOT_M:
@@ -1051,7 +1177,7 @@ def build_visual_meshes(
                 )
 
             # Enforce per-axis AABB-extent retention against the original mesh.
-            new_ext = (vo.max(axis=0) - vo.min(axis=0)).astype(np.float64)
+            new_ext = vo_q.max(axis=0) - vo_q.min(axis=0)
             ratios = new_ext / np.maximum(orig_extents[bname], 1e-9)
             min_ratio = float(ratios.min())
             if min_ratio < min_aabb_retention:
@@ -1061,10 +1187,30 @@ def build_visual_meshes(
                     f"(orig={orig_extents[bname].tolist()}, new={new_ext.tolist()})"
                 )
 
-            # Verify connected-component retention for multi-component bodies (e.g. torso).
+            # Verify connected-component retention and watertightness on torso.
             if len(comps) > 1:
                 out_comps = _split_connected_components(vo, fo)
-                if len(out_comps) < len(comps):
+                if bname == "torso":
+                    if len(out_comps) != 37:
+                        raise AssertionError(
+                            f"torso {lod_name} expected exactly 37 anatomical components, got {len(out_comps)}"
+                        )
+                    nb, nm, me = _edge_topology_stats(vo_q, fo)
+                    if nb != 0 or nm != 0:
+                        raise AssertionError(
+                            f"torso {lod_name} topology torn: bdy={nb}, nonman={nm}"
+                        )
+                    if me > TORSO_MAX_EDGE_M:
+                        raise AssertionError(
+                            f"torso {lod_name} bridging shard detected: max_edge={me * 1000.0:.2f} mm > {TORSO_MAX_EDGE_M * 1000.0:.1f} mm"
+                        )
+                    sternum_tris = max(len(cf) for _, cf in out_comps)
+                    req_st = TORSO_MIN_STERNUM_TRIS[lod_name]
+                    if sternum_tris < req_st:
+                        raise AssertionError(
+                            f"torso {lod_name} sternum+costal arch starved: {sternum_tris} < {req_st} tris"
+                        )
+                elif len(out_comps) < len(comps):
                     raise AssertionError(
                         f"Component loss on {bname} {lod_name}: "
                         f"{len(out_comps)} < {len(comps)} connected components"
