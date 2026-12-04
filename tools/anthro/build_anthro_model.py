@@ -116,15 +116,20 @@ SMALL_BONE_TOKENS = (
 
 # Decimation tiers:
 #   (lod_name, target_total_tris, small_floor, large_floor, hard_min_small,
-#    comp_struct_floor, comp_tiny_floor, min_aabb_retention)
+#    comp_struct_floor, comp_tiny_floor, min_aabb_retention, comp_target_retention)
 LOD_CONFIGS = (
-    ("lod0", 40000, 110, 150, 48, 48, 12, 0.85),
-    ("lod1", 15000, 56, 72, 28, 24, 8, 0.80),
-    ("lod2", 6800, 34, 44, 16, 14, 6, 0.65),
+    ("lod0", 40000, 110, 150, 48, 56, 12, 0.85, 0.88),
+    ("lod1", 15000, 56, 72, 28, 32, 8, 0.80, 0.86),
+    ("lod2", 6800, 34, 44, 16, 18, 6, 0.65, 0.78),
 )
 
 MULTI_COMP_MAX_SHARE = 0.25
 TINY_COMP_FACE_THRESHOLD = 40
+WELD_DIGITS_VERTEX = 5
+MIN_TRI_AREA = 1e-14
+MAX_ASPECT_RATIO = 40.0
+MAX_SLIVER_FRACTION = 0.01
+MAX_AABB_OVERSHOOT_M = 0.002
 
 # Exact 20 anatomical landmark sites spanning cervical/torso, bilateral
 # shoulders/elbows/wrists, bilateral thumb/index/pinky fingertips, and
@@ -523,6 +528,192 @@ def _extract_body_local_meshes(
     return merged, float(z_concat.min()), float(z_concat.max())
 
 
+def _tri_aspect_ratios(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return (aspect_ratios, areas) where aspect = longest_edge^2 / (2 * area)."""
+    v0 = verts[faces[:, 0]].astype(np.float64)
+    v1 = verts[faces[:, 1]].astype(np.float64)
+    v2 = verts[faces[:, 2]].astype(np.float64)
+    e0 = np.linalg.norm(v1 - v0, axis=1)
+    e1 = np.linalg.norm(v2 - v1, axis=1)
+    e2 = np.linalg.norm(v0 - v2, axis=1)
+    longest = np.maximum(e0, np.maximum(e1, e2))
+    area = 0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        aspect = np.where(area > 1e-18, (longest * longest) / (2.0 * area), np.inf)
+    return aspect, area
+
+
+def _count_boundary_edges(faces: np.ndarray) -> int:
+    if len(faces) == 0:
+        return 0
+    edges = np.vstack(
+        [
+            np.sort(faces[:, [0, 1]], axis=1),
+            np.sort(faces[:, [1, 2]], axis=1),
+            np.sort(faces[:, [2, 0]], axis=1),
+        ]
+    )
+    _, counts = np.unique(edges, axis=0, return_counts=True)
+    return int((counts == 1).sum())
+
+
+def _clean_faces_and_compact(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Strip degenerate/duplicate faces and compact unreferenced vertices deterministically."""
+    v = np.asarray(verts, dtype=np.float64)
+    f = np.asarray(faces, dtype=np.int32)
+    valid = (f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])
+    f = f[valid]
+    if len(f) == 0:
+        return v.astype(np.float32), f
+    _, areas = _tri_aspect_ratios(v, f)
+    f = f[areas > MIN_TRI_AREA]
+    if len(f) == 0:
+        return v.astype(np.float32), f
+    keys = np.sort(f, axis=1)
+    _, first_idx = np.unique(keys, axis=0, return_index=True)
+    f = f[np.sort(first_idx)]
+    uniq_v, inv = np.unique(f, return_inverse=True)
+    return v[uniq_v].astype(np.float32), inv.reshape(-1, 3).astype(np.int32)
+
+
+def _weld_and_clean_mesh(
+    verts: np.ndarray, faces: np.ndarray, digits_vertex: int = WELD_DIGITS_VERTEX
+) -> tuple[np.ndarray, np.ndarray]:
+    """Weld seam vertices at ~1e-5 m tolerance and remove degenerate/duplicate faces."""
+    tm = trimesh.Trimesh(
+        vertices=verts.astype(np.float64),
+        faces=faces.astype(np.int64),
+        process=False,
+    )
+    tm.merge_vertices(digits_vertex=digits_vertex)
+    return _clean_faces_and_compact(np.asarray(tm.vertices), np.asarray(tm.faces))
+
+
+def _strip_non_watertight_emblem_scraps(
+    body_name: str, comps: list[tuple[np.ndarray, np.ndarray]]
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Strip decorative open-boundary chest emblem and cap scraps from torso.
+
+    Upstream myo_sim thorax.stl embeds a non-watertight 3D MyoSuite logo badge
+    and 10 detached flat open letter-cap plates in front of the complete,
+    watertight anatomical sternum and costal arch. Keep only the 37 watertight
+    anatomical bones whenever they retain the full torso AABB within 0.5 mm.
+    """
+    if body_name != "torso" or len(comps) <= 1:
+        return comps
+    wt_comps = [(cv, cf) for cv, cf in comps if _count_boundary_edges(cf) == 0]
+    if not wt_comps:
+        return comps
+    all_v = np.vstack([cv for cv, _ in comps])
+    wt_v = np.vstack([cv for cv, _ in wt_comps])
+    aabb_diff = max(
+        float(np.abs(all_v.min(axis=0) - wt_v.min(axis=0)).max()),
+        float(np.abs(all_v.max(axis=0) - wt_v.max(axis=0)).max()),
+    )
+    if aabb_diff < 5e-4:
+        return wt_comps
+    return comps
+
+
+def _flip_sliver_edges(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    aspect_limit: float = MAX_ASPECT_RATIO,
+    max_passes: int = 5,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Deterministically flip shared longest edges of high-aspect sliver quads.
+
+    Preserves vertex positions, vertex/face counts, manifoldness, and face
+    winding while replacing obtuse diagonals with shorter cross-diagonals.
+    """
+    v = verts.astype(np.float64)
+    f = faces.copy().astype(np.int32)
+
+    def _tri_asp(a: int, b: int, c: int) -> float:
+        e0 = float(np.linalg.norm(v[b] - v[a]))
+        e1 = float(np.linalg.norm(v[c] - v[b]))
+        e2 = float(np.linalg.norm(v[a] - v[c]))
+        longest = max(e0, e1, e2)
+        area = 0.5 * float(np.linalg.norm(np.cross(v[b] - v[a], v[c] - v[a])))
+        return (longest * longest) / (2.0 * area) if area > 1e-18 else float("inf")
+
+    for _ in range(max_passes):
+        asp, _ = _tri_aspect_ratios(v, f)
+        if float(asp.max()) <= aspect_limit:
+            break
+
+        edge_map: dict[tuple[int, int], list[tuple[int, int, int, int]]] = {}
+        for fi, (a, b, c) in enumerate(f):
+            ia, ib, ic = int(a), int(b), int(c)
+            for u, w, opp in ((ia, ib, ic), (ib, ic, ia), (ic, ia, ib)):
+                key = (u, w) if u < w else (w, u)
+                edge_map.setdefault(key, []).append((fi, u, w, opp))
+
+        existing_edges = set(edge_map.keys())
+        used_faces: set[int] = set()
+        flipped_any = False
+
+        # Deterministic descending sort by aspect ratio, tie-broken by face index.
+        order = sorted(range(len(f)), key=lambda idx: (-float(asp[idx]), idx))
+        for fi in order:
+            if float(asp[fi]) <= aspect_limit:
+                break
+            if fi in used_faces:
+                continue
+            a, b, c = int(f[fi, 0]), int(f[fi, 1]), int(f[fi, 2])
+            tri_edges = ((a, b, c), (b, c, a), (c, a, b))
+            lens = [float(np.linalg.norm(v[u] - v[w])) for u, w, _ in tri_edges]
+            u, w, p = tri_edges[int(np.argmax(lens))]
+            key = (u, w) if u < w else (w, u)
+            adj = edge_map.get(key, [])
+            if len(adj) != 2:
+                continue
+            other = adj[1] if adj[0][0] == fi else adj[0]
+            fj, u2, w2, q = other
+            if fj in used_faces or p == q:
+                continue
+            new_key = (p, q) if p < q else (q, p)
+            if new_key in existing_edges:
+                continue
+
+            if (u2, w2) == (w, u):
+                t1 = (p, u, q)
+                t2 = (q, w, p)
+            else:
+                t1 = (p, q, u)
+                t2 = (q, p, w)
+
+            n_old1 = np.cross(v[w] - v[u], v[p] - v[u])
+            n_old2 = np.cross(v[w2] - v[u2], v[q] - v[u2])
+            n_ref = (
+                n_old1 / (float(np.linalg.norm(n_old1)) + 1e-18)
+                + n_old2 / (float(np.linalg.norm(n_old2)) + 1e-18)
+            )
+            n_new1 = np.cross(v[t1[1]] - v[t1[0]], v[t1[2]] - v[t1[0]])
+            n_new2 = np.cross(v[t2[1]] - v[t2[0]], v[t2[2]] - v[t2[0]])
+            len1 = float(np.linalg.norm(n_new1))
+            len2 = float(np.linalg.norm(n_new2))
+            if len1 < 1e-14 or len2 < 1e-14:
+                continue
+            if float(np.dot(n_new1 / len1, n_ref)) <= 0.1 or float(np.dot(n_new2 / len2, n_ref)) <= 0.1:
+                continue
+
+            old_max = max(float(asp[fi]), float(asp[fj]))
+            new_max = max(_tri_asp(*t1), _tri_asp(*t2))
+            if new_max < old_max * 0.9:
+                f[fi] = t1
+                f[fj] = t2
+                used_faces.add(fi)
+                used_faces.add(fj)
+                existing_edges.add(new_key)
+                flipped_any = True
+
+        if not flipped_any:
+            break
+
+    return v.astype(np.float32), f
+
+
 def _split_connected_components(
     verts: np.ndarray, faces: np.ndarray
 ) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -571,21 +762,56 @@ def _mesh_surface_area(verts: np.ndarray, faces: np.ndarray) -> float:
 
 
 def _decimate_single_component(
-    verts: np.ndarray, faces: np.ndarray, target_count: int
+    verts: np.ndarray, faces: np.ndarray, target_count: int, min_ret: float
 ) -> tuple[np.ndarray, np.ndarray]:
     if target_count >= len(faces):
-        return verts, faces
-    vo, fo = fast_simplification.simplify(
-        verts,
-        faces,
-        target_count=max(4, target_count),
-        preserve_border=False,
-    )
-    vo = np.asarray(vo, dtype=np.float32)
-    fo = np.asarray(fo, dtype=np.int32)
-    if len(vo) < 3 or len(fo) < 1:
-        return verts, faces
-    return vo, fo
+        return _flip_sliver_edges(verts, faces, aspect_limit=MAX_ASPECT_RATIO)
+    has_border = _count_boundary_edges(faces) > 0
+    cmin = verts.min(axis=0).astype(np.float64)
+    cmax = verts.max(axis=0).astype(np.float64)
+    cext = np.maximum(cmax - cmin, 1e-9)
+
+    candidates = []
+    for agg in (5.0, 3.0, 7.0, 10.0):
+        vo_raw, fo_raw = fast_simplification.simplify(
+            verts,
+            faces,
+            target_count=max(4, target_count),
+            agg=agg,
+            preserve_border=has_border,
+        )
+        vo, fo = _clean_faces_and_compact(vo_raw, fo_raw)
+        if len(vo) < 3 or len(fo) < 1:
+            continue
+
+        # Also evaluate softly-clamped variant if QEM drifted past the original AABB.
+        variants = [(False, vo, fo)]
+        raw_ov = float(max((vo.max(axis=0) - cmax).max(), (cmin - vo.min(axis=0)).max()))
+        if raw_ov > 0.00095:
+            vc = np.clip(vo.astype(np.float64), cmin, cmax).astype(np.float32)
+            vc, fc = _clean_faces_and_compact(vc, fo)
+            if len(vc) >= 3 and len(fc) >= 1:
+                variants.append((True, vc, fc))
+
+        for was_clipped, vv, ff in variants:
+            vv, ff = _flip_sliver_edges(vv, ff, aspect_limit=MAX_ASPECT_RATIO)
+            asp, _ = _tri_aspect_ratios(vv, ff)
+            sliver_frac = float((asp > MAX_ASPECT_RATIO).mean())
+            overshoot = float(max((vv.max(axis=0) - cmax).max(), (cmin - vv.min(axis=0)).max()))
+            ret = float(((vv.max(axis=0) - vv.min(axis=0)) / cext).min())
+            ok_ov = overshoot <= 0.00095
+            ok_ret = ret >= min_ret
+            ok_sliv = sliver_frac <= MAX_SLIVER_FRACTION
+            candidates.append(
+                (not ok_ov, not ok_sliv, not ok_ret, was_clipped, sliver_frac, max(0.0, overshoot), vv, ff)
+            )
+            if ok_ov and ok_sliv and ok_ret and not was_clipped:
+                return vv, ff
+
+    if candidates:
+        candidates.sort(key=lambda x: (x[0], x[1], x[2], x[3], x[4], x[5]))
+        return candidates[0][6], candidates[0][7]
+    return _flip_sliver_edges(verts, faces, aspect_limit=MAX_ASPECT_RATIO)
 
 
 def _decimate_body_mesh(
@@ -595,10 +821,11 @@ def _decimate_body_mesh(
     body_target: int,
     comp_struct_floor: int,
     comp_tiny_floor: int,
+    comp_target_ret: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Decimate a body mesh, preserving every anatomical connected component."""
     if len(comps) == 1:
-        return _decimate_single_component(verts, faces, body_target)
+        return _decimate_single_component(verts, faces, body_target, comp_target_ret)
 
     n_comps = len(comps)
     orig_counts = [int(len(cf)) for _, cf in comps]
@@ -609,9 +836,6 @@ def _decimate_body_mesh(
     ]
     eff_budget = max(body_target, sum(floors))
 
-    # Allocate excess budget proportional to surface area and cap any single
-    # component's share when a body has >= 4 components so dense open-boundary
-    # plates (such as the torso sternum emblem) cannot starve ribs or vertebrae.
     max_comp_tris = (
         int(round(eff_budget * MULTI_COMP_MAX_SHARE)) if n_comps >= 4 else eff_budget
     )
@@ -647,7 +871,7 @@ def _decimate_body_mesh(
     out_fs: list[np.ndarray] = []
     offset = 0
     for (cv, cf), tc in zip(comps, targets):
-        dvo, dfo = _decimate_single_component(cv, cf, tc)
+        dvo, dfo = _decimate_single_component(cv, cf, tc, comp_target_ret)
         out_vs.append(dvo)
         out_fs.append(dfo + offset)
         offset += len(dvo)
@@ -703,20 +927,49 @@ def _encode_obj(body_name: str, lod_name: str, verts: np.ndarray, faces: np.ndar
 
 def build_visual_meshes(
     ref_model: mujoco.MjModel,
-) -> tuple[dict[str, str], dict[str, dict[str, int]], dict[str, int], float, float]:
+) -> tuple[
+    dict[str, str],
+    dict[str, dict[str, int]],
+    dict[str, dict[str, list[float]]],
+    dict[str, int],
+    float,
+    float,
+]:
     """Build deterministic body-local LOD0/LOD1/LOD2 OBJ files for all visual bodies."""
-    merged, z_min, z_max = _extract_body_local_meshes(ref_model)
-    comps_by_body = {
-        bname: _split_connected_components(verts, faces)
-        for bname, (verts, faces) in merged.items()
-    }
-    orig_extents = {
-        bname: (verts.max(axis=0) - verts.min(axis=0)).astype(np.float64)
-        for bname, (verts, _) in merged.items()
-    }
+    merged_raw, z_min, z_max = _extract_body_local_meshes(ref_model)
+
+    orig_bounds: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    orig_aabb_manifest: dict[str, dict[str, list[float]]] = {}
+    orig_extents: dict[str, np.ndarray] = {}
+    cleaned: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    comps_by_body: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
+
+    for bname in sorted(merged_raw):
+        rv, rf = merged_raw[bname]
+        omin = rv.min(axis=0).astype(np.float64)
+        omax = rv.max(axis=0).astype(np.float64)
+        orig_bounds[bname] = (omin, omax)
+        orig_extents[bname] = omax - omin
+        orig_aabb_manifest[bname] = {
+            "max": _round_vec(omax, 6),
+            "min": _round_vec(omin, 6),
+        }
+
+        vw, fw = _weld_and_clean_mesh(rv, rf, digits_vertex=WELD_DIGITS_VERTEX)
+        comps = _split_connected_components(vw, fw)
+        comps = _strip_non_watertight_emblem_scraps(bname, comps)
+        vs: list[np.ndarray] = []
+        fs: list[np.ndarray] = []
+        offset = 0
+        for cv, cf in comps:
+            vs.append(cv)
+            fs.append(cf + offset)
+            offset += len(cv)
+        cleaned[bname] = (np.vstack(vs).astype(np.float32), np.vstack(fs).astype(np.int32))
+        comps_by_body[bname] = comps
 
     obj_files: dict[str, str] = {}
-    body_lod_tris: dict[str, dict[str, int]] = {b: {} for b in merged}
+    body_lod_tris: dict[str, dict[str, int]] = {b: {} for b in cleaned}
     lod_totals: dict[str, int] = {}
 
     for (
@@ -728,9 +981,10 @@ def build_visual_meshes(
         comp_struct_floor,
         comp_tiny_floor,
         min_aabb_retention,
+        comp_target_ret,
     ) in LOD_CONFIGS:
         targets = _allocate_lod_targets(
-            merged,
+            cleaned,
             comps_by_body,
             target_total,
             small_floor,
@@ -739,8 +993,8 @@ def build_visual_meshes(
             comp_tiny_floor,
         )
         lod_tris = 0
-        for bname in sorted(merged):
-            verts, faces = merged[bname]
+        for bname in sorted(cleaned):
+            verts, faces = cleaned[bname]
             orig_faces = int(len(faces))
             comps = comps_by_body[bname]
             vo, fo = _decimate_body_mesh(
@@ -750,7 +1004,11 @@ def build_visual_meshes(
                 targets[bname],
                 comp_struct_floor,
                 comp_tiny_floor,
+                comp_target_ret,
             )
+
+            # Flip shared obtuse diagonals on any remaining high-aspect slivers.
+            vo, fo = _flip_sliver_edges(vo, fo, aspect_limit=MAX_ASPECT_RATIO)
 
             if len(vo) < 3 or len(fo) < 1:
                 raise AssertionError(f"Degenerate decimated mesh for {bname} {lod_name}")
@@ -764,6 +1022,33 @@ def build_visual_meshes(
                     raise AssertionError(
                         f"Small bone {bname} {lod_name} collapsed to {len(fo)} < {req_min} tris"
                     )
+
+            # Enforce zero degenerate triangles and <= 1% high-aspect (> 40.0) triangles.
+            aspects, areas = _tri_aspect_ratios(vo, fo)
+            n_degen = int((areas <= MIN_TRI_AREA).sum())
+            if n_degen > 0:
+                raise AssertionError(f"Degenerate triangles on {bname} {lod_name}: {n_degen}")
+            sliver_frac = float((aspects > MAX_ASPECT_RATIO).mean())
+            if sliver_frac > MAX_SLIVER_FRACTION:
+                raise AssertionError(
+                    f"High-aspect sliver fraction on {bname} {lod_name}: "
+                    f"{100.0 * sliver_frac:.2f}% > {100.0 * MAX_SLIVER_FRACTION:.2f}% "
+                    f"(max_aspect={float(aspects.max()):.1f})"
+                )
+
+            # Enforce original AABB containment within 2.0 mm on every axis.
+            omin, omax = orig_bounds[bname]
+            overshoot = float(
+                max(
+                    (vo.max(axis=0).astype(np.float64) - omax).max(),
+                    (omin - vo.min(axis=0).astype(np.float64)).max(),
+                )
+            )
+            if overshoot > MAX_AABB_OVERSHOOT_M:
+                raise AssertionError(
+                    f"AABB overshoot on {bname} {lod_name}: "
+                    f"{overshoot * 1000.0:.3f} mm > {MAX_AABB_OVERSHOOT_M * 1000.0:.1f} mm"
+                )
 
             # Enforce per-axis AABB-extent retention against the original mesh.
             new_ext = (vo.max(axis=0) - vo.min(axis=0)).astype(np.float64)
@@ -798,7 +1083,7 @@ def build_visual_meshes(
             lod_tris += int(len(fo))
         lod_totals[lod_name] = lod_tris
 
-    return obj_files, body_lod_tris, lod_totals, z_min, z_max
+    return obj_files, body_lod_tris, orig_aabb_manifest, lod_totals, z_min, z_max
 
 
 def _load_myosim_standing_posture(model: mujoco.MjModel) -> dict[str, object]:
@@ -1031,6 +1316,7 @@ def build_rig_manifest(
     spec: mujoco.MjSpec,
     model: mujoco.MjModel,
     body_lod_tris: dict[str, dict[str, int]],
+    orig_aabb_manifest: dict[str, dict[str, list[float]]],
     z_min: float,
     z_max: float,
 ) -> dict[str, object]:
@@ -1053,6 +1339,7 @@ def build_rig_manifest(
                     "lod1": f"meshes/{bname}_lod1.obj",
                     "lod2": f"meshes/{bname}_lod2.obj",
                     "lod_tris": dict(body_lod_tris[bname]),
+                    "orig_aabb": dict(orig_aabb_manifest[bname]),
                     "pos": [0.0, 0.0, 0.0],
                     "quat": [1.0, 0.0, 0.0, 0.0],
                 }
@@ -1251,8 +1538,12 @@ def emit_all(out_dir: Path) -> dict[str, object]:
     """Build and write all deterministic Anthro-01 model assets into out_dir."""
     spec, ref_model = _compile_reference_model()
     physics_xml, compiled_model = build_physics_xml(spec, ref_model)
-    obj_files, body_lod_tris, lod_totals, z_min, z_max = build_visual_meshes(ref_model)
-    rig_manifest = build_rig_manifest(spec, compiled_model, body_lod_tris, z_min, z_max)
+    obj_files, body_lod_tris, orig_aabb_manifest, lod_totals, z_min, z_max = build_visual_meshes(
+        ref_model
+    )
+    rig_manifest = build_rig_manifest(
+        spec, compiled_model, body_lod_tris, orig_aabb_manifest, z_min, z_max
+    )
 
     rig_json = json.dumps(
         rig_manifest,
