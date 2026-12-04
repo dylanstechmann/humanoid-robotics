@@ -1,0 +1,436 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "mujoco==4.1.0",
+#   "gymnasium>=1.0,<2",
+#   "numpy>=2.0,<3",
+# ]
+# ///
+"""Gymnasium RL environment for Anthro-01 on ``anthro01_physics.xml``.
+
+Supports two tasks over the 416 Hill-type musculotendon actuators:
+
+- ``stand_balance``: upright standing posture and COM-over-support balance
+- ``track_reference_gait``: periodic normative gait tracking backed by
+  ``rl/reference_gait.py``
+
+Uses MuJoCo 4.1.0 named access (``data.body(...)``, ``data.sensor(...)``) and
+declarative foot touch sensors (``r_foot``, ``r_toes``, ``l_foot``, ``l_toes``).
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import sys
+from typing import Any
+
+import gymnasium as gym
+from gymnasium import spaces
+import mujoco
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from rl.export_policy import (  # noqa: E402
+    ACTION_DIM,
+    CONTACT_THRESHOLD_N,
+    DEFAULT_PHYSICS_XML_PATH,
+    OBS_DIM,
+    OBS_LAYOUT,
+)
+from rl.reference_gait import (  # noqa: E402
+    DEFAULT_RIG_MANIFEST_PATH,
+    apply_equality_couplings,
+    build_standing_qpos,
+    load_rig_manifest,
+    sample_reference_qpos,
+)
+
+SUPPORTED_TASKS: tuple[str, ...] = ("stand_balance", "track_reference_gait")
+OBS_BOUND = 1e6
+COLLAPSE_PELVIS_Z = 0.45
+
+
+class AnthroEnv(gym.Env):
+    """Whole-body musculoskeletal Gymnasium environment for Anthro-01."""
+
+    metadata = {"render_modes": []}
+
+    def __init__(
+        self,
+        task: str = "stand_balance",
+        *,
+        frame_skip: int = 5,
+        max_episode_steps: int = 500,
+        pelvis_weld_stand: bool = False,
+        effort_weight: float = 0.05,
+        gait_period_s: float = 1.2,
+        reset_noise_scale: float = 0.005,
+        physics_xml_path: Path | str | None = None,
+        rig_manifest_path: Path | str | None = None,
+    ) -> None:
+        super().__init__()
+        if task not in SUPPORTED_TASKS:
+            valid = ", ".join(SUPPORTED_TASKS)
+            raise ValueError(f"Unsupported task {task!r}; expected one of: {valid}")
+        if frame_skip < 1:
+            raise ValueError("frame_skip must be >= 1")
+        if max_episode_steps < 1:
+            raise ValueError("max_episode_steps must be >= 1")
+
+        self.task = task
+        self.frame_skip = int(frame_skip)
+        self.max_episode_steps = int(max_episode_steps)
+        self.pelvis_weld_stand = bool(pelvis_weld_stand)
+        self.effort_weight = float(effort_weight)
+        self.gait_period_s = float(gait_period_s)
+        self.reset_noise_scale = float(reset_noise_scale)
+        self.obs_layout = OBS_LAYOUT
+
+        self.physics_xml_path = (
+            Path(physics_xml_path)
+            if physics_xml_path is not None
+            else DEFAULT_PHYSICS_XML_PATH
+        )
+        self.rig_manifest = load_rig_manifest(
+            rig_manifest_path if rig_manifest_path is not None else DEFAULT_RIG_MANIFEST_PATH
+        )
+        self._standing_qpos = np.asarray(
+            build_standing_qpos(self.rig_manifest), dtype=np.float64
+        )
+        self._driven_qpos_indices = {
+            int(eq["driven_qposadr"])
+            for eq in self.rig_manifest["equality_couplings"]
+            if eq.get("active", True)
+        }
+        self._independent_joint_meta = [
+            j
+            for j in self.rig_manifest["joints"]
+            if j["type"] != "free" and int(j["qposadr"]) not in self._driven_qpos_indices
+        ]
+
+        self.model = self._build_model()
+        self.data = mujoco.MjData(self.model)
+
+        if self.model.nq != 129 or self.model.nv != 128 or self.model.nu != ACTION_DIM:
+            raise ValueError(
+                f"Unexpected Anthro-01 dimensions: nq={self.model.nq}, "
+                f"nv={self.model.nv}, nu={self.model.nu}"
+            )
+
+        self.dt_ctrl = float(self.model.opt.timestep) * self.frame_skip
+
+        self.observation_space = spaces.Box(
+            low=-OBS_BOUND,
+            high=OBS_BOUND,
+            shape=(OBS_DIM,),
+            dtype=np.float32,
+        )
+        self.action_space = spaces.Box(
+            low=0.0,
+            high=1.0,
+            shape=(ACTION_DIM,),
+            dtype=np.float32,
+        )
+
+        self._step_count = 0
+        self._phase_offset = 0.0
+        self._phase = 0.0
+
+    def _build_model(self) -> mujoco.MjModel:
+        if not self.pelvis_weld_stand:
+            return mujoco.MjModel.from_xml_path(str(self.physics_xml_path))
+
+        # Load mutable MjSpec and weld pelvis to world at the standing pose.
+        spec = mujoco.MjSpec.from_file(str(self.physics_xml_path))
+        base_model = spec.compile()
+        base_data = mujoco.MjData(base_model)
+        base_data.qpos[:] = self._standing_qpos
+        mujoco.mj_fwdPosition(base_model, base_data)
+        pelvis_pos = base_data.body("pelvis").xpos.copy()
+        pelvis_quat = base_data.body("pelvis").xquat.copy()
+
+        eq = spec.add_equality()
+        eq.name = "pelvis_weld_stand"
+        eq.type = mujoco.mjtEq.mjEQ_WELD
+        eq.objtype = mujoco.mjtObj.mjOBJ_BODY
+        eq.name1 = "world"
+        eq.name2 = "pelvis"
+        eq.data[0:3] = [0.0, 0.0, 0.0]
+        eq.data[3:6] = pelvis_pos.tolist()
+        eq.data[6:10] = pelvis_quat.tolist()
+        eq.data[10] = 1.0
+        eq.solref = [0.005, 1.0]
+        eq.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
+        return spec.compile()
+
+    def _current_phase(self) -> float:
+        if self.task == "stand_balance":
+            return 0.0
+        elapsed_s = self._step_count * self.dt_ctrl
+        return (self._phase_offset + elapsed_s / self.gait_period_s) % 1.0
+
+    def _reference_qpos(self, phase: float) -> np.ndarray:
+        if self.task == "stand_balance":
+            return self._standing_qpos
+        return np.asarray(
+            sample_reference_qpos(
+                self.rig_manifest,
+                "walk",
+                phase,
+                hand_posture="open",
+            ),
+            dtype=np.float64,
+        )
+
+    def _state_is_finite(self) -> bool:
+        return bool(
+            np.all(np.isfinite(self.data.qpos))
+            and np.all(np.isfinite(self.data.qvel))
+            and np.all(np.isfinite(self.data.act))
+            and np.all(np.isfinite(self.data.actuator_length))
+            and np.all(np.isfinite(self.data.actuator_velocity))
+        )
+
+    def _get_obs(self) -> np.ndarray:
+        mujoco.mj_subtreeVel(self.model, self.data)
+
+        com_pos = self.data.body("Full Body").subtree_com
+        com_vel = self.data.subtree_linvel[self.model.body("Full Body").id]
+
+        r_foot_z = float(self.data.body("calcn_r").xpos[2])
+        l_foot_z = float(self.data.body("calcn_l").xpos[2])
+        r_toes_z = float(self.data.body("toes_r").xpos[2])
+        l_toes_z = float(self.data.body("toes_l").xpos[2])
+
+        r_touch = (
+            float(self.data.sensor("r_foot").data[0])
+            + float(self.data.sensor("r_toes").data[0])
+        )
+        l_touch = (
+            float(self.data.sensor("l_foot").data[0])
+            + float(self.data.sensor("l_toes").data[0])
+        )
+        r_contact = 1.0 if r_touch > CONTACT_THRESHOLD_N else 0.0
+        l_contact = 1.0 if l_touch > CONTACT_THRESHOLD_N else 0.0
+
+        angle = 2.0 * math.pi * self._phase
+        phase_feats = np.array(
+            [math.sin(angle), math.cos(angle)], dtype=np.float64
+        )
+        com_feats = np.array(
+            [float(com_pos[2]), float(com_vel[0]), float(com_vel[1]), float(com_vel[2])],
+            dtype=np.float64,
+        )
+        feet_feats = np.array(
+            [r_foot_z, l_foot_z, r_toes_z, l_toes_z, r_contact, l_contact],
+            dtype=np.float64,
+        )
+
+        obs = np.concatenate(
+            (
+                self.data.qpos[2:],
+                self.data.qvel,
+                self.data.actuator_length,
+                self.data.actuator_velocity,
+                self.data.act,
+                com_feats,
+                feet_feats,
+                phase_feats,
+            )
+        )
+        obs = np.nan_to_num(obs, nan=0.0, posinf=OBS_BOUND, neginf=-OBS_BOUND)
+        obs = np.clip(obs, -OBS_BOUND, OBS_BOUND)
+        return obs.astype(np.float32, copy=False)
+
+    def _compute_reward(
+        self, action: np.ndarray, target_qpos: np.ndarray
+    ) -> tuple[float, dict[str, float]]:
+        # In Anthro-01 local frames, local +Y (xmat column 1) aligns with world +Z.
+        pelvis_xmat = self.data.body("pelvis").xmat.reshape(3, 3)
+        torso_xmat = self.data.body("torso").xmat.reshape(3, 3)
+        pelvis_up = max(0.0, float(pelvis_xmat[2, 1]))
+        torso_up = max(0.0, float(torso_xmat[2, 1]))
+
+        pelvis_z = float(self.data.body("pelvis").xpos[2])
+        target_z = float(target_qpos[2])
+        height_score = math.exp(-8.0 * (pelvis_z - target_z) ** 2)
+        r_upright = 0.5 * (pelvis_up * pelvis_up + torso_up * torso_up) * height_score
+
+        support_xy = 0.25 * (
+            self.data.body("calcn_r").xpos[:2]
+            + self.data.body("calcn_l").xpos[:2]
+            + self.data.body("toes_r").xpos[:2]
+            + self.data.body("toes_l").xpos[:2]
+        )
+        com_xy = self.data.body("Full Body").subtree_com[:2]
+        com_dist_sq = float(np.sum((com_xy - support_xy) ** 2))
+        r_com_support = math.exp(-12.0 * com_dist_sq)
+
+        if self.task == "track_reference_gait":
+            joint_err = self.data.qpos[7:] - target_qpos[7:]
+            mean_sq_err = float(np.mean(joint_err * joint_err))
+            r_imitation = math.exp(-10.0 * mean_sq_err)
+        else:
+            r_imitation = 0.0
+
+        act_arr = np.asarray(self.data.act, dtype=np.float64)
+        effort_mean = float(np.mean(action * action + act_arr * act_arr))
+        r_effort = -self.effort_weight * effort_mean
+
+        if self.task == "stand_balance":
+            total_reward = 1.0 * r_upright + 0.5 * r_com_support + r_effort
+        else:
+            total_reward = (
+                0.6 * r_upright
+                + 0.3 * r_com_support
+                + 1.0 * r_imitation
+                + r_effort
+            )
+
+        terms = {
+            "r_upright": float(r_upright),
+            "r_com_support": float(r_com_support),
+            "r_imitation": float(r_imitation),
+            "r_effort": float(r_effort),
+            "effort_mean": float(effort_mean),
+            "pelvis_z": float(pelvis_z),
+            "pelvis_up": float(pelvis_up),
+            "torso_up": float(torso_up),
+        }
+        return float(total_reward), terms
+
+    def reset(
+        self,
+        *,
+        seed: int | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        super().reset(seed=seed)
+        mujoco.mj_resetData(self.model, self.data)
+
+        self._step_count = 0
+        if self.task == "track_reference_gait":
+            if options and "phase" in options:
+                self._phase_offset = float(options["phase"]) % 1.0
+            else:
+                self._phase_offset = float(self.np_random.uniform(0.0, 1.0))
+        else:
+            self._phase_offset = 0.0
+        self._phase = self._current_phase()
+
+        qpos_init = self._standing_qpos.copy()
+        if self.reset_noise_scale > 0.0:
+            for joint in self._independent_joint_meta:
+                adr = int(joint["qposadr"])
+                jitter = float(self.np_random.normal(0.0, self.reset_noise_scale))
+                qpos_init[adr] += jitter
+            qpos_init = np.asarray(
+                apply_equality_couplings(
+                    self.rig_manifest, qpos_init.tolist(), clamp_limits=True
+                ),
+                dtype=np.float64,
+            )
+
+        self.data.qpos[:] = qpos_init
+        if self.reset_noise_scale > 0.0:
+            self.data.qvel[:] = self.np_random.normal(
+                0.0, self.reset_noise_scale, size=self.model.nv
+            )
+        else:
+            self.data.qvel[:] = 0.0
+        self.data.act[:] = 0.05
+        self.data.ctrl[:] = 0.05
+
+        mujoco.mj_forward(self.model, self.data)
+        obs = self._get_obs()
+        info = {
+            "task": self.task,
+            "phase": float(self._phase),
+            "pelvis_z": float(self.data.body("pelvis").xpos[2]),
+            "pelvis_weld_stand": self.pelvis_weld_stand,
+        }
+        return obs, info
+
+    def step(
+        self, action: np.ndarray
+    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        act_clipped = np.clip(
+            np.asarray(action, dtype=np.float64).reshape(ACTION_DIM),
+            0.0,
+            1.0,
+        )
+        self.data.ctrl[:] = act_clipped
+
+        non_finite = False
+        for _ in range(self.frame_skip):
+            mujoco.mj_step(self.model, self.data)
+            if not self._state_is_finite():
+                non_finite = True
+                break
+
+        self._step_count += 1
+        self._phase = self._current_phase()
+        target_qpos = self._reference_qpos(self._phase)
+
+        if non_finite:
+            obs = np.zeros(OBS_DIM, dtype=np.float32)
+            terms = {
+                "r_upright": 0.0,
+                "r_com_support": 0.0,
+                "r_imitation": 0.0,
+                "r_effort": 0.0,
+                "effort_mean": 0.0,
+                "pelvis_z": 0.0,
+                "pelvis_up": 0.0,
+                "torso_up": 0.0,
+            }
+            reward = 0.0
+            terminated = True
+        else:
+            obs = self._get_obs()
+            reward, terms = self._compute_reward(act_clipped, target_qpos)
+            collapsed = terms["pelvis_z"] < COLLAPSE_PELVIS_Z
+            terminated = bool(collapsed)
+
+        truncated = bool(self._step_count >= self.max_episode_steps)
+        info: dict[str, Any] = {
+            "task": self.task,
+            "step": self._step_count,
+            "phase": float(self._phase),
+            "non_finite": non_finite,
+            "collapsed": bool(terms["pelvis_z"] < COLLAPSE_PELVIS_Z),
+            "r_upright": terms["r_upright"],
+            "r_com_support": terms["r_com_support"],
+            "r_imitation": terms["r_imitation"],
+            "r_effort": terms["r_effort"],
+            "reward_terms": terms,
+        }
+        return obs, float(reward), terminated, truncated, info
+
+
+def main() -> int:
+    """Quick CLI smoke run verifying environment reset and 10 steps."""
+    for task_name in SUPPORTED_TASKS:
+        env = AnthroEnv(task=task_name)
+        obs, info = env.reset(seed=42)
+        total_r = 0.0
+        for _ in range(10):
+            action = np.full(ACTION_DIM, 0.05, dtype=np.float32)
+            obs, reward, terminated, truncated, step_info = env.step(action)
+            total_r += reward
+            if terminated or truncated:
+                break
+        print(
+            f"AnthroEnv({task_name}): obs={obs.shape} {obs.dtype}, "
+            f"10-step return={total_r:.4f}, pelvis_z={step_info['reward_terms']['pelvis_z']:.4f}"
+        )
+        env.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
