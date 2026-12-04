@@ -1,0 +1,85 @@
+{
+  "anatomical_inventory": {
+    "bodies": 104,
+    "equality_couplings": 51,
+    "hands": "bilateral 5-finger articulated (44 hand and wrist joints)",
+    "joints": 123,
+    "muscles": 416,
+    "sites": 2042,
+    "standing_height_m": 1.68867,
+    "tendons": 424,
+    "total_mass_kg": 84.264988
+  },
+  "anatomy_source": {
+    "citations": [
+      "V. Caggiano, H. Wang, G. Durandau, M. Sartori, and V. Kumar, 'MyoSuite -- A contact-rich simulation suite for musculoskeletal motor control,' Proceedings of the 4th Annual Learning for Dynamics and Control Conference (L4DC), PMLR 168:492-507, 2022.",
+      "MyoHub Contributors, 'MyoSim: MuJoCo musculoskeletal model definitions for MyoSuite (v0.2.5),' Apache-2.0, https://github.com/MyoHub/myo_sim."
+    ],
+    "license": "Apache-2.0",
+    "license_file": "LICENSES/Apache-2.0-myosim.txt",
+    "model": "myofullbody",
+    "notice_file": "NOTICE",
+    "package": "myo-sim==0.2.5",
+    "repository": "MyoHub/myo_sim"
+  },
+  "available_coverings": [
+    "none",
+    "legacy_printed_shell",
+    "printed_polymer",
+    "printed_metal",
+    "bioprinted_skin"
+  ],
+  "boundaries": {
+    "gates_unresolved": true,
+    "human_review_required": true,
+    "manufacturing_release": false,
+    "physical_operation_authorized": false,
+    "simulation_only": true
+  },
+  "covering_default": "none",
+  "evidence": {
+    "balance_and_contact": "missing",
+    "manufacturing_release": "missing",
+    "measured_stopping": "missing",
+    "protective_functions": "missing",
+    "whole_body_simulation": "missing"
+  },
+  "id": "anthro-01",
+  "materials": {
+    "bones_axial": {
+      "material": "carbon-fiber composite",
+      "scope": "ribs, vertebrae, scapula, clavicle, sacrum"
+    },
+    "bones_primary": {
+      "material": "Ti-6Al-4V",
+      "scope": "long bones, pelvis, skull"
+    },
+    "joints": {
+      "material": "PEEK/ceramic bearing",
+      "scope": "123 anatomical joints and 51 polynomial couplings"
+    },
+    "muscles": {
+      "material": "artificial muscle fiber bundle (electrohydraulic/TCP class)",
+      "scope": "416 musculotendon actuators"
+    },
+    "tendons": {
+      "material": "UHMWPE cable",
+      "scope": "424 spatial tendon routing paths"
+    }
+  },
+  "model_artifacts": {
+    "build_manifest": "robots/anthro-01/model/build-manifest.json",
+    "physics_xml": "robots/anthro-01/model/anthro01_physics.xml",
+    "rig_manifest": "robots/anthro-01/model/rig-manifest.json"
+  },
+  "name": "Anthro-01",
+  "role_classes": [
+    "anatomical-endoskeleton-rehearsal",
+    "dexterous-bimanual-simulation",
+    "shared-workspace-rehearsal"
+  ],
+  "schema": "humanoid-robotics/robot-profile/1",
+  "source_config": "robots/anthro-01/model/rig-manifest.json",
+  "source_project": "humanoid-robotics",
+  "stage": "digital_concept"
+}
