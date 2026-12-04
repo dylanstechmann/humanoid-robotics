@@ -127,10 +127,62 @@ def _vec_scale(v: tuple[float, float, float], s: float) -> tuple[float, float, f
     return (v[0] * s, v[1] * s, v[2] * s)
 
 
-def _quat_angle_error(q1: tuple[float, float, float, float], q2: tuple[float, float, float, float]) -> float:
-    dot = abs(q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3])
-    dot = min(1.0, max(0.0, dot))
-    return 2.0 * math.acos(dot)
+def _quat_angle_error(
+    q1: tuple[float, float, float, float],
+    q2: tuple[float, float, float, float],
+) -> float:
+    dot = q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3]
+    sign = -1.0 if dot < 0.0 else 1.0
+    diff_norm = math.sqrt(
+        (q1[0] - sign * q2[0]) ** 2
+        + (q1[1] - sign * q2[1]) ** 2
+        + (q1[2] - sign * q2[2]) ** 2
+        + (q1[3] - sign * q2[3]) ** 2
+    )
+    return 2.0 * math.asin(min(1.0, 0.5 * diff_norm))
+
+
+def _load_obj_verts_faces(path: Path) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
+    verts: list[tuple[float, float, float]] = []
+    faces: list[tuple[int, int, int]] = []
+    for line in path.read_text(encoding="ascii").splitlines():
+        if line.startswith("v "):
+            parts = line.split()
+            verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
+        elif line.startswith("f "):
+            parts = line.split()
+            faces.append((int(parts[1]) - 1, int(parts[2]) - 1, int(parts[3]) - 1))
+    return verts, faces
+
+
+def _obj_extents(verts: list[tuple[float, float, float]]) -> tuple[float, float, float]:
+    xs = [v[0] for v in verts]
+    ys = [v[1] for v in verts]
+    zs = [v[2] for v in verts]
+    return (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+
+
+def _count_connected_components(n_verts: int, faces: list[tuple[int, int, int]]) -> int:
+    parent = list(range(n_verts))
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    for a, b, c in faces:
+        _union(a, b)
+        _union(b, c)
+    return len({_find(a) for a, _, _ in faces})
 
 
 def _pure_python_fk(rig: dict, qpos: list[float]) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float, float]]]:
@@ -168,7 +220,7 @@ def _pure_python_fk(rig: dict, qpos: list[float]) -> tuple[list[tuple[float, flo
         for joint in body_joints:
             jtype = joint["type"]
             qadr = int(joint["qposadr"])
-            dq = float(qpos[qadr]) - float(joint["qpos0"])
+            dq = float(qpos[qadr]) - float(joint["ref"])
             axis = tuple(float(x) for x in joint["axis"])
             if jtype == "slide":
                 pos = _vec_add(pos, _vec_scale(_quat_rot(quat, axis), dq))
@@ -383,6 +435,58 @@ class AnthroModelStdlibTests(unittest.TestCase):
                 f"Body {body.get('name')!r} missing explicit <inertial>",
             )
 
+        # Assert all nested <default> class names are non-empty and unique.
+        top_defaults = root.findall("default")
+        self.assertEqual(len(top_defaults), 1)
+        seen_classes: set[str] = set()
+        for child in top_defaults[0].iter("default"):
+            if child is top_defaults[0]:
+                continue
+            cls_name = child.get("class")
+            self.assertIsNotNone(cls_name, "Nested <default> missing class attribute")
+            self.assertTrue(cls_name.strip(), "Nested <default> has empty class attribute")
+            self.assertNotIn(cls_name, seen_classes, f"Duplicate <default class={cls_name!r}>")
+            seen_classes.add(cls_name)
+        self.assertGreater(len(seen_classes), 0)
+
+    def test_visual_meshes_preserve_aabb_extents_and_torso_components(self) -> None:
+        visual_bodies = [b["name"] for b in self.rig["bodies"] if b["mesh_refs"]]
+        self.assertEqual(len(visual_bodies), 86)
+
+        for bname in visual_bodies:
+            v0, f0 = _load_obj_verts_faces(MODEL_DIR / "meshes" / f"{bname}_lod0.obj")
+            v1, f1 = _load_obj_verts_faces(MODEL_DIR / "meshes" / f"{bname}_lod1.obj")
+            v2, f2 = _load_obj_verts_faces(MODEL_DIR / "meshes" / f"{bname}_lod2.obj")
+            self.assertGreater(len(f0), 0, bname)
+            self.assertGreater(len(f1), 0, bname)
+            self.assertGreater(len(f2), 0, bname)
+
+            e0 = _obj_extents(v0)
+            e1 = _obj_extents(v1)
+            e2 = _obj_extents(v2)
+            for axis_idx in range(3):
+                if e0[axis_idx] < 1e-6:
+                    continue
+                r1 = e1[axis_idx] / e0[axis_idx]
+                r2 = e2[axis_idx] / e0[axis_idx]
+                self.assertGreaterEqual(
+                    r1, 0.85, f"{bname} LOD1 axis {axis_idx} extent ratio {r1:.4f} < 0.85"
+                )
+                self.assertGreaterEqual(
+                    r2, 0.75, f"{bname} LOD2 axis {axis_idx} extent ratio {r2:.4f} < 0.75"
+                )
+
+            if bname == "torso":
+                for lod_label, verts, faces in (("lod0", v0, f0), ("lod1", v1, f1), ("lod2", v2, f2)):
+                    ext = _obj_extents(verts)
+                    comps = _count_connected_components(len(verts), faces)
+                    self.assertGreaterEqual(
+                        comps, 48, f"torso {lod_label} lost components: {comps} < 48"
+                    )
+                    self.assertTrue(0.18 <= ext[0] <= 0.23, f"torso {lod_label} X extent {ext[0]:.4f}")
+                    self.assertTrue(0.29 <= ext[1] <= 0.33, f"torso {lod_label} Y extent {ext[1]:.4f}")
+                    self.assertTrue(0.25 <= ext[2] <= 0.30, f"torso {lod_label} Z extent {ext[2]:.4f}")
+
     def test_zero_host_paths_and_pure_ascii(self) -> None:
         text_files = [
             PROFILE_PATH,
@@ -393,6 +497,8 @@ class AnthroModelStdlibTests(unittest.TestCase):
             RIG_MANIFEST_PATH,
             BUILD_MANIFEST_PATH,
             BUILDER_PATH,
+            Path(__file__).resolve(),
+            *sorted((MODEL_DIR / "meshes").glob("*.obj")),
         ]
         for path in text_files:
             raw = path.read_text(encoding="utf-8")
@@ -411,30 +517,37 @@ class AnthroModelStdlibTests(unittest.TestCase):
         max_coup_err = 0.0
 
         for sample in rig["golden_fk"]:
-            qpos = sample["qpos"]
-            self.assertEqual(len(qpos), 129)
+            qpos_ref = sample["qpos"]
+            self.assertEqual(len(qpos_ref), 129)
             self.assertEqual(len(sample["body_xpos"]), 104)
             self.assertEqual(len(sample["body_xquat"]), 104)
             self.assertGreaterEqual(len(sample["sample_sites"]), 20)
 
-            # Verify all 51 polynomial equality couplings on qpos.
+            # Non-circular coupling test: zero out all active driven joints, then
+            # recompute them purely from equality_couplings before running FK.
+            qpos_reconstructed = [float(x) for x in qpos_ref]
+            for eq in rig["equality_couplings"]:
+                if eq["active"]:
+                    qpos_reconstructed[int(eq["driven_qposadr"])] = 0.0
+
             for eq in rig["equality_couplings"]:
                 if not eq["active"]:
                     continue
                 c0, c1, c2, c3, c4 = eq["polycoef"]
-                y = float(qpos[int(eq["driven_qposadr"])])
+                driven_adr = int(eq["driven_qposadr"])
                 y0 = float(eq["driven_qpos0"])
                 if eq["driver_qposadr"] is None:
-                    expected_y = y0 + c0
+                    computed_y = y0 + c0
                 else:
-                    x = float(qpos[int(eq["driver_qposadr"])])
+                    x = float(qpos_reconstructed[int(eq["driver_qposadr"])])
                     x0 = float(eq["driver_qpos0"])
                     dx = x - x0
-                    expected_y = y0 + c0 + dx * (c1 + dx * (c2 + dx * (c3 + dx * c4)))
-                max_coup_err = max(max_coup_err, abs(y - expected_y))
+                    computed_y = y0 + c0 + dx * (c1 + dx * (c2 + dx * (c3 + dx * c4)))
+                qpos_reconstructed[driven_adr] = computed_y
+                max_coup_err = max(max_coup_err, abs(computed_y - float(qpos_ref[driven_adr])))
 
-            # Reconstruct body poses via pure-stdlib FK.
-            xpos, xquat = _pure_python_fk(rig, qpos)
+            # Reconstruct body poses via pure-stdlib FK from the coupling-reconstructed qpos.
+            xpos, xquat = _pure_python_fk(rig, qpos_reconstructed)
             for bid in range(104):
                 ref_p = sample["body_xpos"][bid]
                 ref_q = tuple(float(x) for x in sample["body_xquat"][bid])
