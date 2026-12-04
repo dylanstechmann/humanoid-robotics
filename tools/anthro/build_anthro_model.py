@@ -4,9 +4,9 @@
 # dependencies = [
 #   "myo-sim==0.2.5",
 #   "mujoco==4.1.0",
-#   "trimesh",
-#   "fast-simplification",
-#   "numpy",
+#   "trimesh==5.2.2",
+#   "fast-simplification==0.2.0",
+#   "numpy==2.5.5",
 # ]
 # [tool.uv]
 # override-dependencies = ["mujoco==4.1.0"]
@@ -114,12 +114,17 @@ SMALL_BONE_TOKENS = (
     "patella",
 )
 
-# Decimation tiers: (lod_name, target_total_tris, small_floor, large_floor, hard_min_small)
+# Decimation tiers:
+#   (lod_name, target_total_tris, small_floor, large_floor, hard_min_small,
+#    comp_struct_floor, comp_tiny_floor, min_aabb_retention)
 LOD_CONFIGS = (
-    ("lod0", 40000, 120, 150, 48),
-    ("lod1", 15000, 64, 64, 28),
-    ("lod2", 6000, 32, 32, 16),
+    ("lod0", 40000, 110, 150, 48, 48, 12, 0.85),
+    ("lod1", 15000, 56, 72, 28, 24, 8, 0.80),
+    ("lod2", 6800, 34, 44, 16, 14, 6, 0.65),
 )
+
+MULTI_COMP_MAX_SHARE = 0.25
+TINY_COMP_FACE_THRESHOLD = 40
 
 # Exact 20 anatomical landmark sites spanning cervical/torso, bilateral
 # shoulders/elbows/wrists, bilateral thumb/index/pinky fingertips, and
@@ -518,17 +523,165 @@ def _extract_body_local_meshes(
     return merged, float(z_concat.min()), float(z_concat.max())
 
 
+def _split_connected_components(
+    verts: np.ndarray, faces: np.ndarray
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Split a mesh into deterministic vertex-connected components via Union-Find."""
+    n_verts = len(verts)
+    parent = list(range(n_verts))
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    for a, b, c in faces:
+        ia, ib, ic = int(a), int(b), int(c)
+        _union(ia, ib)
+        _union(ib, ic)
+
+    comp_faces: dict[int, list[int]] = {}
+    for fi, tri in enumerate(faces):
+        comp_faces.setdefault(_find(int(tri[0])), []).append(fi)
+
+    components: list[tuple[np.ndarray, np.ndarray]] = []
+    for root in sorted(comp_faces):
+        sub_f = faces[comp_faces[root]]
+        uniq_v, inv = np.unique(sub_f, return_inverse=True)
+        components.append(
+            (verts[uniq_v].astype(np.float32), inv.reshape(-1, 3).astype(np.int32))
+        )
+    return components
+
+
+def _mesh_surface_area(verts: np.ndarray, faces: np.ndarray) -> float:
+    v0 = verts[faces[:, 0]].astype(np.float64)
+    v1 = verts[faces[:, 1]].astype(np.float64)
+    v2 = verts[faces[:, 2]].astype(np.float64)
+    return float(0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1).sum())
+
+
+def _decimate_single_component(
+    verts: np.ndarray, faces: np.ndarray, target_count: int
+) -> tuple[np.ndarray, np.ndarray]:
+    if target_count >= len(faces):
+        return verts, faces
+    vo, fo = fast_simplification.simplify(
+        verts,
+        faces,
+        target_count=max(4, target_count),
+        preserve_border=False,
+    )
+    vo = np.asarray(vo, dtype=np.float32)
+    fo = np.asarray(fo, dtype=np.int32)
+    if len(vo) < 3 or len(fo) < 1:
+        return verts, faces
+    return vo, fo
+
+
+def _decimate_body_mesh(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    comps: list[tuple[np.ndarray, np.ndarray]],
+    body_target: int,
+    comp_struct_floor: int,
+    comp_tiny_floor: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Decimate a body mesh, preserving every anatomical connected component."""
+    if len(comps) == 1:
+        return _decimate_single_component(verts, faces, body_target)
+
+    n_comps = len(comps)
+    orig_counts = [int(len(cf)) for _, cf in comps]
+    areas = [max(1e-10, _mesh_surface_area(cv, cf)) for cv, cf in comps]
+    floors = [
+        min(nc, comp_tiny_floor if nc <= TINY_COMP_FACE_THRESHOLD else comp_struct_floor)
+        for nc in orig_counts
+    ]
+    eff_budget = max(body_target, sum(floors))
+
+    # Allocate excess budget proportional to surface area and cap any single
+    # component's share when a body has >= 4 components so dense open-boundary
+    # plates (such as the torso sternum emblem) cannot starve ribs or vertebrae.
+    max_comp_tris = (
+        int(round(eff_budget * MULTI_COMP_MAX_SHARE)) if n_comps >= 4 else eff_budget
+    )
+    caps = [min(nc, max(fl, max_comp_tris)) for nc, fl in zip(orig_counts, floors)]
+
+    targets = list(floors)
+    remaining = max(0, eff_budget - sum(targets))
+    weights = [a ** 0.85 for a in areas]
+    for _ in range(8):
+        if remaining <= 0:
+            break
+        free_idx = [i for i in range(n_comps) if targets[i] < caps[i]]
+        if not free_idx:
+            break
+        wsum = sum(weights[i] for i in free_idx) or 1.0
+        used = 0
+        for i in free_idx:
+            add = int(round(remaining * weights[i] / wsum))
+            room = caps[i] - targets[i]
+            give = min(room, max(0, add))
+            targets[i] += give
+            used += give
+        if used == 0:
+            for i in sorted(free_idx, key=lambda idx: (-weights[idx], idx)):
+                if remaining <= 0:
+                    break
+                targets[i] += 1
+                remaining -= 1
+            break
+        remaining = max(0, eff_budget - sum(targets))
+
+    out_vs: list[np.ndarray] = []
+    out_fs: list[np.ndarray] = []
+    offset = 0
+    for (cv, cf), tc in zip(comps, targets):
+        dvo, dfo = _decimate_single_component(cv, cf, tc)
+        out_vs.append(dvo)
+        out_fs.append(dfo + offset)
+        offset += len(dvo)
+
+    return np.vstack(out_vs).astype(np.float32), np.vstack(out_fs).astype(np.int32)
+
+
 def _allocate_lod_targets(
     merged: dict[str, tuple[np.ndarray, np.ndarray]],
+    comps_by_body: dict[str, list[tuple[np.ndarray, np.ndarray]]],
     target_total: int,
     small_floor: int,
     large_floor: int,
+    comp_struct_floor: int,
+    comp_tiny_floor: int,
 ) -> dict[str, int]:
     orig = {b: int(len(faces)) for b, (_, faces) in merged.items()}
-    floors = {
-        b: min(orig[b], small_floor if _is_small_bone(b) else large_floor)
-        for b in merged
-    }
+    floors: dict[str, int] = {}
+    for b in merged:
+        comps = comps_by_body[b]
+        mc_floor = (
+            sum(
+                min(
+                    len(cf),
+                    comp_tiny_floor if len(cf) <= TINY_COMP_FACE_THRESHOLD else comp_struct_floor,
+                )
+                for _, cf in comps
+            )
+            if len(comps) > 1
+            else 0
+        )
+        base_floor = min(orig[b], small_floor if _is_small_bone(b) else large_floor)
+        floors[b] = min(orig[b], max(base_floor, mc_floor))
+
     remaining = max(0, target_total - sum(floors.values()))
     weights = {b: max(0.0, float(orig[b] - floors[b]) ** 0.75) for b in merged}
     weight_sum = sum(weights.values()) or 1.0
@@ -553,23 +706,51 @@ def build_visual_meshes(
 ) -> tuple[dict[str, str], dict[str, dict[str, int]], dict[str, int], float, float]:
     """Build deterministic body-local LOD0/LOD1/LOD2 OBJ files for all visual bodies."""
     merged, z_min, z_max = _extract_body_local_meshes(ref_model)
+    comps_by_body = {
+        bname: _split_connected_components(verts, faces)
+        for bname, (verts, faces) in merged.items()
+    }
+    orig_extents = {
+        bname: (verts.max(axis=0) - verts.min(axis=0)).astype(np.float64)
+        for bname, (verts, _) in merged.items()
+    }
+
     obj_files: dict[str, str] = {}
     body_lod_tris: dict[str, dict[str, int]] = {b: {} for b in merged}
     lod_totals: dict[str, int] = {}
 
-    for lod_name, target_total, small_floor, large_floor, hard_min_small in LOD_CONFIGS:
-        targets = _allocate_lod_targets(merged, target_total, small_floor, large_floor)
+    for (
+        lod_name,
+        target_total,
+        small_floor,
+        large_floor,
+        hard_min_small,
+        comp_struct_floor,
+        comp_tiny_floor,
+        min_aabb_retention,
+    ) in LOD_CONFIGS:
+        targets = _allocate_lod_targets(
+            merged,
+            comps_by_body,
+            target_total,
+            small_floor,
+            large_floor,
+            comp_struct_floor,
+            comp_tiny_floor,
+        )
         lod_tris = 0
         for bname in sorted(merged):
             verts, faces = merged[bname]
             orig_faces = int(len(faces))
-            tc = targets[bname]
-            if tc >= orig_faces:
-                vo, fo = verts, faces
-            else:
-                vo, fo = fast_simplification.simplify(verts, faces, target_count=tc)
-                vo = np.asarray(vo, dtype=np.float32)
-                fo = np.asarray(fo, dtype=np.int32)
+            comps = comps_by_body[bname]
+            vo, fo = _decimate_body_mesh(
+                verts,
+                faces,
+                comps,
+                targets[bname],
+                comp_struct_floor,
+                comp_tiny_floor,
+            )
 
             if len(vo) < 3 or len(fo) < 1:
                 raise AssertionError(f"Degenerate decimated mesh for {bname} {lod_name}")
@@ -582,6 +763,26 @@ def build_visual_meshes(
                 if len(fo) < req_min:
                     raise AssertionError(
                         f"Small bone {bname} {lod_name} collapsed to {len(fo)} < {req_min} tris"
+                    )
+
+            # Enforce per-axis AABB-extent retention against the original mesh.
+            new_ext = (vo.max(axis=0) - vo.min(axis=0)).astype(np.float64)
+            ratios = new_ext / np.maximum(orig_extents[bname], 1e-9)
+            min_ratio = float(ratios.min())
+            if min_ratio < min_aabb_retention:
+                raise AssertionError(
+                    f"AABB extent collapse on {bname} {lod_name}: "
+                    f"min_ratio={min_ratio:.4f} < {min_aabb_retention:.2f} "
+                    f"(orig={orig_extents[bname].tolist()}, new={new_ext.tolist()})"
+                )
+
+            # Verify connected-component retention for multi-component bodies (e.g. torso).
+            if len(comps) > 1:
+                out_comps = _split_connected_components(vo, fo)
+                if len(out_comps) < len(comps):
+                    raise AssertionError(
+                        f"Component loss on {bname} {lod_name}: "
+                        f"{len(out_comps)} < {len(comps)} connected components"
                     )
 
             # Validate mesh geometry with trimesh.
@@ -944,6 +1145,12 @@ def build_rig_manifest(
             }
         )
 
+    tendon_to_act_range: dict[int, list[float]] = {}
+    for a in range(model.nu):
+        if int(model.actuator_trntype[a]) == int(mujoco.mjtTrn.mjTRN_TENDON):
+            tid = int(model.actuator_trnid[a, 0])
+            tendon_to_act_range[tid] = _round_vec(model.actuator_lengthrange[a], 7)
+
     tendons = []
     for t in range(model.ntendon):
         tname = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_TENDON, t)
@@ -965,27 +1172,12 @@ def build_rig_manifest(
             {
                 "id": t,
                 "length0": _round_float(data0.ten_length[t], 7),
-                "lengthrange": _round_vec(model.tendon_length0[t : t + 1], 7)
-                if not np.any(model.tendon_range[t])
-                else _round_vec(model.tendon_range[t], 7),
+                "lengthrange": tendon_to_act_range.get(t, _round_vec(model.tendon_range[t], 7)),
                 "name": tname,
                 "sites": t_sites,
                 "wrap_geoms": t_wraps,
             }
         )
-
-    # Fix tendon lengthrange: use actuator_lengthrange if tendon has an actuator, else tendon_range.
-    tendon_to_act_range: dict[int, list[float]] = {}
-    for a in range(model.nu):
-        if int(model.actuator_trntype[a]) == int(mujoco.mjtTrn.mjTRN_TENDON):
-            tid = int(model.actuator_trnid[a, 0])
-            tendon_to_act_range[tid] = _round_vec(model.actuator_lengthrange[a], 7)
-    for t_entry in tendons:
-        tid = int(t_entry["id"])
-        if tid in tendon_to_act_range:
-            t_entry["lengthrange"] = tendon_to_act_range[tid]
-        else:
-            t_entry["lengthrange"] = _round_vec(model.tendon_range[tid], 7)
 
     muscles = []
     muscle_groups_map: dict[str, list[str]] = {}

@@ -36,7 +36,7 @@ Default covering is `"none"` (exposed endoskeleton). Planned visual covering mod
 
 ## Deterministic model build and verification
 
-The core `humanoid_robotics` package remains stdlib-only (`dependencies = []` in `pyproject.toml`). Model assets under `robots/anthro-01/model/` are built deterministically by the standalone PEP 723 script `tools/anthro/build_anthro_model.py`, which pins `myo-sim==0.2.5`, `mujoco==4.1.0`, `trimesh`, `fast-simplification`, and `numpy` (using `[tool.uv] override-dependencies = ["mujoco==4.1.0"]` because `myo-sim==0.2.5` declares `mujoco<4`):
+The core `humanoid_robotics` package remains stdlib-only (`dependencies = []` in `pyproject.toml`). Model assets under `robots/anthro-01/model/` are built deterministically by the standalone PEP 723 script `tools/anthro/build_anthro_model.py`, which pins `myo-sim==0.2.5`, `mujoco==4.1.0`, `trimesh==5.2.2`, `fast-simplification==0.2.0`, and `numpy==2.5.5` (using `[tool.uv] override-dependencies = ["mujoco==4.1.0"]` because `myo-sim==0.2.5` declares `mujoco<4`):
 
 ```sh
 # Emit all model artifacts into robots/anthro-01/model/
