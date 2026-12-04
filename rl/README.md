@@ -130,12 +130,11 @@ uv run --no-project --with mujoco==4.1.0 --with gymnasium --with stable-baseline
 ### Syncing exported policies into `living-settlement-sim`
 
 After validating a newly trained policy JSON and its parity fixture with
-`python3 -m unittest tests.test_anthro_rl -v`, copy the policy JSON (and
-optionally its parity fixture) from `robots/anthro-01/policies/<name>.json`
-into the sibling `living-settlement-sim` asset directory (for example
-`../living-settlement-sim/assets/robots/anthro-01/policies/`), verify the
-`physics_xml_sha256` field matches the synced `anthro01_physics.xml`, and run
-the settlement browser-worker parity tests.
+`python3 -m unittest tests.test_anthro_rl -v`, sync the model and policy
+artifacts into the sibling `living-settlement-sim` repository via its
+`tools/sync_humanoid_model.py` helper (targeting `project/data/anthro/`),
+verify the `physics_xml_sha256` field matches the synced
+`anthro01_physics.xml`, and run the settlement browser-worker parity tests.
 
 ## Observation layout (`obs_dim = 1515`)
 
@@ -149,7 +148,7 @@ observation vector documented in every exported policy's `obs_layout` array:
 | `actuator_length` | `255` | `416` | `data.actuator_length[0:416]` | Musculotendon lengths for all 416 actuators. |
 | `actuator_velocity` | `671` | `416` | `data.actuator_velocity[0:416]` | Musculotendon lengthening velocities for all 416 actuators. |
 | `act` | `1087` | `416` | `data.act[0:416]` | Hill-type muscle activation states for all 416 actuators. |
-| `com_state` | `1503` | `4` | `[subtree_com[1][2], subtree_linvel[1][0..2]]` | Body 1 (`Full Body`). Call `mj_subtreeVel(model, data)` first (or compute the identical mass-weighted sum of `cvel_lin + cross(cvel_ang, xipos - subtree_com[body_rootid])` over bodies `1..103`). |
+| `com_state` | `1503` | `4` | `[subtree_com[1][2], subtree_linvel[1][0..2]]` | Body 1 (`Full Body`). Call `mj_subtreeVel(model, data)` first (or compute the identical mass-weighted average (sum divided by `model.body_subtreemass[1]`) of `cvel_lin + cross(cvel_ang, xipos - subtree_com[1])` over bodies `1..103`). |
 | `feet_state` | `1507` | `6` | `[calcn_r.z, calcn_l.z, toes_r.z, toes_l.z, r_contact, l_contact]` | Body IDs: `calcn_r=95`, `calcn_l=101`, `toes_r=96`, `toes_l=102`. Contact flags use declarative touch sensors: `1.0` if `(sensordata[318] + sensordata[319]) > 1.0` (`r_foot` + `r_toes`) and `(sensordata[320] + sensordata[321]) > 1.0` (`l_foot` + `l_toes`), else `0.0`. |
 | `phase_sincos` | `1513` | `2` | `[sin(2*pi*phase), cos(2*pi*phase)]` | Periodic gait phase in `[0, 1)`; fixed at `phase=0.0` (`[0.0, 1.0]`) for `stand_balance`. |
 

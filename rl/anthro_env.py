@@ -80,6 +80,8 @@ class AnthroEnv(gym.Env):
             raise ValueError("frame_skip must be >= 1")
         if max_episode_steps < 1:
             raise ValueError("max_episode_steps must be >= 1")
+        if gait_period_s <= 0.0:
+            raise ValueError("gait_period_s must be positive")
 
         self.task = task
         self.frame_skip = int(frame_skip)
@@ -389,20 +391,21 @@ class AnthroEnv(gym.Env):
                 "torso_up": 0.0,
             }
             reward = 0.0
+            collapsed = False
             terminated = True
         else:
             obs = self._get_obs()
             reward, terms = self._compute_reward(act_clipped, target_qpos)
-            collapsed = terms["pelvis_z"] < COLLAPSE_PELVIS_Z
-            terminated = bool(collapsed)
+            collapsed = bool(terms["pelvis_z"] < COLLAPSE_PELVIS_Z)
+            terminated = collapsed
 
-        truncated = bool(self._step_count >= self.max_episode_steps)
+        truncated = (not terminated) and (self._step_count >= self.max_episode_steps)
         info: dict[str, Any] = {
             "task": self.task,
             "step": self._step_count,
             "phase": float(self._phase),
             "non_finite": non_finite,
-            "collapsed": bool(terms["pelvis_z"] < COLLAPSE_PELVIS_Z),
+            "collapsed": False if non_finite else collapsed,
             "r_upright": terms["r_upright"],
             "r_com_support": terms["r_com_support"],
             "r_imitation": terms["r_imitation"],
