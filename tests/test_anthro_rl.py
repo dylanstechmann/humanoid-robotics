@@ -1,0 +1,399 @@
+"""Unit tests for the Anthro-01 RL scaffold, reference gait, and smoke policy.
+
+Stdlib tests execute under ``PYTHONPATH=src python3 -m unittest discover -s tests``
+with zero third-party dependencies. Gymnasium + MuJoCo 4.1.0 + NumPy tests run
+automatically whenever those packages are importable.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = str(REPO_ROOT / "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from humanoid_robotics.strict_json import load_strict
+from rl.export_policy import (
+    ACTION_DIM,
+    OBS_DIM,
+    OBS_LAYOUT,
+    PARITY_FIXTURE_SCHEMA,
+    POLICY_SCHEMA,
+    infer_policy_numpy,
+    infer_policy_stdlib,
+    validate_policy_dict,
+)
+from rl.reference_gait import (
+    CLIP_NAMES,
+    HAND_POSTURE_NAMES,
+    build_standing_qpos,
+    export_reference_clips,
+    load_rig_manifest,
+    sample_reference_qpos,
+)
+
+try:
+    import gymnasium  # type: ignore[import-not-found]
+    from gymnasium.utils.env_checker import check_env  # type: ignore[import-not-found]
+    import mujoco  # type: ignore[import-not-found]
+    import numpy as np  # type: ignore[import-not-found]
+    from rl.anthro_env import AnthroEnv
+
+    HAS_RL_DEPS = True
+except ImportError:
+    gymnasium = None
+    check_env = None
+    mujoco = None
+    np = None
+    AnthroEnv = None
+    HAS_RL_DEPS = False
+
+ANTHRO_DIR = REPO_ROOT / "robots" / "anthro-01"
+MODEL_DIR = ANTHRO_DIR / "model"
+POLICIES_DIR = ANTHRO_DIR / "policies"
+BUILD_MANIFEST_PATH = MODEL_DIR / "build-manifest.json"
+SMOKE_POLICY_PATH = POLICIES_DIR / "smoke_untrained.json"
+SMOKE_FIXTURE_PATH = POLICIES_DIR / "smoke_untrained_parity_fixture.json"
+
+MAX_SMOKE_POLICY_BYTES = 1024 * 1024  # 1.0 MiB budget
+FORBIDDEN_PATH_RE = re.compile(
+    "|".join(
+        (
+            "/work" + "space/",
+            "/ho" + "me/",
+            "/Us" + "ers/",
+            r"[A-Za-z]:\\",
+        )
+    )
+)
+
+
+class _TestJsonError(ValueError):
+    pass
+
+
+class AnthroRLStdlibTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.rig = load_rig_manifest()
+        cls.build_manifest, _ = load_strict(
+            BUILD_MANIFEST_PATH, "build-manifest", _TestJsonError
+        )
+        cls.smoke_policy, _ = load_strict(
+            SMOKE_POLICY_PATH, "smoke_untrained", _TestJsonError
+        )
+        cls.smoke_fixture, _ = load_strict(
+            SMOKE_FIXTURE_PATH, "smoke_untrained_parity_fixture", _TestJsonError
+        )
+
+    def _physics_xml_sha256(self) -> str:
+        for entry in self.build_manifest["files"]:
+            if entry["path"] == "anthro01_physics.xml":
+                return str(entry["sha256"])
+        raise AssertionError("anthro01_physics.xml missing from build-manifest.json")
+
+    def test_smoke_policy_schema_metadata_and_byte_lengths(self) -> None:
+        policy = self.smoke_policy
+        validate_policy_dict(policy)
+
+        self.assertEqual(policy["schema"], POLICY_SCHEMA)
+        self.assertEqual(policy["robot_id"], "anthro-01")
+        self.assertEqual(policy["task"], "stand_balance")
+        self.assertEqual(policy["quality"], "smoke_untrained")
+        self.assertEqual(policy["training_steps"], 2000)
+        self.assertEqual(policy["obs_dim"], OBS_DIM)
+        self.assertEqual(policy["action_dim"], ACTION_DIM)
+        self.assertEqual(policy["action_squash"], "clip_0_1")
+        self.assertEqual(policy["physics_xml_sha256"], self._physics_xml_sha256())
+        self.assertEqual(policy["obs_layout"], OBS_LAYOUT)
+
+        self.assertIn("UNTRAINED", policy["disclaimer"].upper())
+        self.assertIn("simulation", policy["disclaimer"].lower())
+        self.assertLessEqual(
+            SMOKE_POLICY_PATH.stat().st_size,
+            MAX_SMOKE_POLICY_BYTES,
+            "smoke_untrained.json exceeded 1 MiB compactness budget",
+        )
+
+        # Verify base64 decoded byte lengths directly.
+        self.assertGreaterEqual(len(policy["layers"]), 2)
+        for layer in policy["layers"]:
+            in_dim = int(layer["in_dim"])
+            out_dim = int(layer["out_dim"])
+            w_bytes = base64.b64decode(layer["weight_f32_b64"].encode("ascii"), validate=True)
+            b_bytes = base64.b64decode(layer["bias_f32_b64"].encode("ascii"), validate=True)
+            self.assertEqual(len(w_bytes), out_dim * in_dim * 4, layer["name"])
+            self.assertEqual(len(b_bytes), out_dim * 4, layer["name"])
+
+    def test_smoke_parity_fixture_and_stdlib_inference_determinism(self) -> None:
+        fixture = self.smoke_fixture
+        policy = self.smoke_policy
+
+        self.assertEqual(fixture["schema"], PARITY_FIXTURE_SCHEMA)
+        self.assertEqual(fixture["robot_id"], "anthro-01")
+        self.assertEqual(fixture["policy_file"], "smoke_untrained.json")
+        self.assertEqual(fixture["physics_xml_sha256"], self._physics_xml_sha256())
+        self.assertEqual(fixture["obs_dim"], OBS_DIM)
+        self.assertEqual(fixture["action_dim"], ACTION_DIM)
+        self.assertEqual(len(fixture["cases"]), 3)
+
+        case_names = [c["name"] for c in fixture["cases"]]
+        self.assertEqual(case_names, ["zeros", "seeded_normal", "extreme_clipped"])
+
+        max_err = 0.0
+        for case in fixture["cases"]:
+            obs = case["obs"]
+            expected = case["expected_action"]
+            self.assertEqual(len(obs), OBS_DIM)
+            self.assertEqual(len(expected), ACTION_DIM)
+
+            out_a = infer_policy_stdlib(policy, obs)
+            out_b = infer_policy_stdlib(policy, obs)
+            self.assertEqual(out_a, out_b, f"Non-deterministic inference on {case['name']}")
+            self.assertEqual(len(out_a), ACTION_DIM)
+
+            for idx, (actual_v, exp_v) in enumerate(zip(out_a, expected)):
+                self.assertTrue(math.isfinite(actual_v))
+                self.assertTrue(
+                    0.0 <= actual_v <= 1.0,
+                    f"Action out of [0, 1] on {case['name']}[{idx}]: {actual_v}",
+                )
+                max_err = max(max_err, abs(actual_v - float(exp_v)))
+
+        self.assertLess(
+            max_err,
+            1e-6,
+            f"Pure-stdlib inference deviated from parity fixture by {max_err:.3e}",
+        )
+
+    def test_reference_gait_limits_couplings_symmetry_and_export(self) -> None:
+        rig = self.rig
+        golden_standing = [
+            s for s in rig["golden_fk"] if s["name"] == "standing"
+        ][0]["qpos"]
+        built_standing = build_standing_qpos(rig)
+        stand_diff = max(abs(a - b) for a, b in zip(golden_standing, built_standing))
+        self.assertLess(stand_diff, 1e-12)
+
+        for clip in CLIP_NAMES:
+            for hp in (None, *HAND_POSTURE_NAMES):
+                phases = [0.0] if clip == "stand_neutral" else [k / 16.0 for k in range(16)]
+                for phase in phases:
+                    qpos = sample_reference_qpos(rig, clip, phase, hand_posture=hp)
+                    self.assertEqual(len(qpos), 129)
+                    self.assertTrue(all(math.isfinite(v) for v in qpos))
+
+                    # Root quaternion must be unit length.
+                    qnorm = math.sqrt(sum(qpos[i] * qpos[i] for i in range(3, 7)))
+                    self.assertAlmostEqual(qnorm, 1.0, places=6)
+
+                    # Every limited joint (independent and coupled) stays in bounds.
+                    for j in rig["joints"]:
+                        if j["type"] == "free" or not j["limited"]:
+                            continue
+                        val = qpos[int(j["qposadr"])]
+                        lo, hi = float(j["range"][0]), float(j["range"][1])
+                        self.assertTrue(
+                            lo - 1e-9 <= val <= hi + 1e-9,
+                            f"{clip}/{hp}@{phase} {j['name']}={val} not in [{lo}, {hi}]",
+                        )
+
+                    # All 51 active polynomial couplings hold to floating-point precision.
+                    for eq in rig["equality_couplings"]:
+                        if not eq["active"]:
+                            continue
+                        c0, c1, c2, c3, c4 = eq["polycoef"]
+                        y0 = float(eq["driven_qpos0"])
+                        if eq["driver_qposadr"] is None:
+                            expected_y = y0 + c0
+                        else:
+                            dx = qpos[int(eq["driver_qposadr"])] - float(eq["driver_qpos0"])
+                            expected_y = y0 + c0 + dx * (c1 + dx * (c2 + dx * (c3 + dx * c4)))
+                        actual_y = qpos[int(eq["driven_qposadr"])]
+                        self.assertAlmostEqual(
+                            actual_y,
+                            expected_y,
+                            places=10,
+                            msg=f"{clip}@{phase} coupling {eq['driven_joint']}",
+                        )
+
+        # Verify bilateral half-cycle opposite-phase symmetry during walk.
+        jadr = {j["name"]: int(j["qposadr"]) for j in rig["joints"]}
+        for k in range(8):
+            p = k / 8.0
+            q_a = sample_reference_qpos(rig, "walk", p, hand_posture="open")
+            q_b = sample_reference_qpos(rig, "walk", (p + 0.5) % 1.0, hand_posture="open")
+            for base in (
+                "hip_flexion",
+                "knee_angle",
+                "ankle_angle",
+                "shoulder_elv",
+                "elv_angle",
+                "elbow_flexion",
+            ):
+                self.assertAlmostEqual(
+                    q_a[jadr[f"{base}_r"]],
+                    q_b[jadr[f"{base}_l"]],
+                    places=10,
+                    msg=f"Walk symmetry failed for {base} at phase {p}",
+                )
+
+        # Verify CLI export helper emits valid ASCII JSON with all clips/postures.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = Path(tmpdir) / "clips.json"
+            payload = export_reference_clips(rig, out_path, samples_per_clip=8)
+            raw_text = out_path.read_text(encoding="utf-8")
+            self.assertTrue(raw_text.isascii())
+            parsed = json.loads(raw_text)
+            self.assertEqual(parsed["schema"], "humanoid-robotics/anthro-reference-clips/1")
+            self.assertEqual(set(parsed["clips"].keys()), set(CLIP_NAMES))
+            self.assertEqual(set(parsed["hand_postures"].keys()), set(HAND_POSTURE_NAMES))
+            self.assertEqual(len(payload["clips"]["walk"]["qpos_frames"]), 8)
+
+    def test_zero_host_paths_and_pure_ascii(self) -> None:
+        paths = [
+            REPO_ROOT / "rl" / "__init__.py",
+            REPO_ROOT / "rl" / "reference_gait.py",
+            REPO_ROOT / "rl" / "anthro_env.py",
+            REPO_ROOT / "rl" / "train_ppo.py",
+            REPO_ROOT / "rl" / "export_policy.py",
+            REPO_ROOT / "rl" / "README.md",
+            SMOKE_POLICY_PATH,
+            SMOKE_FIXTURE_PATH,
+            Path(__file__).resolve(),
+        ]
+        for path in paths:
+            self.assertTrue(path.is_file(), f"Missing expected file: {path.name}")
+            raw = path.read_text(encoding="utf-8")
+            self.assertTrue(raw.isascii(), f"Non-ASCII character in {path.name}")
+            match = FORBIDDEN_PATH_RE.search(raw)
+            self.assertIsNone(match, f"Forbidden host path in {path.name}: {match}")
+
+
+@unittest.skipUnless(HAS_RL_DEPS, "mujoco, gymnasium, and numpy are required")
+class AnthroRLMuJoCoEnvTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.smoke_policy, _ = load_strict(
+            SMOKE_POLICY_PATH, "smoke_untrained", _TestJsonError
+        )
+        cls.smoke_fixture, _ = load_strict(
+            SMOKE_FIXTURE_PATH, "smoke_untrained_parity_fixture", _TestJsonError
+        )
+
+    def test_check_env_stand_balance(self) -> None:
+        env = AnthroEnv(task="stand_balance")
+        try:
+            check_env(env, skip_render_check=True)
+            obs, _ = env.reset(seed=42)
+            self.assertEqual(obs.shape, (OBS_DIM,))
+            self.assertEqual(obs.dtype, np.float32)
+            _, reward, _, _, info = env.step(np.full(ACTION_DIM, 0.05, dtype=np.float32))
+            self.assertTrue(math.isfinite(reward))
+            self.assertEqual(info["r_imitation"], 0.0)
+            self.assertIn("reward_terms", info)
+            for key in ("r_upright", "r_com_support", "r_imitation", "r_effort"):
+                self.assertIn(key, info["reward_terms"])
+        finally:
+            env.close()
+
+    def test_check_env_track_reference_gait(self) -> None:
+        env = AnthroEnv(task="track_reference_gait")
+        try:
+            check_env(env, skip_render_check=True)
+            obs, _ = env.reset(seed=42)
+            self.assertEqual(obs.shape, (OBS_DIM,))
+            self.assertEqual(obs.dtype, np.float32)
+            _, reward, _, _, info = env.step(np.full(ACTION_DIM, 0.05, dtype=np.float32))
+            self.assertTrue(math.isfinite(reward))
+            self.assertGreater(info["r_imitation"], 0.0)
+            self.assertIn("reward_terms", info)
+        finally:
+            env.close()
+
+    def test_obs_layout_indices_match_compiled_model(self) -> None:
+        env = AnthroEnv(task="stand_balance")
+        try:
+            com_entry = [e for e in OBS_LAYOUT if e["name"] == "com_state"][0]
+            self.assertEqual(env.model.body(com_entry["body_name"]).id, com_entry["body_id"])
+
+            feet_entry = [e for e in OBS_LAYOUT if e["name"] == "feet_state"][0]
+            for bname, expected_id in feet_entry["body_ids"].items():
+                self.assertEqual(env.model.body(bname).id, expected_id)
+            for sname, expected_adr in feet_entry["sensor_indices"].items():
+                self.assertEqual(int(env.model.sensor(sname).adr[0]), expected_adr)
+        finally:
+            env.close()
+
+    def test_pelvis_weld_stand_holds_pelvis_height(self) -> None:
+        env = AnthroEnv(task="stand_balance", pelvis_weld_stand=True)
+        try:
+            env.reset(seed=42)
+            for _ in range(20):
+                _, reward, terminated, _, info = env.step(
+                    np.full(ACTION_DIM, 0.05, dtype=np.float32)
+                )
+                self.assertTrue(math.isfinite(reward))
+                self.assertFalse(terminated)
+            self.assertAlmostEqual(info["reward_terms"]["pelvis_z"], 0.9455, delta=0.01)
+        finally:
+            env.close()
+
+    def test_numpy_inference_parity_and_env_rollout(self) -> None:
+        policy = self.smoke_policy
+        fixture = self.smoke_fixture
+
+        max_stdlib_err = 0.0
+        max_fixture_err = 0.0
+        for case in fixture["cases"]:
+            obs = case["obs"]
+            stdlib_act = np.asarray(infer_policy_stdlib(policy, obs), dtype=np.float64)
+            numpy_act = infer_policy_numpy(policy, obs)
+            fixture_act = np.asarray(case["expected_action"], dtype=np.float64)
+
+            self.assertEqual(numpy_act.shape, (ACTION_DIM,))
+            self.assertEqual(numpy_act.dtype, np.float32)
+            self.assertTrue(np.all(np.isfinite(numpy_act)))
+            self.assertTrue(np.all((numpy_act >= 0.0) & (numpy_act <= 1.0)))
+
+            max_stdlib_err = max(
+                max_stdlib_err, float(np.max(np.abs(numpy_act.astype(np.float64) - stdlib_act)))
+            )
+            max_fixture_err = max(
+                max_fixture_err, float(np.max(np.abs(numpy_act.astype(np.float64) - fixture_act)))
+            )
+
+        self.assertLess(max_stdlib_err, 1e-6)
+        self.assertLess(max_fixture_err, 1e-6)
+
+        # Roll out smoke policy actions inside both AnthroEnv tasks.
+        for task in ("stand_balance", "track_reference_gait"):
+            env = AnthroEnv(task=task)
+            try:
+                obs, _ = env.reset(seed=42)
+                for _ in range(10):
+                    action = infer_policy_numpy(policy, obs)
+                    self.assertTrue(env.action_space.contains(action))
+                    obs, reward, terminated, truncated, _ = env.step(action)
+                    self.assertTrue(env.observation_space.contains(obs))
+                    self.assertTrue(np.all(np.isfinite(obs)))
+                    self.assertTrue(math.isfinite(reward))
+                    if terminated or truncated:
+                        break
+            finally:
+                env.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
