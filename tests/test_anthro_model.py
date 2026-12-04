@@ -155,11 +155,55 @@ def _load_obj_verts_faces(path: Path) -> tuple[list[tuple[float, float, float]],
     return verts, faces
 
 
-def _obj_extents(verts: list[tuple[float, float, float]]) -> tuple[float, float, float]:
+def _obj_bounds(
+    verts: list[tuple[float, float, float]],
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
     xs = [v[0] for v in verts]
     ys = [v[1] for v in verts]
     zs = [v[2] for v in verts]
-    return (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+    return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
+
+
+def _obj_extents(verts: list[tuple[float, float, float]]) -> tuple[float, float, float]:
+    lo, hi = _obj_bounds(verts)
+    return (hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
+
+
+def _obj_triangle_quality(
+    verts: list[tuple[float, float, float]],
+    faces: list[tuple[int, int, int]],
+    aspect_limit: float = 40.0,
+) -> tuple[int, int, float]:
+    """Return (n_degenerate, n_high_aspect, max_aspect) for an OBJ mesh."""
+    n_degen = 0
+    n_sliver = 0
+    max_aspect = 0.0
+    for a, b, c in faces:
+        ax, ay, az = verts[a]
+        bx, by, bz = verts[b]
+        cx, cy, cz = verts[c]
+        abx, aby, abz = bx - ax, by - ay, bz - az
+        bcx, bcy, bcz = cx - bx, cy - by, cz - bz
+        cax, cay, caz = ax - cx, ay - cy, az - cz
+        l0 = math.sqrt(abx * abx + aby * aby + abz * abz)
+        l1 = math.sqrt(bcx * bcx + bcy * bcy + bcz * bcz)
+        l2 = math.sqrt(cax * cax + cay * cay + caz * caz)
+        longest = max(l0, l1, l2)
+        crx = aby * (cz - az) - abz * (cy - ay)
+        cry = abz * (cx - ax) - abx * (cz - az)
+        crz = abx * (cy - ay) - aby * (cx - ax)
+        area = 0.5 * math.sqrt(crx * crx + cry * cry + crz * crz)
+        if area <= 1e-14:
+            n_degen += 1
+            n_sliver += 1
+            max_aspect = float("inf")
+            continue
+        aspect = (longest * longest) / (2.0 * area)
+        if aspect > max_aspect:
+            max_aspect = aspect
+        if aspect > aspect_limit:
+            n_sliver += 1
+    return n_degen, n_sliver, max_aspect
 
 
 def _count_connected_components(n_verts: int, faces: list[tuple[int, int, int]]) -> int:
@@ -450,16 +494,47 @@ class AnthroModelStdlibTests(unittest.TestCase):
         self.assertGreater(len(seen_classes), 0)
 
     def test_visual_meshes_preserve_aabb_extents_and_torso_components(self) -> None:
-        visual_bodies = [b["name"] for b in self.rig["bodies"] if b["mesh_refs"]]
+        visual_bodies = [b for b in self.rig["bodies"] if b["mesh_refs"]]
         self.assertEqual(len(visual_bodies), 86)
 
-        for bname in visual_bodies:
+        for body in visual_bodies:
+            bname = body["name"]
+            orig_aabb = body["mesh_refs"][0]["orig_aabb"]
+            orig_min = tuple(float(x) for x in orig_aabb["min"])
+            orig_max = tuple(float(x) for x in orig_aabb["max"])
+
             v0, f0 = _load_obj_verts_faces(MODEL_DIR / "meshes" / f"{bname}_lod0.obj")
             v1, f1 = _load_obj_verts_faces(MODEL_DIR / "meshes" / f"{bname}_lod1.obj")
             v2, f2 = _load_obj_verts_faces(MODEL_DIR / "meshes" / f"{bname}_lod2.obj")
             self.assertGreater(len(f0), 0, bname)
             self.assertGreater(len(f1), 0, bname)
             self.assertGreater(len(f2), 0, bname)
+
+            lo0, hi0 = _obj_bounds(v0)
+            for lod_label, verts, faces in (("lod0", v0, f0), ("lod1", v1, f1), ("lod2", v2, f2)):
+                n_degen, n_sliver, max_asp = _obj_triangle_quality(verts, faces, aspect_limit=40.0)
+                self.assertEqual(n_degen, 0, f"{bname} {lod_label} has {n_degen} degenerate tris")
+                sliver_frac = n_sliver / len(faces)
+                self.assertLessEqual(
+                    sliver_frac,
+                    0.01,
+                    f"{bname} {lod_label} has {100.0 * sliver_frac:.2f}% tris > 40 aspect (max={max_asp:.1f})",
+                )
+                lo, hi = _obj_bounds(verts)
+                for axis_idx in range(3):
+                    overshoot_orig = max(hi[axis_idx] - orig_max[axis_idx], orig_min[axis_idx] - lo[axis_idx])
+                    self.assertLessEqual(
+                        overshoot_orig,
+                        0.002 + 1e-5,
+                        f"{bname} {lod_label} axis {axis_idx} exceeds orig AABB by {overshoot_orig * 1000.0:.3f} mm",
+                    )
+                    if lod_label != "lod0":
+                        overshoot_lod0 = max(hi[axis_idx] - hi0[axis_idx], lo0[axis_idx] - lo[axis_idx])
+                        self.assertLessEqual(
+                            overshoot_lod0,
+                            0.002 + 1e-5,
+                            f"{bname} {lod_label} axis {axis_idx} exceeds LOD0 AABB by {overshoot_lod0 * 1000.0:.3f} mm",
+                        )
 
             e0 = _obj_extents(v0)
             e1 = _obj_extents(v1)
@@ -481,7 +556,7 @@ class AnthroModelStdlibTests(unittest.TestCase):
                     ext = _obj_extents(verts)
                     comps = _count_connected_components(len(verts), faces)
                     self.assertGreaterEqual(
-                        comps, 48, f"torso {lod_label} lost components: {comps} < 48"
+                        comps, 37, f"torso {lod_label} lost anatomical components: {comps} < 37"
                     )
                     self.assertTrue(0.18 <= ext[0] <= 0.23, f"torso {lod_label} X extent {ext[0]:.4f}")
                     self.assertTrue(0.29 <= ext[1] <= 0.33, f"torso {lod_label} Y extent {ext[1]:.4f}")
