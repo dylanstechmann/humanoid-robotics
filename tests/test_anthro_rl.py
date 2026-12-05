@@ -349,18 +349,69 @@ class AnthroRLStdlibTests(unittest.TestCase):
             "smoke_short_run",
             "simulation_only: true",
             "https://download.pytorch.org/whl/cu124",
+            "unsafe-first-match",
+            "-CommandType Application",
+            "Running on CPU (-Device cpu).",
             "Load Policy JSON...",
         ):
             self.assertIn(token, ps1_text, f"Missing expected token in train_rtx3080.ps1: {token}")
+        self.assertNotIn("unsafe-best-match", ps1_text)
 
-        # Guard against PowerShell 7-only operators outside comments/strings.
-        for line_no, line in enumerate(ps1_text.splitlines(), start=1):
-            stripped = line.strip()
-            if stripped.startswith("#"):
-                continue
-            self.assertNotIn(" ?? ", stripped, f"PS 7-only ?? operator on line {line_no}")
-            self.assertNotIn(" && ", stripped, f"PS 7-only && operator on line {line_no}")
-            self.assertNotIn(" || ", stripped, f"PS 7-only || operator on line {line_no}")
+        # Verify Build-UvPrefix --with dependency bounds match rl/train_ppo.py PEP 723 metadata.
+        train_ppo_text = (REPO_ROOT / "rl" / "train_ppo.py").read_text(encoding="utf-8")
+        pep723_block = re.search(
+            r"# /// script\n(.*?)# ///",
+            train_ppo_text,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(pep723_block, "Missing PEP 723 header in rl/train_ppo.py")
+        assert pep723_block is not None
+        pep723_deps = re.findall(r'#\s+"([^"]+)"', pep723_block.group(1))
+        uv_with_match = re.search(
+            r"foreach\s*\(\s*\$dep\s+in\s+@\(([^)]+)\)\s*\)",
+            ps1_text,
+        )
+        self.assertIsNotNone(uv_with_match, "Missing --with dependency list in Build-UvPrefix")
+        assert uv_with_match is not None
+        ps_uv_deps = re.findall(r'"([^"]+)"', uv_with_match.group(1))
+        self.assertEqual(ps_uv_deps, pep723_deps)
+
+        # Strip PowerShell block comments, line comments, and string literals so
+        # syntax guards inspect executable code without string false positives.
+        code_only = re.sub(
+            r"<#.*?#>",
+            lambda m: "\n" * m.group(0).count("\n"),
+            ps1_text,
+            flags=re.DOTALL,
+        )
+        ps_str_or_comment_re = re.compile(
+            r"""'(?:''|[^'])*'|"(?:`.|""|[^"])*"|#[^\n]*"""
+        )
+        code_lines: list[tuple[int, str]] = []
+        for line_no, raw_line in enumerate(code_only.splitlines(), start=1):
+            stripped_code = ps_str_or_comment_re.sub(" STR ", raw_line)
+            code_lines.append((line_no, stripped_code))
+
+        # Guard against PowerShell 7-only operators (??, ??=, &&, ||) and 3+ arg Join-Path.
+        ps7_op_re = re.compile(r"\?\?=?|&&|\|\|")
+        join_path_call_re = re.compile(r"\bJoin-Path\b([^);\r\n|]*)")
+        for line_no, stripped_code in code_lines:
+            op_match = ps7_op_re.search(stripped_code)
+            if op_match is not None:
+                self.fail(f"PS 7-only operator {op_match.group(0)!r} on line {line_no}")
+            self.assertNotIn(
+                "-AdditionalChildPath",
+                stripped_code,
+                f"PS 6+-only Join-Path -AdditionalChildPath on line {line_no}",
+            )
+            for jp_match in join_path_call_re.finditer(stripped_code):
+                arg_tokens = jp_match.group(1).split()
+                positional_args = [tok for tok in arg_tokens if not tok.startswith("-")]
+                self.assertLessEqual(
+                    len(positional_args),
+                    2,
+                    f"PS 7-only 3+ arg Join-Path on line {line_no}: {jp_match.group(0)!r}",
+                )
 
         # Validate embedded single-line Python probes compile cleanly and avoid PS double-quote expansion.
         for var_name in ("PreflightCode", "ParityCode"):
