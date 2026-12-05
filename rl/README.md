@@ -32,6 +32,7 @@ via `uv run --no-project`:
 | `rl/anthro_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | `AnthroEnv(gymnasium.Env)` on `robots/anthro-01/model/anthro01_physics.xml` supporting `stand_balance`, `track_reference_gait`, and optional `pelvis_weld_stand=True`. |
 | `rl/train_ppo.py` | PEP 723 (+ `stable-baselines3`, `torch`) | Multi-env PPO trainer (`DummyVecEnv` / `SubprocVecEnv`, `VecNormalize`, periodic checkpointing, JSON policy + 3-case parity fixture export). |
 | `rl/export_policy.py` | Pure stdlib (+ lazy `numpy`/`torch`) | Schema validator, `humanoid-robotics/anthro-policy/1` JSON exporter, pure-Python `infer_policy_stdlib`, NumPy `infer_policy_numpy`, and parity fixture builder. |
+| `rl/train_rtx3080.ps1` | PowerShell 5.1 / 7+ | Windows one-command launcher tailored for an RTX 3080 Laptop GPU (16 GB VRAM / 8-core CPU / 64 GB RAM): runs CUDA preflight, launches `rl/train_ppo.py`, exports via `rl/export_policy.py`, and verifies PyTorch/NumPy/stdlib parity. |
 
 ## Smoke check and local test commands
 
@@ -58,11 +59,69 @@ uv run --no-project rl/train_ppo.py \
 ## Workstation GPU training (RTX 3080 Laptop 16 GB VRAM / 64 GB RAM / 8-core i9)
 
 Full musculoskeletal standing and gait training across 416 muscles typically
-needs millions of simulation steps. The commands below use 8 parallel CPU
+needs millions of simulation steps. The workflows below use 8 parallel CPU
 MuJoCo workers (`SubprocVecEnv`) feeding PPO policy updates on CUDA, saving
-checkpoints under gitignored `rl/checkpoints/` and `rl/runs/`:
+checkpoints under gitignored `rl/checkpoints/` and `rl/runs/`. All trained
+policies remain strictly simulation-only (`simulation_only: true`,
+`physical_operation_authorized: false`, `manufacturing_release: false`) and
+never authorize physical robot control.
 
-### Standing balance (`stand_balance`)
+### Windows one-command launcher (`rl/train_rtx3080.ps1`)
+
+On Windows (PowerShell 5.1 or PowerShell 7+), `rl/train_rtx3080.ps1` runs
+dependency and CUDA preflight checks, trains with `rl/train_ppo.py`, exports
+a Motor-Lab-ready `humanoid-robotics/anthro-policy/1` JSON policy with
+`rl/export_policy.py`, and verifies PyTorch, NumPy, and pure-stdlib/JS-schema
+parity automatically.
+
+It auto-detects `.venv\Scripts\python.exe`, `uv`, or `python` in that order.
+For repeated CUDA runs on Windows, creating a persistent `.venv` once with the
+PyTorch CUDA 12.4 wheel avoids re-resolving GPU dependencies (default PyPI on
+Windows installs CPU-only `torch`):
+
+```powershell
+# Optional one-time Windows CUDA setup from the repository root
+uv venv .venv --python 3.12
+uv pip install --python .venv\Scripts\python.exe torch --index-url https://download.pytorch.org/whl/cu124
+uv pip install --python .venv\Scripts\python.exe mujoco==4.1.0 gymnasium stable-baselines3 numpy
+```
+
+Copy-paste PowerShell launch examples (run from the repository root):
+
+```powershell
+# 1. Dry-run preview (prints resolved paths, preflight check, and exact commands without training)
+.\rl\train_rtx3080.ps1 -DryRun
+
+# 2. Standing balance on RTX 3080 (2,000,000 steps, 8 envs, CUDA -> robots/anthro-01/policies/trained_stand_balance.json)
+.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000000 -NEnvs 8
+
+# 3. Reference gait tracking on RTX 3080 (5,000,000 steps, 8 envs, CUDA -> robots/anthro-01/policies/trained_track_reference_gait.json)
+.\rl\train_rtx3080.ps1 -Task track_reference_gait -TotalTimesteps 5000000 -NEnvs 8
+
+# 4. Short CPU verification run (auto-labeled quality="smoke_short_run" because TotalTimesteps < 500000)
+.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000 -NEnvs 1 -Device cpu
+```
+
+Key launcher behaviors and options:
+
+- **Honest auto-labeling (`-Quality`):** Omitting `-Quality` automatically sets
+  `"trained_rtx3080"` when `-TotalTimesteps >= 500000` and `"smoke_short_run"`
+  when `-TotalTimesteps < 500000`, so short verification runs are never
+  mislabeled as full GPU policies.
+- **Default paths:** Checkpoints and final SB3 artifacts save to gitignored
+  `rl/runs/rtx3080_<Task>_<timestamp>` (override with `-RunDir`); policy JSON
+  exports to `robots/anthro-01/policies/trained_<Task>.json` (override with
+  `-ExportOut`), paired with `*_parity_fixture.json`.
+- **Automatic parity verification:** Unless `-SkipParityCheck` is passed, the
+  launcher exports a 3-case parity fixture and verifies schema
+  `humanoid-robotics/anthro-policy/1`, `1515 -> 416` dimensions,
+  `physics_xml_sha256`, finite tensors, and `< 1e-5` agreement across PyTorch,
+  NumPy, and pure-stdlib/JS-schema inference.
+- **Additional flags:** `-Seed` (default `42`), `-Device` (`cuda` / `auto` /
+  `cpu`), `-NetArch` (default `"256,256"`), `-NSteps`, `-BatchSize` (default
+  `512`), `-CheckpointFreq` (default `100000`), and `-PelvisWeldStand`.
+
+### Direct cross-platform CLI: standing balance (`stand_balance`)
 
 ```sh
 uv run --no-project rl/train_ppo.py \
@@ -82,7 +141,7 @@ uv run --no-project rl/train_ppo.py \
   --quality-label trained_candidate
 ```
 
-### Reference gait tracking (`track_reference_gait`)
+### Direct cross-platform CLI: reference gait tracking (`track_reference_gait`)
 
 ```sh
 uv run --no-project rl/train_ppo.py \
@@ -127,14 +186,27 @@ uv run --no-project --with mujoco==4.1.0 --with gymnasium --with stable-baseline
   --quality-label trained_candidate
 ```
 
-### Syncing exported policies into `living-settlement-sim`
+### Loading exported policies into Living Settlement Sim Motor Lab & Local Settlement Hub
 
-After validating a newly trained policy JSON and its parity fixture with
-`python3 -m unittest tests.test_anthro_rl -v`, sync the model and policy
-artifacts into the sibling `living-settlement-sim` repository via its
-`tools/sync_humanoid_model.py` helper (targeting `project/data/anthro/`),
-verify the `physics_xml_sha256` field matches the synced
-`anthro01_physics.xml`, and run the settlement browser-worker parity tests.
+Once `rl/train_rtx3080.ps1` (or `rl/export_policy.py`) writes an exported
+`humanoid-robotics/anthro-policy/1` JSON file (for example
+`robots/anthro-01/policies/trained_stand_balance.json`), you can test it in
+two ways:
+
+1. **Direct Motor Lab load (zero cloud upload):** Open Living Settlement Sim's
+   **Motor Lab**, click **`"Load Policy JSON..."`**, and select your local
+   `.json` file. Motor Lab validates the schema
+   (`humanoid-robotics/anthro-policy/1`), `1515 -> 416` dimensions,
+   `physics_xml_sha256`, and finite float32 weights entirely client-side in
+   your browser with zero cloud upload.
+2. **Local Settlement Hub or sibling repo sync:** Copy the exported `.json`
+   (and optional `*_parity_fixture.json`) into your Local Settlement Hub policy
+   directory, or (after validating with `python3 -m unittest tests.test_anthro_rl -v`)
+   sync the model and policy artifacts into the sibling `living-settlement-sim`
+   repository via its `tools/sync_humanoid_model.py` helper (targeting
+   `project/data/anthro/`), verify the `physics_xml_sha256` field matches the
+   synced `anthro01_physics.xml`, and run the settlement browser-worker parity
+   tests.
 
 ## Observation layout (`obs_dim = 1515`)
 
