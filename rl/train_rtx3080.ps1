@@ -193,8 +193,8 @@ function Resolve-Runner {
         }
     }
 
-    $uvCmd = Get-Command -Name "uv" -ErrorAction SilentlyContinue
-    if ($null -ne $uvCmd) {
+    $uvCmd = Get-Command -Name "uv" -CommandType Application -ErrorAction SilentlyContinue
+    if ($null -ne $uvCmd -and -not [string]::IsNullOrWhiteSpace($uvCmd.Source)) {
         return [PSCustomObject]@{
             Kind       = "uv"
             Executable = $uvCmd.Source
@@ -203,8 +203,8 @@ function Resolve-Runner {
         }
     }
 
-    $pyCmd = Get-Command -Name "python" -ErrorAction SilentlyContinue
-    if ($null -ne $pyCmd) {
+    $pyCmd = Get-Command -Name "python" -CommandType Application -ErrorAction SilentlyContinue
+    if ($null -ne $pyCmd -and -not [string]::IsNullOrWhiteSpace($pyCmd.Source)) {
         return [PSCustomObject]@{
             Kind       = "python"
             Executable = $pyCmd.Source
@@ -213,8 +213,8 @@ function Resolve-Runner {
         }
     }
 
-    $py3Cmd = Get-Command -Name "python3" -ErrorAction SilentlyContinue
-    if ($null -ne $py3Cmd) {
+    $py3Cmd = Get-Command -Name "python3" -CommandType Application -ErrorAction SilentlyContinue
+    if ($null -ne $py3Cmd -and -not [string]::IsNullOrWhiteSpace($py3Cmd.Source)) {
         return [PSCustomObject]@{
             Kind       = "python"
             Executable = $py3Cmd.Source
@@ -243,10 +243,10 @@ function Build-UvPrefix {
         [void]$prefix.Add("--index")
         [void]$prefix.Add("https://download.pytorch.org/whl/cu124")
         [void]$prefix.Add("--index-strategy")
-        [void]$prefix.Add("unsafe-best-match")
+        [void]$prefix.Add("unsafe-first-match")
     }
     if ($IncludeWithDeps) {
-        foreach ($dep in @("mujoco==4.1.0", "gymnasium", "stable-baselines3", "numpy", "torch")) {
+        foreach ($dep in @("mujoco==4.1.0", "gymnasium>=1.0,<2", "stable-baselines3>=2.4,<3", "numpy>=2.0,<3", "torch>=2.3")) {
             [void]$prefix.Add("--with")
             [void]$prefix.Add($dep)
         }
@@ -534,6 +534,9 @@ try {
         $gpuName = if ($probeMap.ContainsKey("GPU_NAME")) { $probeMap["GPU_NAME"] } else { "CUDA GPU" }
         $gpuVram = if ($probeMap.ContainsKey("GPU_VRAM_GIB")) { $probeMap["GPU_VRAM_GIB"] } else { "unknown" }
         Write-Host ("[PREFLIGHT] CUDA GPU detected: {0} ({1} GiB VRAM)" -f $gpuName, $gpuVram)
+        if ($Device -eq "cpu") {
+            Write-Host "[PREFLIGHT] Running on CPU (-Device cpu)."
+        }
     } elseif ($probeStatus -eq "NO_CUDA") {
         Write-Host ("[WARN] -Device cuda was requested, but torch.cuda.is_available() returned False.")
         Write-Host ("[WARN] Detected PyTorch {0} (torch.version.cuda={1})." -f $torchVer, $torchCuda)
