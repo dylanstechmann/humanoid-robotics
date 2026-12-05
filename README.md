@@ -47,4 +47,41 @@ PYTHONPATH=src python -m unittest discover -s tests
 
 The three manifests pin active inputs and evidence references across Machine CAD Agent, Open Construction Equipment, rural Florida agriculture, Habitat Resource Sandbox, the follow-drone and aerial-workload evidence chain, uniStem, artificial-womb support modeling, DNA-editing evidence, bioprinting, Research Desk, both organoid projects and iris research. Wave 4 additionally pins the symbolic inert-transfer sweep producer and fixture, the fleet survey module, the custody-chain module, the aerial review-decision and rollup modules, the reserve-margin exporter, its compound-stress profile and opt-in equipment-support stress profile/export, and the new operating-cycles, storm-sequence, habitat duty-sweep, coverage-audit, group-sweep, series-diff and scenario-coverage modules. Research-side links are receipt and custody references. They do not define biological procedures or robot permissions. Evidence-reference pin refreshes from the 2026-11-30 producer round are recorded in the [pin-refresh note](docs/pin-refresh-2026-11-30.md).
 
+## Anthro-01 Anatomical Endoskeleton & RL Scaffold
+
+`robots/anthro-01/` defines **Anthro-01**, an uncovered anatomical humanoid endoskeleton and musculotendon digital concept derived from the upstream open-source **MyoHub MyoSim** `myofullbody` model (`myo-sim==0.2.5`, Apache-2.0; see [`NOTICE`](NOTICE) and [`LICENSES/Apache-2.0-myosim.txt`](LICENSES/Apache-2.0-myosim.txt)) and compiled under **MuJoCo 4.1.0** (Apache-2.0). As with the rest of this personal hobby and learning repository, development is AI-assisted, and generated assets, physics checks, and smoke runs are agent-run until personally reviewed by the owner (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`).
+
+- **Anatomical inventory & uncovered non-organic material architecture:** `104` bodies (`86` visual bone meshes), `123` joints / DoF (`nq = 129`, `nv = 128`), `416` Hill-type musculotendon actuators, `424` spatial tendons, `51` polynomial joint couplings, and bilateral 5-finger articulated hands (`44` hand and wrist joints). Default covering is `"none"` (exposed endoskeleton) mapped conceptually for simulation bookkeeping onto Ti-6Al-4V primary bones, carbon-fiber composite axial bones, artificial muscle fiber bundles, UHMWPE tendon cables, and PEEK/ceramic joint bearings. See [`robots/anthro-01/README.md`](robots/anthro-01/README.md).
+- **Deterministic canonical model builder:** The core `humanoid_robotics` package remains stdlib-only (`dependencies = []` in `pyproject.toml`). Model assets under `robots/anthro-01/model/` (`anthro01_physics.xml`, `rig-manifest.json`, `build-manifest.json`, and 3-tier LOD body-local `.obj` bone meshes) are generated and byte-checked via the isolated PEP 723 script `tools/anthro/build_anthro_model.py`:
+
+```sh
+# Rebuild canonical Anthro-01 artifacts under robots/anthro-01/model/
+uv run --no-project tools/anthro/build_anthro_model.py emit
+
+# Verify 100% byte-for-byte determinism against checked-in model files
+uv run --no-project tools/anthro/build_anthro_model.py check
+
+# Run stdlib-only Anthro-01 unit tests (model, FK, and RL fixtures)
+PYTHONPATH=src python3 -B -m unittest discover -s tests -p 'test_anthro*.py' -v
+
+# Run full MuJoCo 4.1.0 + Gymnasium Anthro-01 verification tests
+uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m unittest tests.test_anthro_model -v
+uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy python3 -B -m unittest tests.test_anthro_rl -v
+```
+
+- **RL PPO training scaffold (`rl/`):** Provides the pure-stdlib normative gait generator (`rl/reference_gait.py`), the MuJoCo `4.1.0` Gymnasium environment (`rl/anthro_env.py` supporting `stand_balance`, `track_reference_gait`, and `--pelvis-weld-stand`), the multi-worker Stable-Baselines3 PPO trainer (`rl/train_ppo.py`), and the framework-free JSON MLP exporter and parity checker (`rl/export_policy.py`, schema `humanoid-robotics/anthro-policy/1`).
+- **Honest status of `smoke_untrained.json`:** The checked-in `robots/anthro-01/policies/smoke_untrained.json` (`"quality": "smoke_untrained"`) and its 3-case `smoke_untrained_parity_fixture.json` are an **untrained 2,000-step CPU pipeline verification check only** -- `smoke_untrained.json` does **NOT** stand or walk. It exists strictly to verify end-to-end PPO export, `VecNormalize` statistics, JSON serialization, and cross-runtime inference parity (Python stdlib, NumPy/PyTorch, and browser WASM).
+- **Local GPU training (RTX 3080 16 GB laptop):** Full 416-muscle standing and walking policies require millions of simulation steps on a local GPU workstation (`--n-envs 8 --device cuda`, checkpoints stored in gitignored `rl/checkpoints/` and `rl/runs/`). Example standing-balance run (see [`rl/README.md`](rl/README.md) for full `stand_balance`, `track_reference_gait`, `--pelvis-weld-stand`, offline re-export, and `living-settlement-sim` sync instructions):
+
+```sh
+uv run --no-project rl/train_ppo.py \
+  --task stand_balance --timesteps 2000000 --n-envs 8 --device cuda \
+  --seed 42 --net-arch 256,256 --n-steps 1024 --batch-size 512 \
+  --checkpoint-dir rl/checkpoints/stand_balance --checkpoint-freq 100000 \
+  --save-model rl/runs/stand_balance/final.zip \
+  --export-policy robots/anthro-01/policies/stand_balance_candidate.json \
+  --export-parity-fixture robots/anthro-01/policies/stand_balance_candidate_parity_fixture.json \
+  --quality-label trained_candidate
+```
+
 See [architecture and ownership](docs/architecture.md) for repository boundaries and the [roadmap](docs/roadmap.md) for the path from symbolic simulation through whole-body modeling, subsystem evidence and fabrication readiness.
