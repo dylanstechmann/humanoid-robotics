@@ -80,7 +80,7 @@ stdlib/JS vs NumPy parity verification check.
 .\rl\train_rtx3080.ps1 -Task track_reference_gait -TotalTimesteps 5000000 -NEnvs 8
 
 .EXAMPLE
-.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000 -NEnvs 1 -Device cpu
+.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000 -NEnvs 1 -Device cpu -ExportOut rl/runs/smoke_local.json
 #>
 
 [CmdletBinding()]
@@ -94,6 +94,7 @@ param(
     [ValidateRange(1, 2147483647)]
     [int]$NEnvs = 8,
 
+    [ValidateRange(0, 2147483647)]
     [int]$Seed = 42,
 
     [ValidateSet("auto", "cpu", "cuda")]
@@ -170,6 +171,108 @@ function Write-InstallHints {
     Write-Host ""
 }
 
+function Find-ApplicationCommand {
+    param(
+        [string]$Name,
+        [bool]$SkipWindowsAppsStub = $false
+    )
+    $candidates = @(Get-Command -Name $Name -CommandType Application -All -ErrorAction SilentlyContinue)
+    if ($SkipWindowsAppsStub) {
+        return ($candidates | Where-Object {
+            $null -ne $_ -and
+            -not [string]::IsNullOrWhiteSpace($_.Source) -and
+            $_.Source -notlike "*\Microsoft\WindowsApps\python*.exe"
+        } | Select-Object -First 1)
+    }
+    return ($candidates | Where-Object {
+        $null -ne $_ -and -not [string]::IsNullOrWhiteSpace($_.Source)
+    } | Select-Object -First 1)
+}
+
+function Invoke-NativeCommand {
+    param(
+        [string]$Executable,
+        [string[]]$Arguments
+    )
+    $prevErrorAction = $ErrorActionPreference
+    $hasNativePref = $false
+    $prevNativePref = $false
+    $nativePrefVar = Get-Variable -Name "PSNativeCommandUseErrorActionPreference" -ErrorAction SilentlyContinue
+    if ($null -ne $nativePrefVar) {
+        $hasNativePref = $true
+        $prevNativePref = [bool]$nativePrefVar.Value
+    }
+    $exitCode = 1
+    try {
+        $ErrorActionPreference = "Continue"
+        if ($hasNativePref) {
+            $PSNativeCommandUseErrorActionPreference = $false
+        }
+        $global:LASTEXITCODE = 0
+        & $Executable @Arguments | Out-Host
+        if ($null -ne $global:LASTEXITCODE) {
+            $exitCode = [int]$global:LASTEXITCODE
+        }
+    }
+    finally {
+        $ErrorActionPreference = $prevErrorAction
+        if ($hasNativePref) {
+            $PSNativeCommandUseErrorActionPreference = $prevNativePref
+        }
+    }
+    return $exitCode
+}
+
+function Invoke-NativeCapture {
+    param(
+        [string]$Executable,
+        [string[]]$Arguments
+    )
+    $prevErrorAction = $ErrorActionPreference
+    $hasNativePref = $false
+    $prevNativePref = $false
+    $nativePrefVar = Get-Variable -Name "PSNativeCommandUseErrorActionPreference" -ErrorAction SilentlyContinue
+    if ($null -ne $nativePrefVar) {
+        $hasNativePref = $true
+        $prevNativePref = [bool]$nativePrefVar.Value
+    }
+    $stdoutList = New-Object System.Collections.Generic.List[string]
+    $stderrList = New-Object System.Collections.Generic.List[string]
+    $exitCode = 1
+    try {
+        $ErrorActionPreference = "Continue"
+        if ($hasNativePref) {
+            $PSNativeCommandUseErrorActionPreference = $false
+        }
+        $global:LASTEXITCODE = 0
+        $rawOutput = @(& $Executable @Arguments 2>&1)
+        if ($null -ne $global:LASTEXITCODE) {
+            $exitCode = [int]$global:LASTEXITCODE
+        }
+        foreach ($record in $rawOutput) {
+            if ($record -is [System.Management.Automation.ErrorRecord]) {
+                $errText = if ($null -ne $record.Exception) { [string]$record.Exception.Message } else { [string]$record }
+                if (-not [string]::IsNullOrWhiteSpace($errText)) {
+                    [void]$stderrList.Add($errText)
+                }
+            } else {
+                [void]$stdoutList.Add([string]$record)
+            }
+        }
+    }
+    finally {
+        $ErrorActionPreference = $prevErrorAction
+        if ($hasNativePref) {
+            $PSNativeCommandUseErrorActionPreference = $prevNativePref
+        }
+    }
+    return [PSCustomObject]@{
+        ExitCode = $exitCode
+        StdOut   = $stdoutList.ToArray()
+        StdErr   = $stderrList.ToArray()
+    }
+}
+
 function Resolve-Runner {
     param([string]$RepoRoot)
 
@@ -193,8 +296,8 @@ function Resolve-Runner {
         }
     }
 
-    $uvCmd = Get-Command -Name "uv" -CommandType Application -ErrorAction SilentlyContinue
-    if ($null -ne $uvCmd -and -not [string]::IsNullOrWhiteSpace($uvCmd.Source)) {
+    $uvCmd = Find-ApplicationCommand -Name "uv"
+    if ($null -ne $uvCmd) {
         return [PSCustomObject]@{
             Kind       = "uv"
             Executable = $uvCmd.Source
@@ -203,8 +306,8 @@ function Resolve-Runner {
         }
     }
 
-    $pyCmd = Get-Command -Name "python" -CommandType Application -ErrorAction SilentlyContinue
-    if ($null -ne $pyCmd -and -not [string]::IsNullOrWhiteSpace($pyCmd.Source)) {
+    $pyCmd = Find-ApplicationCommand -Name "python" -SkipWindowsAppsStub $true
+    if ($null -ne $pyCmd) {
         return [PSCustomObject]@{
             Kind       = "python"
             Executable = $pyCmd.Source
@@ -213,8 +316,8 @@ function Resolve-Runner {
         }
     }
 
-    $py3Cmd = Get-Command -Name "python3" -CommandType Application -ErrorAction SilentlyContinue
-    if ($null -ne $py3Cmd -and -not [string]::IsNullOrWhiteSpace($py3Cmd.Source)) {
+    $py3Cmd = Find-ApplicationCommand -Name "python3" -SkipWindowsAppsStub $true
+    if ($null -ne $py3Cmd) {
         return [PSCustomObject]@{
             Kind       = "python"
             Executable = $py3Cmd.Source
@@ -489,16 +592,18 @@ try {
 
     # Preflight: verify required Python packages and probe CUDA GPU when requested.
     Write-Host ("[PREFLIGHT] Checking Python dependencies and compute device via {0}..." -f $Runner.Label)
-    $probeLines = @(& $Runner.Executable @PreflightRunnerArgs)
-    $probeExit = $LASTEXITCODE
-    if ($probeExit -ne 0) {
-        Write-Host ("[ERROR] Preflight Python check failed with exit code {0}." -f $probeExit)
+    $probeResult = Invoke-NativeCapture -Executable $Runner.Executable -Arguments $PreflightRunnerArgs
+    if ($probeResult.ExitCode -ne 0) {
+        Write-Host ("[ERROR] Preflight Python check failed with exit code {0}." -f $probeResult.ExitCode)
+        foreach ($errLine in @($probeResult.StdErr)) {
+            Write-Host ("[PREFLIGHT STDERR] {0}" -f $errLine)
+        }
         Write-InstallHints
         exit 1
     }
 
     $probeMap = @{}
-    foreach ($line in $probeLines) {
+    foreach ($line in @($probeResult.StdOut)) {
         $text = [string]$line
         $eqIdx = $text.IndexOf("=")
         if ($eqIdx -gt 0) {
@@ -542,7 +647,7 @@ try {
         Write-Host ("[WARN] Detected PyTorch {0} (torch.version.cuda={1})." -f $torchVer, $torchCuda)
         Write-InstallHints
         Write-Host "[HINT] If you want to test on CPU without CUDA right now, re-run with:"
-        Write-Host "  .\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000 -NEnvs 1 -Device cpu"
+        Write-Host "  .\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000 -NEnvs 1 -Device cpu -ExportOut rl/runs/smoke_local.json"
         exit 1
     } elseif ($Device -eq "auto") {
         Write-Host "[WARN] CUDA GPU not detected; continuing on CPU via -Device auto."
@@ -552,6 +657,9 @@ try {
 
     if ($probeStatus -ne "OK") {
         Write-Host ("[ERROR] Unexpected preflight status: {0}" -f $probeStatus)
+        foreach ($errLine in @($probeResult.StdErr)) {
+            Write-Host ("[PREFLIGHT STDERR] {0}" -f $errLine)
+        }
         Write-InstallHints
         exit 1
     }
@@ -562,8 +670,7 @@ try {
     Write-Host ""
     Write-Host "[STEP 1/3] Starting PPO training (rl/train_ppo.py)..."
     Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $TrainRunnerArgs))
-    & $Runner.Executable @TrainRunnerArgs
-    $trainExit = $LASTEXITCODE
+    $trainExit = Invoke-NativeCommand -Executable $Runner.Executable -Arguments $TrainRunnerArgs
     if ($trainExit -ne 0) {
         throw ("PPO training failed with exit code {0}." -f $trainExit)
     }
@@ -579,8 +686,7 @@ try {
     Write-Host ""
     Write-Host "[STEP 2/3] Exporting humanoid-robotics/anthro-policy/1 JSON via rl/export_policy.py..."
     Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $ExportRunnerArgs))
-    & $Runner.Executable @ExportRunnerArgs
-    $exportExit = $LASTEXITCODE
+    $exportExit = Invoke-NativeCommand -Executable $Runner.Executable -Arguments $ExportRunnerArgs
     if ($exportExit -ne 0) {
         throw ("Policy export failed with exit code {0}." -f $exportExit)
     }
@@ -595,8 +701,7 @@ try {
         Write-Host "[STEP 3/3] Skipping post-export stdlib/JS vs NumPy parity check (-SkipParityCheck)."
     } else {
         Write-Host "[STEP 3/3] Verifying schema (humanoid-robotics/anthro-policy/1), 1515 -> 416 dims, finite tensors, and stdlib/JS vs NumPy parity..."
-        & $Runner.Executable @ParityRunnerArgs
-        $parityExit = $LASTEXITCODE
+        $parityExit = Invoke-NativeCommand -Executable $Runner.Executable -Arguments $ParityRunnerArgs
         if ($parityExit -ne 0) {
             throw ("Export parity verification failed with exit code {0}." -f $parityExit)
         }
