@@ -98,8 +98,9 @@ Copy-paste PowerShell launch examples (run from the repository root):
 # 3. Reference gait tracking on RTX 3080 (5,000,000 steps, 8 envs, CUDA -> robots/anthro-01/policies/trained_track_reference_gait.json)
 .\rl\train_rtx3080.ps1 -Task track_reference_gait -TotalTimesteps 5000000 -NEnvs 8
 
-# 4. Short CPU verification run (auto-labeled quality="smoke_short_run" because TotalTimesteps < 500000)
-.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000 -NEnvs 1 -Device cpu
+# 4. Short CPU verification run (auto-labeled quality="smoke_short_run" because TotalTimesteps < 500000;
+#    writes to gitignored rl/runs/ so throwaway smoke tests do not dirty tracked robots/anthro-01/policies/)
+.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000 -NEnvs 1 -Device cpu -ExportOut rl/runs/smoke_local.json
 ```
 
 Key launcher behaviors and options:

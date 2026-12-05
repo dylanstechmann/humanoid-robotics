@@ -351,11 +351,43 @@ class AnthroRLStdlibTests(unittest.TestCase):
             "https://download.pytorch.org/whl/cu124",
             "unsafe-first-match",
             "-CommandType Application",
+            "Select-Object -First 1",
             "Running on CPU (-Device cpu).",
             "Load Policy JSON...",
         ):
             self.assertIn(token, ps1_text, f"Missing expected token in train_rtx3080.ps1: {token}")
         self.assertNotIn("unsafe-best-match", ps1_text)
+
+        # Verify $Seed rejects negative values (NumPy requires seed >= 0).
+        self.assertRegex(
+            ps1_text,
+            r"\[ValidateRange\(0,\s*2147483647\)\]\s*\[int\]\$Seed\s*=",
+        )
+
+        # Verify all native runner executions are isolated under $ErrorActionPreference = "Continue"
+        # (and PS 7.3+ $PSNativeCommandUseErrorActionPreference = $false) inside Invoke-Native* helpers.
+        self.assertNotIn(
+            "& $Runner.Executable",
+            ps1_text,
+            "Direct & $Runner.Executable call bypasses Invoke-NativeCommand / Invoke-NativeCapture isolation",
+        )
+        for helper_name in ("Invoke-NativeCommand", "Invoke-NativeCapture"):
+            fn_match = re.search(
+                rf"function\s+{helper_name}\s*\{{(.*?)\n\}}",
+                ps1_text,
+                flags=re.DOTALL,
+            )
+            self.assertIsNotNone(fn_match, f"Missing native isolation helper {helper_name}")
+            assert fn_match is not None
+            fn_body = fn_match.group(1)
+            self.assertIn('$ErrorActionPreference = "Continue"', fn_body)
+            self.assertIn("PSNativeCommandUseErrorActionPreference", fn_body)
+            self.assertIn("finally", fn_body)
+            self.assertIn("$ErrorActionPreference = $prevErrorAction", fn_body)
+            self.assertIn("& $Executable @Arguments", fn_body)
+            if helper_name == "Invoke-NativeCapture":
+                self.assertIn("[System.Management.Automation.ErrorRecord]", fn_body)
+                self.assertIn("2>&1", fn_body)
 
         # Verify Build-UvPrefix --with dependency bounds match rl/train_ppo.py PEP 723 metadata.
         train_ppo_text = (REPO_ROOT / "rl" / "train_ppo.py").read_text(encoding="utf-8")
