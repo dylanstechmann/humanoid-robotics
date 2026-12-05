@@ -7,6 +7,7 @@ automatically whenever those packages are importable.
 
 from __future__ import annotations
 
+import ast
 import base64
 import contextlib
 import io
@@ -279,6 +280,7 @@ class AnthroRLStdlibTests(unittest.TestCase):
             REPO_ROOT / "rl" / "anthro_env.py",
             REPO_ROOT / "rl" / "train_ppo.py",
             REPO_ROOT / "rl" / "export_policy.py",
+            REPO_ROOT / "rl" / "train_rtx3080.ps1",
             REPO_ROOT / "rl" / "README.md",
             SMOKE_POLICY_PATH,
             SMOKE_FIXTURE_PATH,
@@ -290,6 +292,86 @@ class AnthroRLStdlibTests(unittest.TestCase):
             self.assertTrue(raw.isascii(), f"Non-ASCII character in {path.name}")
             match = FORBIDDEN_PATH_RE.search(raw)
             self.assertIsNone(match, f"Forbidden host path in {path.name}: {match}")
+
+    def test_rtx3080_powershell_launcher_cli_contract(self) -> None:
+        def _extract_argparse_flags(py_path: Path) -> set[str]:
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            flags: set[str] = set()
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "add_argument"
+                ):
+                    for arg in node.args:
+                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                            if arg.value.startswith("--"):
+                                flags.add(arg.value)
+            return flags
+
+        ps1_path = REPO_ROOT / "rl" / "train_rtx3080.ps1"
+        ps1_text = ps1_path.read_text(encoding="utf-8")
+
+        train_script_flags = _extract_argparse_flags(REPO_ROOT / "rl" / "train_ppo.py")
+        export_script_flags = _extract_argparse_flags(REPO_ROOT / "rl" / "export_policy.py")
+
+        ps_train_flags = set(re.findall(r'\$TrainPayload\.Add\("(--[a-z0-9-]+)"\)', ps1_text))
+        ps_export_flags = set(re.findall(r'\$ExportPayload\.Add\("(--[a-z0-9-]+)"\)', ps1_text))
+
+        self.assertGreaterEqual(len(ps_train_flags), 8)
+        self.assertGreaterEqual(len(ps_export_flags), 6)
+        self.assertEqual(
+            ps_train_flags - train_script_flags,
+            set(),
+            f"Unknown rl/train_ppo.py flags in train_rtx3080.ps1: {ps_train_flags - train_script_flags}",
+        )
+        self.assertEqual(
+            ps_export_flags - export_script_flags,
+            set(),
+            f"Unknown rl/export_policy.py flags in train_rtx3080.ps1: {ps_export_flags - export_script_flags}",
+        )
+
+        # Required parameters, safety framing, quality guard, and PS 5.1 safety rules.
+        for token in (
+            "Set-StrictMode -Version Latest",
+            '$ErrorActionPreference = "Stop"',
+            "[string]$Task",
+            "[int]$TotalTimesteps",
+            "[int]$NEnvs",
+            "[int]$Seed",
+            "[string]$Device",
+            "[string]$RunDir",
+            "[string]$ExportOut",
+            "[string]$Quality",
+            "[switch]$DryRun",
+            "[switch]$SkipParityCheck",
+            "trained_rtx3080",
+            "smoke_short_run",
+            "simulation_only: true",
+            "https://download.pytorch.org/whl/cu124",
+            "Load Policy JSON...",
+        ):
+            self.assertIn(token, ps1_text, f"Missing expected token in train_rtx3080.ps1: {token}")
+
+        # Guard against PowerShell 7-only operators outside comments/strings.
+        for line_no, line in enumerate(ps1_text.splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            self.assertNotIn(" ?? ", stripped, f"PS 7-only ?? operator on line {line_no}")
+            self.assertNotIn(" && ", stripped, f"PS 7-only && operator on line {line_no}")
+            self.assertNotIn(" || ", stripped, f"PS 7-only || operator on line {line_no}")
+
+        # Validate embedded single-line Python probes compile cleanly and avoid PS double-quote expansion.
+        for var_name in ("PreflightCode", "ParityCode"):
+            m = re.search(rf'^\${var_name}\s*=\s*"([^"\r\n]+)"\s*$', ps1_text, flags=re.MULTILINE)
+            self.assertIsNotNone(m, f"Could not find single-line ${var_name} in train_rtx3080.ps1")
+            assert m is not None
+            py_src = m.group(1)
+            self.assertNotIn('"', py_src)
+            self.assertNotIn("$", py_src)
+            self.assertNotIn("`", py_src)
+            compile(py_src, f"train_rtx3080.ps1:{var_name}", "exec")
 
 
 @unittest.skipUnless(HAS_RL_DEPS, "mujoco, gymnasium, and numpy are required")
