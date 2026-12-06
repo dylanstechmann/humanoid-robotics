@@ -90,7 +90,7 @@
       "boundary": "simulated facilities-support bookkeeping only; no biological or clinical claim"
     },
     {
-      "project": "base-editing-evidence",
+      "project": "base-editing-hub",
       "artifact": "src/baseevidence/coverage_audit.py",
       "expected_sha256": "9a0348f43f30ce5cbb62c5b2de85117fe8099247b56e15e2682de6739c826737",
       "relationship": "deterministic evidence coverage audit module over the evidence inventory",
@@ -114,7 +114,7 @@
       "boundary": "development-only receipts with held-out groups excluded; no biological claim"
     },
     {
-      "project": "iris-color-without-contacts",
+      "project": "reversible-iris-color-change",
       "artifact": "analysis/audit_scenario_coverage.py",
       "expected_sha256": "a13dc8b40275b1d08152f8f188a03171abc699ded53470cb49d39834e0b6f4b5",
       "relationship": "per-scenario descriptive coverage audit without pooled or interval statistics",

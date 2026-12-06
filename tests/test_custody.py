@@ -173,6 +173,28 @@ class CustodyAuditTests(unittest.TestCase):
         self.assertEqual(bad["status"], "blocked")
         self.assertIn("iris:project_schema_mismatch", bad["blockers"])
 
+    def test_v2_base_editing_hub_receipt_accepted_and_mismatch_blocked(self):
+        v1 = self._baseevidence_receipt()
+        res_v1 = audit_custody(v1)
+        self.assertEqual(res_v1["status"], "eligible_inert_custody_receipt")
+        self.assertEqual(res_v1["source_project"], "base-editing-hub")
+
+        v2 = self._baseevidence_receipt()
+        v2["schema"] = "base-editing-hub/desk-receipt/2"
+        v2["project"] = "base-editing-hub"
+        v2["legacy_project_id"] = "base-editing-evidence"
+        res_v2 = audit_custody(v2)
+        self.assertEqual(res_v2["status"], "eligible_inert_custody_receipt")
+        self.assertEqual(res_v2["receipt_schema"], "base-editing-hub/desk-receipt/2")
+        self.assertEqual(res_v2["source_project"], "base-editing-hub")
+        self.assertEqual(res_v2["producer"], "base-editing-hub")
+
+        mismatched = dict(v2)
+        mismatched["project"] = "base-editing-evidence"
+        bad = audit_custody(mismatched)
+        self.assertEqual(bad["status"], "blocked")
+        self.assertIn("baseevidence:project_schema_mismatch", bad["blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()

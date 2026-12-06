@@ -98,7 +98,7 @@
       "boundary": "simulated facilities-support receipt reference only; no biological or clinical claim"
     },
     {
-      "project": "base-editing-evidence",
+      "project": "base-editing-hub",
       "artifact": "data/plant_addendum.json",
       "expected_sha256": "bffc1c0e10a1daa4ee3d374d4dacef9c87bcde2fa93da81ac6663b0994917880",
       "relationship": "additive plant errata and agricultural boundary metadata for desk receipts",
@@ -130,7 +130,7 @@
       "boundary": "development-only receipt provenance; held-out groups excluded and no biological claim"
     },
     {
-      "project": "iris-color-without-contacts",
+      "project": "reversible-iris-color-change",
       "artifact": "analysis/strata-reporting-fixture.json",
       "expected_sha256": "c4571e17852ba2775b478118ab6b42440d6c17e6c7a6cf7e5e3e01a59e2aa974",
       "relationship": "per-scenario descriptive reporting fixture linked into desk provenance receipts",
