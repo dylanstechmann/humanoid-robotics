@@ -58,6 +58,7 @@ REQUIRED_LAB_RECEIPT_TYPES = (
     "iris-color-without-contacts/desk-receipt/1",
 )
 LAB_RECEIPT_TYPE_ALIASES = {
+    "base-editing-hub/desk-receipt/2": "baseevidence-desk-receipt/1",
     "reversible-iris-color-change/desk-receipt/2": "iris-color-without-contacts/desk-receipt/1",
 }
 REFERENCE_KEYS = frozenset(
