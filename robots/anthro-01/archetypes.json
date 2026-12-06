@@ -1,0 +1,57 @@
+{
+  "archetypes": {
+    "compact_lab": {
+      "base_speed_mps": 1.6,
+      "dexterity_base_cycle_s": 12.8,
+      "heat_factor": 0.92,
+      "label": "Compact Lab",
+      "payload_class_kg": 6.0,
+      "speed_mult": 1.04,
+      "starter_parts": {
+        "arm": "arm_precision_micro",
+        "battery_pack": "battery_pack_1200wh",
+        "chassis": "chassis_humanoid_std",
+        "gripper": "gripper_dexterous_5f",
+        "sensor_head": "sensor_head_lidar_bio",
+        "tool_mount": "tool_mount_diagnostics"
+      }
+    },
+    "heavy_utility": {
+      "base_speed_mps": 1.6,
+      "dexterity_base_cycle_s": 17.2,
+      "heat_factor": 1.15,
+      "label": "Heavy Utility",
+      "payload_class_kg": 28.0,
+      "speed_mult": 0.9,
+      "starter_parts": {
+        "arm": "arm_heavy_actuator",
+        "battery_pack": "battery_pack_2400wh",
+        "chassis": "chassis_humanoid_std",
+        "gripper": "gripper_heavy_clamp",
+        "sensor_head": "sensor_head_rgb_imu",
+        "tool_mount": "tool_mount_diagnostics"
+      }
+    },
+    "standard_anthro": {
+      "base_speed_mps": 1.6,
+      "dexterity_base_cycle_s": 14.2,
+      "heat_factor": 1.0,
+      "label": "Standard Anthro",
+      "payload_class_kg": 12.0,
+      "speed_mult": 1.0,
+      "starter_parts": {
+        "arm": "arm_utility_6dof",
+        "battery_pack": "battery_pack_1200wh",
+        "chassis": "chassis_humanoid_std",
+        "gripper": "gripper_parallel_std",
+        "sensor_head": "sensor_head_rgb_imu",
+        "tool_mount": "tool_mount_sanitation"
+      }
+    }
+  },
+  "default_archetype": "standard_anthro",
+  "manufacturing_release": false,
+  "physical_operation_authorized": false,
+  "schema": "humanoid-robotics/fleet-archetypes/1",
+  "simulation_only": true
+}

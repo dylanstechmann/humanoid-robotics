@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from .anthro_specs import audit_anthro_specs
 from .custody import audit_custody
 from .fleet import audit_fleet
 from .links import audit_links
@@ -12,6 +13,7 @@ from .operating_cycles import audit_operating_cycles
 from .readiness import audit_readiness
 from .reserve_margin import SHARED_BUS_PROFILE_ARTIFACT, audit_reserve_margin
 from .robot_operations import audit_robot_operations
+from .settlement_intake import audit_settlement_run
 from .storm_receipt import audit_storm_receipt
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
@@ -81,6 +83,13 @@ def main(argv=None):
     robot_operations.add_argument("registry", type=Path)
     robot_operations.add_argument("--workspace", type=Path, required=True)
 
+    anthro_specs = commands.add_parser("audit-anthro-specs", help="audit Anthro-01 profile, covering specs, and fleet archetypes")
+    anthro_specs.add_argument("profile", type=Path)
+
+    settlement_run = commands.add_parser("audit-settlement-run", help="audit settlement-sim/contribution/1 intake bundles")
+    settlement_run.add_argument("target", type=Path)
+    settlement_run.add_argument("--allow-empty-dir", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "audit-task":
@@ -109,6 +118,10 @@ def main(argv=None):
             result = audit_operating_cycles(args.cycles, args.manifest, args.work_breakdown)
         elif args.command == "audit-robot-operations":
             result = audit_robot_operations(_read(args.registry), args.workspace)
+        elif args.command == "audit-anthro-specs":
+            result = audit_anthro_specs(args.profile)
+        elif args.command == "audit-settlement-run":
+            result = audit_settlement_run(args.target, allow_empty_dir=args.allow_empty_dir)
         else:
             raise TaskContractError(f"unknown command: {args.command}")
     except TaskContractError as error:

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Run standalone stdlib unit tests (17 modules)
+        run: |
+          PYTHONPATH=src python3 -B -m unittest \
+            tests.test_anthro_model \
+            tests.test_anthro_rl \
+            tests.test_anthro_specs \
+            tests.test_benchmarks \
+            tests.test_settlement_intake \
+            tests.test_course_fixture_export \
+            tests.test_custody \
+            tests.test_custody_wave4 \
+            tests.test_fleet \
+            tests.test_links \
+            tests.test_multisite \
+            tests.test_readiness \
+            tests.test_reserve_margin \
+            tests.test_strict_json \
+            tests.test_sweep \
+            tests.test_task \
+            tests.test_variants -v
+
+      - name: Verify deterministic Anthro-01 model build
+        run: uv run --no-project tools/anthro/build_anthro_model.py check
+
+      - name: Validate M8/M9 Anthro-01 specs and settlement intake
+        run: |
+          PYTHONPATH=src python3 -B -m humanoid_robotics audit-anthro-specs robots/anthro-01/profile.json
+          PYTHONPATH=src python3 -B -m humanoid_robotics audit-settlement-run experiments/settlement_runs/
+
+      - name: Run MuJoCo 4.1.0 model, benchmark, and RL tests
+        run: |
+          uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m unittest tests.test_anthro_model tests.test_benchmarks -v
+          uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy python3 -B -m unittest tests.test_anthro_rl -v
+
+      - name: Run reproducible 4-benchmark harness suite
+        run: uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m benchmarks.run_all --seed 42 --steps 100
+
+      - name: Verify course fixture determinism
+        run: |
+          python3 -B tools/export_course_fixture.py --out "$RUNNER_TEMP/course-fixture.json" --force
+          cmp -s "$RUNNER_TEMP/course-fixture.json" examples/course-scheduling-fixture.json

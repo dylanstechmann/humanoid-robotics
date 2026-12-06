@@ -22,6 +22,12 @@
     "package": "myo-sim==0.2.5",
     "repository": "MyoHub/myo_sim"
   },
+  "archetypes_file": "robots/anthro-01/archetypes.json",
+  "available_archetypes": [
+    "standard_anthro",
+    "compact_lab",
+    "heavy_utility"
+  ],
   "available_coverings": [
     "none",
     "legacy_printed_shell",
@@ -37,6 +43,7 @@
     "simulation_only": true
   },
   "covering_default": "none",
+  "covering_specs_file": "robots/anthro-01/coverings.json",
   "evidence": {
     "balance_and_contact": "missing",
     "manufacturing_release": "missing",
@@ -44,6 +51,7 @@
     "protective_functions": "missing",
     "whole_body_simulation": "missing"
   },
+  "hands_unobscured_across_coverings": true,
   "id": "anthro-01",
   "materials": {
     "bones_axial": {
