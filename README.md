@@ -91,4 +91,4 @@ uv run --no-project rl/train_ppo.py \
   --quality-label trained_candidate
 ```
 
-See [architecture and ownership](docs/architecture.md) for repository boundaries and the [roadmap](docs/roadmap.md) for the path from symbolic simulation through whole-body modeling, subsystem evidence and fabrication readiness.
+See [architecture and ownership](docs/architecture.md) for repository boundaries, the [roadmap](docs/roadmap.md) for the path from symbolic simulation through whole-body modeling, subsystem evidence and fabrication readiness, and the [Antigravity workflow playbook](docs/antigravity-workflow-playbook.md) for repo-local agent rules and MuJoCo skill workflows.
