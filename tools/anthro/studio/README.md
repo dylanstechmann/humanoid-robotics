@@ -1,0 +1,49 @@
+# Anthro-01 MuJoCo Studio Workspace
+
+Interactive MuJoCo Studio Web + Dear ImGui inspection workspace for Anthro-01.
+
+**Safety & Policy Scope:** `SIMULATION ONLY / smoke_untrained`. The bundled
+`robots/anthro-01/policies/smoke_untrained.json` checkpoint is an untrained
+pipeline smoke-test policy and is not qualified for physical operation.
+
+## Architecture
+
+- `messages.py` -- Shared `@dataclass(frozen=True)` `PlaybackStateSnapshot` and
+  control events (`SetClipEvent`, `SetPhaseEvent`, `SetHandPostureEvent`,
+  `SetSceneOptionsEvent`, `SetPlayModeEvent`, `ResetPoseEvent`).
+- `sim_plugin.py` -- `AnthroSimPlugin` running on the simulation thread. Builds
+  the visual `MjSpec` scene via `tools/anthro/compose_anthro_scene.py`, handles
+  kinematic clip playback/scrubbing via `rl/reference_gait.py` (`StepEvent`
+  at `Priority.USER` consumes stepping in kinematic modes), and runs tonic or
+  `smoke_untrained.json` controls in physics modes.
+- `viewer_plugin.py` -- `AnthroViewerPlugin` running on the viewer thread.
+  Renders the Dear ImGui control panel using the Tables API and `ListClipper`
+  for the 416-actuator telemetry view, decoupled from physics execution.
+
+## Launch
+
+Run `studiod.py` from `<repo_root>` with a Python environment providing
+`mujoco==4.1.0`:
+
+```sh
+uv run --no-project --with mujoco==4.1.0 --with numpy \
+  python3 <skill_dir>/mujoco-studio-sidecar/scripts/studiod.py \
+  --workspace_dir=tools/anthro/studio
+```
+
+Open `[MuJoCo Studio](sidecar://robotics/mujoco_studio/)` in the IDE sidecar
+pane (or `http://127.0.0.1:<http_port>` locally) once ready.
+
+## Headless Verification
+
+```sh
+uv run --no-project --with mujoco==4.1.0 --with numpy \
+  python3 <skill_dir>/mujoco-studio-sidecar/scripts/studiod.py \
+  --workspace_dir=tools/anthro/studio \
+  --headless_test_steps=3 \
+  --session_file=<runtime_dir>/session.json \
+  --runtime_dir=<runtime_dir>
+```
+
+Check `<runtime_dir>/status.json` for `"ok": true` across `scene`, `messages`,
+`sim_plugin`, and `viewer_plugin`.

@@ -1,0 +1,516 @@
+"""Acceptance tests for Anthro-01 showcase rendering and MuJoCo Studio workspace (R3).
+
+Stdlib tests execute under ``PYTHONPATH=src python3 -B -m unittest discover -s tests``
+with zero third-party dependencies. MuJoCo 4.1.0, showcase rendering, and
+``studiod.py`` headless tests run whenever required packages are importable.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+RENDER_SCRIPT_PATH = REPO_ROOT / "tools" / "anthro" / "render_anthro_visuals.py"
+STUDIO_DIR = REPO_ROOT / "tools" / "anthro" / "studio"
+MESSAGES_PATH = STUDIO_DIR / "messages.py"
+SIM_PLUGIN_PATH = STUDIO_DIR / "sim_plugin.py"
+VIEWER_PLUGIN_PATH = STUDIO_DIR / "viewer_plugin.py"
+STUDIO_README_PATH = STUDIO_DIR / "README.md"
+
+FORBIDDEN_PATH_RE = re.compile(
+    "|".join(
+        (
+            "/work" + "space/",
+            "/ho" + "me/",
+            "/Us" + "ers/",
+            r"[A-Za-z]:\\",
+        )
+    )
+)
+
+try:
+    import mujoco  # type: ignore[import-not-found]
+    import numpy as np  # type: ignore[import-not-found]
+
+    HAS_MUJOCO_NUMPY = True
+except ImportError:
+    mujoco = None
+    np = None
+    HAS_MUJOCO_NUMPY = False
+
+try:
+    from absl import flags  # type: ignore[import-not-found]  # noqa: F401
+    import av  # type: ignore[import-not-found]  # noqa: F401
+    from PIL import Image  # type: ignore[import-not-found]
+
+    HAS_RENDER_DEPS = HAS_MUJOCO_NUMPY
+except ImportError:
+    Image = None
+    HAS_RENDER_DEPS = False
+
+try:
+    from mujoco.studio import messages as studio_messages  # type: ignore[import-not-found]
+    from mujoco.studio import plugin as studio_plugin  # type: ignore[import-not-found]  # noqa: F401
+
+    HAS_STUDIO_DEPS = HAS_MUJOCO_NUMPY
+except ImportError:
+    studio_messages = None
+    HAS_STUDIO_DEPS = False
+
+
+def _extract_pep723_deps(py_path: Path) -> list[str]:
+    text = py_path.read_text(encoding="utf-8")
+    block = re.search(r"# /// script\n(.*?)# ///", text, flags=re.DOTALL)
+    if block is None:
+        return []
+    return re.findall(r'#\s+"([^"]+)"', block.group(1))
+
+
+def _resolve_studiod_script() -> Path | None:
+    cand = (
+        Path.home()
+        / ".gemini"
+        / "config"
+        / "plugins"
+        / "robotics"
+        / "skills"
+        / "mujoco-studio-sidecar"
+        / "scripts"
+        / "studiod.py"
+    )
+    return cand if cand.is_file() else None
+
+
+class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
+    def test_m3_files_exist_pure_ascii_and_zero_host_paths(self) -> None:
+        paths = (
+            RENDER_SCRIPT_PATH,
+            MESSAGES_PATH,
+            SIM_PLUGIN_PATH,
+            VIEWER_PLUGIN_PATH,
+            STUDIO_README_PATH,
+            Path(__file__).resolve(),
+        )
+        for path in paths:
+            self.assertTrue(path.is_file(), f"Missing expected M3 file: {path}")
+            raw = path.read_text(encoding="utf-8")
+            self.assertTrue(raw.isascii(), f"Non-ASCII character in {path.name}")
+            match = FORBIDDEN_PATH_RE.search(raw)
+            self.assertIsNone(
+                match, f"Forbidden host path substring in {path.name}: {match}"
+            )
+
+    def test_studio_plugin_event_boundaries_and_safety_markers(self) -> None:
+        sim_src = SIM_PLUGIN_PATH.read_text(encoding="utf-8")
+        self.assertNotIn(
+            "UpdateEvent",
+            sim_src,
+            "SimPlugin must never subscribe to viewer-thread UpdateEvent",
+        )
+        sim_tree = ast.parse(sim_src, filename=str(SIM_PLUGIN_PATH))
+        handler_events: set[str] = set()
+        for node in ast.walk(sim_tree):
+            if isinstance(node, ast.FunctionDef):
+                is_handler = any(
+                    (
+                        isinstance(dec, ast.Attribute)
+                        and dec.attr == "handler"
+                    )
+                    or (
+                        isinstance(dec, ast.Call)
+                        and isinstance(dec.func, ast.Attribute)
+                        and dec.func.attr == "handler"
+                    )
+                    for dec in node.decorator_list
+                )
+                if is_handler and len(node.args.args) >= 2:
+                    ann = node.args.args[1].annotation
+                    if ann is not None:
+                        handler_events.add(ast.unparse(ann))
+
+        for required_event in (
+            "messages.LoadModelEvent",
+            "messages.PostModelEvent",
+            "messages.HotReloadEvent",
+            "messages.ResetEvent",
+            "messages.PreStepEvent",
+            "messages.StepEvent",
+            "messages.PostStepEvent",
+        ):
+            self.assertIn(required_event, handler_events)
+
+        viewer_src = VIEWER_PLUGIN_PATH.read_text(encoding="utf-8")
+        for token in (
+            "class AnthroViewerPlugin",
+            "BuildGuiEvent",
+            "def build_gui",
+            "BeginTable",
+            "ListClipper",
+            "SIMULATION ONLY / smoke_untrained",
+            "0.0, 0.999",
+        ):
+            self.assertIn(token, viewer_src, f"viewer_plugin.py missing {token}")
+        self.assertNotIn("###MuscleCountLabel", viewer_src)
+
+        readme_src = STUDIO_README_PATH.read_text(encoding="utf-8")
+        for token in (
+            "SIMULATION ONLY / smoke_untrained",
+            "studiod.py",
+            "--headless_test_steps=3",
+        ):
+            self.assertIn(token, readme_src)
+
+    def test_render_script_pep723_and_default_out_dir(self) -> None:
+        deps = _extract_pep723_deps(RENDER_SCRIPT_PATH)
+        self.assertIn("mujoco==4.1.0", deps)
+        self.assertTrue(any(d.startswith("absl-py") for d in deps))
+        self.assertTrue(any(d.startswith("av") for d in deps))
+        self.assertTrue(any(d.startswith("Pillow") for d in deps))
+        self.assertTrue(any(d.startswith("numpy") for d in deps))
+
+        src = RENDER_SCRIPT_PATH.read_text(encoding="utf-8")
+        self.assertIn("tempfile.gettempdir()", src)
+        self.assertIn('os.environ["MUJOCO_GL"] = "osmesa"', src)
+
+
+@unittest.skipUnless(
+    HAS_RENDER_DEPS,
+    "mujoco, absl-py, av, Pillow, and numpy are required",
+)
+class AnthroRenderMuJoCoTests(unittest.TestCase):
+    def test_render_anthro_visuals_quick_produces_nonempty_outputs(self) -> None:
+        from tools.anthro import render_anthro_visuals
+
+        try:
+            render_anthro_visuals.resolve_showcase_script()
+        except FileNotFoundError as exc:
+            self.skipTest(f"render_showcase_shot.py not available: {exc}")
+            return
+
+        with tempfile.TemporaryDirectory(prefix="test_anthro_vis_") as tmpdir:
+            out_dir = Path(tmpdir)
+            env = os.environ.copy()
+            if not env.get("DISPLAY") and "MUJOCO_GL" not in env:
+                env["MUJOCO_GL"] = "osmesa"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(RENDER_SCRIPT_PATH),
+                    "--quick",
+                    "--out-dir",
+                    str(out_dir),
+                ],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"render_anthro_visuals.py failed ({proc.returncode}) STDOUT={proc.stdout} STDERR={proc.stderr}",
+            )
+            summary = json.loads(proc.stdout)
+            self.assertGreater(summary["tote_frames"], 0)
+            self.assertGreater(summary["anthro_frames"], 0)
+
+            for fname in render_anthro_visuals.EXPECTED_OUTPUTS:
+                fpath = out_dir / fname
+                self.assertTrue(fpath.is_file(), f"Missing output {fname}")
+                self.assertGreater(fpath.stat().st_size, 0, f"Empty output {fname}")
+                if fname.endswith(".png"):
+                    with Image.open(fpath) as img:
+                        arr = np.asarray(img)
+                    self.assertGreater(arr.size, 0, fname)
+                    self.assertGreater(float(np.std(arr)), 0.0, f"Blank image {fname}")
+
+
+@unittest.skipUnless(
+    HAS_STUDIO_DEPS,
+    "mujoco, numpy, and mujoco.studio are required",
+)
+class AnthroStudioMuJoCoTests(unittest.TestCase):
+    def _load_studio_modules(self) -> tuple[object, object, object]:
+        orig_sys_path = list(sys.path)
+        sentinel = object()
+        tracked_names = (
+            "messages",
+            "anthro_studio_sim_plugin",
+            "anthro_studio_viewer_plugin",
+        )
+        orig_modules = {name: sys.modules.get(name, sentinel) for name in tracked_names}
+
+        def _restore() -> None:
+            sys.path[:] = orig_sys_path
+            for name, prev in orig_modules.items():
+                if prev is sentinel:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = prev  # type: ignore[assignment]
+
+        self.addCleanup(_restore)
+
+        studio_dir_str = str(STUDIO_DIR)
+        if studio_dir_str not in sys.path:
+            sys.path.insert(0, studio_dir_str)
+
+        msg_spec = importlib.util.spec_from_file_location(
+            "messages", str(MESSAGES_PATH)
+        )
+        assert msg_spec is not None and msg_spec.loader is not None
+        msg_mod = importlib.util.module_from_spec(msg_spec)
+        sys.modules["messages"] = msg_mod
+        msg_spec.loader.exec_module(msg_mod)
+
+        sim_spec = importlib.util.spec_from_file_location(
+            "anthro_studio_sim_plugin", str(SIM_PLUGIN_PATH)
+        )
+        assert sim_spec is not None and sim_spec.loader is not None
+        sim_mod = importlib.util.module_from_spec(sim_spec)
+        sys.modules["anthro_studio_sim_plugin"] = sim_mod
+        sim_spec.loader.exec_module(sim_mod)
+
+        viewer_spec = importlib.util.spec_from_file_location(
+            "anthro_studio_viewer_plugin", str(VIEWER_PLUGIN_PATH)
+        )
+        assert viewer_spec is not None and viewer_spec.loader is not None
+        viewer_mod = importlib.util.module_from_spec(viewer_spec)
+        sys.modules["anthro_studio_viewer_plugin"] = viewer_mod
+        viewer_spec.loader.exec_module(viewer_mod)
+
+        return msg_mod, sim_mod, viewer_mod
+
+    def test_sim_plugin_anthro_model_all_play_modes_and_regressions(self) -> None:
+        from tools.anthro import compose_anthro_scene
+
+        msg_mod, sim_mod, viewer_mod = self._load_studio_modules()
+        spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1", covering="none", include_tote=True
+        )
+        model = spec.compile()
+        data = mujoco.MjData(model)
+
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.sent_snapshots: list[object] = []
+                self.reloaded = 0
+                self.model = m
+                self.data = d
+
+            def send_to_viewer(self, msg: object) -> None:
+                self.sent_snapshots.append(msg)
+
+            def reload(self) -> None:
+                self.reloaded += 1
+
+        plugin_inst = sim_mod.AnthroSimPlugin()
+        dummy_handle = _DummyHandle(model, data)
+        plugin_inst.handle = dummy_handle
+
+        # Initial PostModelEvent applies kinematic standing pose and emits snapshot.
+        plugin_inst.on_post_model(
+            studio_messages.PostModelEvent(model=model, data=data)
+        )
+        self.assertEqual(len(dummy_handle.sent_snapshots), 1)
+        init_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(init_snap.r_foot_force_n, 0.0)
+        self.assertEqual(init_snap.l_foot_force_n, 0.0)
+        self.assertEqual(len(init_snap.muscle_preview_rows), 416)
+
+        # 1. kinematic_play
+        plugin_inst.on_set_clip(msg_mod.SetClipEvent(clip="walk"))
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="kinematic_play")
+        )
+        plugin_inst.on_pre_step(
+            studio_messages.PreStepEvent(model=model, data=data)
+        )
+        self.assertTrue(
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+        )
+        plugin_inst.on_post_step(
+            studio_messages.PostStepEvent(model=model, data=data)
+        )
+
+        # 2. kinematic_scrub
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="kinematic_scrub")
+        )
+        plugin_inst.on_set_phase(msg_mod.SetPhaseEvent(phase=1.25))
+        self.assertAlmostEqual(plugin_inst.phase, 0.25)
+        plugin_inst.on_set_hand_posture(
+            msg_mod.SetHandPostureEvent(hand_posture="power_grasp")
+        )
+        plugin_inst.on_pre_step(
+            studio_messages.PreStepEvent(model=model, data=data)
+        )
+        self.assertTrue(
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+        )
+        plugin_inst.on_post_step(
+            studio_messages.PostStepEvent(model=model, data=data)
+        )
+
+        # 3. physics_tonic
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_tonic")
+        )
+        plugin_inst.on_pre_step(
+            studio_messages.PreStepEvent(model=model, data=data)
+        )
+        self.assertFalse(
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+        )
+        self.assertTrue(np.allclose(data.ctrl, plugin_inst.tonic_level))
+        mujoco.mj_step(model, data)
+        plugin_inst.on_post_step(
+            studio_messages.PostStepEvent(model=model, data=data)
+        )
+
+        # 4. physics_smoke_untrained: step to build non-zero touch forces.
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_smoke_untrained")
+        )
+        for _ in range(10):
+            plugin_inst.on_pre_step(
+                studio_messages.PreStepEvent(model=model, data=data)
+            )
+            self.assertFalse(
+                plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            )
+            mujoco.mj_step(model, data)
+        plugin_inst.on_post_step(
+            studio_messages.PostStepEvent(model=model, data=data)
+        )
+        phys_snap = dummy_handle.sent_snapshots[-1]
+        self.assertGreater(phys_snap.sim_time, 0.0)
+        self.assertGreater(
+            max(phys_snap.r_foot_force_n, phys_snap.l_foot_force_n), 0.0
+        )
+
+        # Regression: on_post_model during physics mode with time > 0 preserves state.
+        saved_time = float(data.time)
+        data.qpos[2] = 0.88
+        plugin_inst.on_post_model(
+            studio_messages.PostModelEvent(model=model, data=data)
+        )
+        self.assertAlmostEqual(float(data.time), saved_time)
+        self.assertAlmostEqual(float(data.qpos[2]), 0.88)
+
+        # Regression: switching back to kinematic_scrub zeroes foot touch forces.
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="kinematic_scrub")
+        )
+        plugin_inst.on_pre_step(
+            studio_messages.PreStepEvent(model=model, data=data)
+        )
+        self.assertTrue(
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+        )
+        plugin_inst.on_post_step(
+            studio_messages.PostStepEvent(model=model, data=data)
+        )
+        kin_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(kin_snap.r_foot_force_n, 0.0)
+        self.assertEqual(kin_snap.l_foot_force_n, 0.0)
+
+        # Scene options reload & ResetEvent / ResetPoseEvent handlers.
+        plugin_inst.on_set_scene_options(
+            msg_mod.SetSceneOptionsEvent(covering="printed_polymer", include_tote=False)
+        )
+        self.assertEqual(plugin_inst.covering, "printed_polymer")
+        self.assertFalse(plugin_inst.include_tote)
+        self.assertEqual(dummy_handle.reloaded, 1)
+
+        plugin_inst.on_set_phase(msg_mod.SetPhaseEvent(phase=0.5))
+        plugin_inst.on_reset(studio_messages.ResetEvent())
+        self.assertEqual(plugin_inst.phase, 0.0)
+        plugin_inst.on_set_phase(msg_mod.SetPhaseEvent(phase=0.5))
+        plugin_inst.on_reset_pose(msg_mod.ResetPoseEvent())
+        self.assertEqual(plugin_inst.phase, 0.0)
+
+        # Viewer plugin snapshot synchronization across [0, 1) phase domain.
+        viewer_inst = viewer_mod.AnthroViewerPlugin()
+        snap_999 = msg_mod.PlaybackStateSnapshot(
+            clip="walk",
+            phase=0.999,
+            hand_posture="pinch",
+            covering="printed_polymer",
+            include_tote=False,
+            play_mode="kinematic_scrub",
+            com_z=0.94,
+            r_foot_force_n=0.0,
+            l_foot_force_n=0.0,
+            peak_act=0.1,
+            sim_time=0.02,
+            muscle_preview_rows=(("act0", 0.05, 0.12),),
+        )
+        viewer_inst.on_state_snapshot(snap_999)
+        self.assertEqual(viewer_inst.clip_idx, msg_mod.CLIP_NAMES.index("walk"))
+        self.assertAlmostEqual(viewer_inst.phase, 0.999)
+        self.assertEqual(
+            viewer_inst.hand_idx, msg_mod.HAND_POSTURES.index("pinch")
+        )
+        self.assertEqual(
+            viewer_inst.covering_idx, msg_mod.COVERING_MODES.index("printed_polymer")
+        )
+        self.assertFalse(viewer_inst.include_tote)
+        self.assertEqual(
+            viewer_inst.play_mode_idx, msg_mod.PLAY_MODES.index("kinematic_scrub")
+        )
+
+    def test_studiod_headless_workspace_verification(self) -> None:
+        studiod_path = _resolve_studiod_script()
+        if studiod_path is None:
+            self.skipTest("studiod.py skill script not installed on this host")
+            return
+
+        with tempfile.TemporaryDirectory(prefix="test_anthro_studio_") as tmpdir:
+            runtime_dir = Path(tmpdir) / "runtime"
+            runtime_dir.mkdir(parents=True, exist_ok=True)
+            session_file = runtime_dir / "session.json"
+            env = os.environ.copy()
+            if not env.get("DISPLAY") and "MUJOCO_GL" not in env:
+                env["MUJOCO_GL"] = "osmesa"
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(studiod_path),
+                    "--workspace_dir=tools/anthro/studio",
+                    "--headless_test_steps=3",
+                    f"--session_file={session_file}",
+                    f"--runtime_dir={runtime_dir}",
+                ],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"studiod.py failed ({proc.returncode}) STDOUT={proc.stdout} STDERR={proc.stderr}",
+            )
+            status_path = runtime_dir / "status.json"
+            self.assertTrue(status_path.is_file(), "studiod did not write status.json")
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+            self.assertTrue(status.get("ok"), f"Unexpected status.json: {status}")
+
+
+if __name__ == "__main__":
+    unittest.main()
