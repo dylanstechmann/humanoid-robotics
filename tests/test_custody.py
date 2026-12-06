@@ -157,5 +157,22 @@ class CustodyAuditTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 1)
 
 
+    def test_v2_reversible_iris_receipt_accepted_and_mismatch_blocked(self):
+        v2 = self._iris_receipt()
+        v2["schema"] = "reversible-iris-color-change/desk-receipt/2"
+        v2["project"] = "reversible-iris-color-change"
+        v2["legacy_project_id"] = "iris-color-without-contacts"
+        res = audit_custody(v2)
+        self.assertEqual(res["status"], "eligible_inert_custody_receipt")
+        self.assertEqual(res["receipt_schema"], "reversible-iris-color-change/desk-receipt/2")
+        self.assertEqual(res["source_project"], "reversible-iris-color-change")
+
+        mismatched = dict(v2)
+        mismatched["project"] = "iris-color-without-contacts"
+        bad = audit_custody(mismatched)
+        self.assertEqual(bad["status"], "blocked")
+        self.assertIn("iris:project_schema_mismatch", bad["blockers"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,6 +22,7 @@ SUPPORTED_RECEIPT_SCHEMAS = (
     "bioprinting-workbench/custody-chain/1",
     "baseevidence-desk-receipt/1",
     "iris-color-without-contacts/desk-receipt/1",
+    "reversible-iris-color-change/desk-receipt/2",
     "organoid-size-interval-handoff/1",
     "synthetic-aerial-review-decision/1",
 )
@@ -399,6 +400,14 @@ def _audit_baseevidence_receipt(doc):
 
 def _audit_iris_receipt(doc):
     blockers = []
+    schema = doc.get("schema")
+    expected_project = (
+        "reversible-iris-color-change"
+        if schema == "reversible-iris-color-change/desk-receipt/2"
+        else "iris-color-without-contacts"
+    )
+    if doc.get("project") not in (None, expected_project):
+        blockers.append("iris:project_schema_mismatch")
     if doc.get("synthetic_only") is not True:
         blockers.append("iris:synthetic_only_must_be_true")
     if doc.get("human_intervention_authorized") is not False:
@@ -437,10 +446,10 @@ def _audit_iris_receipt(doc):
         pinned[key] = _require_sha256_str(doc.get(key), key, blockers)
 
     return {
-        "source_project": "iris-color-without-contacts",
+        "source_project": expected_project,
         "carrier_class": "evidence_and_inert_barcode_logistics_only",
         "handoff_id": None,
-        "producer": doc.get("project", "iris-color-without-contacts"),
+        "producer": doc.get("project", expected_project),
         "pinned_digests": pinned,
         "human_review_required": True,
     }, blockers
@@ -498,7 +507,10 @@ def audit_custody(document, *, source_path: str | Path | None = None):
         meta, schema_blockers = _audit_bioprinting_chain(document)
     elif receipt_schema == "baseevidence-desk-receipt/1":
         meta, schema_blockers = _audit_baseevidence_receipt(document)
-    elif receipt_schema == "iris-color-without-contacts/desk-receipt/1":
+    elif receipt_schema in (
+        "iris-color-without-contacts/desk-receipt/1",
+        "reversible-iris-color-change/desk-receipt/2",
+    ):
         meta, schema_blockers = _audit_iris_receipt(document)
     elif receipt_schema == "synthetic-aerial-review-decision/1":
         meta, schema_blockers = _audit_aerial_review_decision(document)

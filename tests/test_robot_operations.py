@@ -482,5 +482,19 @@ class RobotOperationsAuditTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
 
+    def test_v2_reversible_iris_receipt_type_satisfies_required_coverage(self):
+        document = copy.deepcopy(self.document)
+        changed = 0
+        for op in document["operations"]:
+            if op.get("receipt_type") == "iris-color-without-contacts/desk-receipt/1":
+                op["receipt_type"] = "reversible-iris-color-change/desk-receipt/2"
+                changed += 1
+        self.assertGreater(changed, 0)
+        report = self._audit(document)
+        self.assertEqual(report["status"], "registry_verified", report.get("blockers"))
+        self.assertTrue(report["coverage"]["all_required_lab_receipt_types_present"])
+        self.assertIn("reversible-iris-color-change/desk-receipt/2", report["receipt_types"])
+
+
 if __name__ == "__main__":
     unittest.main()

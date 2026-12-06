@@ -57,6 +57,9 @@ REQUIRED_LAB_RECEIPT_TYPES = (
     "baseevidence-desk-receipt/1",
     "iris-color-without-contacts/desk-receipt/1",
 )
+LAB_RECEIPT_TYPE_ALIASES = {
+    "reversible-iris-color-change/desk-receipt/2": "iris-color-without-contacts/desk-receipt/1",
+}
 REFERENCE_KEYS = frozenset(
     ("reference_id", "project", "artifact", "reference_role", "sha256", "link_only")
 )
@@ -447,10 +450,13 @@ def audit_robot_operations(document, workspace):
     ]
     if missing_construction:
         blockers.append("coverage:missing_construction_records:" + ",".join(missing_construction))
+    normalized_receipt_types_seen = {
+        LAB_RECEIPT_TYPE_ALIASES.get(rt, rt) for rt in lab_receipt_types_seen
+    }
     missing_receipt_types = [
         receipt_type
         for receipt_type in REQUIRED_LAB_RECEIPT_TYPES
-        if receipt_type not in lab_receipt_types_seen
+        if receipt_type not in normalized_receipt_types_seen
     ]
     if missing_receipt_types:
         blockers.append("coverage:missing_lab_receipt_types:" + ",".join(missing_receipt_types))
