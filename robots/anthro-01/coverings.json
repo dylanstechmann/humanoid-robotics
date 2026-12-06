@@ -1,0 +1,172 @@
+{
+  "coverings": {
+    "bioprinted_skin": {
+      "added_mass_kg": 2.6,
+      "animal_bonus": 1.2,
+      "bio_bonus": 1.18,
+      "cost_usd": 0.0,
+      "crop_bonus": 1.1,
+      "energy_kwh": 0.0,
+      "fab_bonus": 1.0,
+      "flex_stiffness_ratio": 0.98,
+      "hands_unobscured": true,
+      "heat_delta_c": -0.2,
+      "maintenance_bonus": 0.95,
+      "passive_heal_pct_per_h": 1.52,
+      "passive_heal_pct_per_h_range": [
+        0.4,
+        2.0
+      ],
+      "passive_heal_perfusion_threshold_pct": 60.0,
+      "source": "bioprinting_lab",
+      "specialization_wear_mult": 0.88,
+      "speed_mult": 1.0,
+      "telemetry_bonus": 1.0,
+      "thermal_dissipation_mult": 1.02,
+      "vascular_interface": {
+        "anagen_hair": {
+          "default_pigment": "obsidian_black",
+          "scalp_mass_kg": 0.18,
+          "thermal_insulation_delta_c": 0.05,
+          "valid_pigments": [
+            "obsidian_black",
+            "chestnut_brown",
+            "auburn_copper",
+            "golden_blonde",
+            "silver_platinum"
+          ]
+        },
+        "arterial_vessels": 10,
+        "hair_visible_threshold_per_cm2": 5.0,
+        "iris_pigment": {
+          "default_pigment": "cyan_sensor",
+          "reversible_pharmacological_credit": "reversible-iris-color-change",
+          "valid_pigments": [
+            "cyan_sensor",
+            "amber_hazel",
+            "emerald_green",
+            "sapphire_blue",
+            "warm_brown"
+          ]
+        },
+        "skin_metrics_bounds": {
+          "cell_viability_pct": [
+            60.0,
+            100.0
+          ],
+          "hair_follicle_density_per_cm2": [
+            40.0,
+            180.0
+          ],
+          "vascular_perfusion_pct": [
+            50.0,
+            100.0
+          ]
+        },
+        "skin_metrics_defaults": {
+          "cell_viability_pct": 92.0,
+          "hair_follicle_density_per_cm2": 115.0,
+          "vascular_perfusion_pct": 88.0
+        },
+        "strictly_inside_dermal_envelope": true,
+        "venous_vessels": 10,
+        "vessel_regions": [
+          "thoracic",
+          "neck_carotid",
+          "brachial",
+          "radial",
+          "femoral",
+          "tibial"
+        ]
+      },
+      "wear_mult": 0.7
+    },
+    "legacy_printed_shell": {
+      "added_mass_kg": 1.8,
+      "animal_bonus": 1.0,
+      "bio_bonus": 1.0,
+      "cost_usd": 0.0,
+      "crop_bonus": 1.0,
+      "energy_kwh": 0.0,
+      "fab_bonus": 1.0,
+      "flex_stiffness_ratio": 1.04,
+      "hands_unobscured": true,
+      "heat_delta_c": 0.2,
+      "maintenance_bonus": 1.0,
+      "passive_heal_pct_per_h": 0.0,
+      "source": "legacy",
+      "specialization_wear_mult": 1.0,
+      "speed_mult": 1.0,
+      "telemetry_bonus": 1.0,
+      "thermal_dissipation_mult": 1.0,
+      "wear_mult": 0.9
+    },
+    "none": {
+      "added_mass_kg": 0.0,
+      "animal_bonus": 1.0,
+      "bio_bonus": 1.0,
+      "cost_usd": 0.0,
+      "crop_bonus": 1.0,
+      "energy_kwh": 0.0,
+      "fab_bonus": 1.0,
+      "flex_stiffness_ratio": 1.0,
+      "hands_unobscured": true,
+      "heat_delta_c": 0.0,
+      "maintenance_bonus": 1.0,
+      "passive_heal_pct_per_h": 0.0,
+      "source": "base",
+      "speed_mult": 1.0,
+      "telemetry_bonus": 1.1,
+      "thermal_dissipation_mult": 1.12,
+      "wear_mult": 1.0
+    },
+    "printed_metal": {
+      "added_mass_kg": 7.4,
+      "animal_bonus": 0.9,
+      "bio_bonus": 0.9,
+      "cost_usd": 280.0,
+      "crop_bonus": 0.95,
+      "energy_kwh": 4.0,
+      "fab_bonus": 1.15,
+      "flex_stiffness_ratio": 1.15,
+      "hands_unobscured": true,
+      "heat_delta_c": 0.1,
+      "maintenance_bonus": 1.25,
+      "passive_heal_pct_per_h": 0.0,
+      "source": "workshop_metal_cnc",
+      "speed_mult": 0.94,
+      "telemetry_bonus": 0.95,
+      "thermal_dissipation_mult": 0.92,
+      "wear_mult": 0.55
+    },
+    "printed_polymer": {
+      "added_mass_kg": 3.2,
+      "animal_bonus": 1.0,
+      "bio_bonus": 1.0,
+      "cost_usd": 120.0,
+      "crop_bonus": 1.15,
+      "energy_kwh": 1.5,
+      "fab_bonus": 1.12,
+      "flex_stiffness_ratio": 1.08,
+      "hands_unobscured": true,
+      "heat_delta_c": 0.3,
+      "maintenance_bonus": 1.05,
+      "passive_heal_pct_per_h": 0.0,
+      "source": "workshop_3d_printer",
+      "speed_mult": 0.99,
+      "telemetry_bonus": 0.98,
+      "thermal_dissipation_mult": 0.95,
+      "wear_mult": 0.75
+    }
+  },
+  "default_covering": "none",
+  "hands_unobscured": true,
+  "manufacturing_release": false,
+  "physical_operation_authorized": false,
+  "schema": "humanoid-robotics/covering-specs/1",
+  "simulation_only": true,
+  "wrist_cuff_stop_bodies": [
+    "ulna_r",
+    "ulna_l"
+  ]
+}

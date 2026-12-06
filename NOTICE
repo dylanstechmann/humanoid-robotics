@@ -1,0 +1,32 @@
+Humanoid Robotics -- Third-Party Notices and Attribution
+========================================================
+
+This personal hobby and learning repository includes derived simulation assets
+generated from upstream open-source research models.
+
+MyoHub / MyoSim (myo-sim==0.2.5, myofullbody)
+---------------------------------------------
+- Upstream project: MyoHub/myo_sim (https://github.com/MyoHub/myo_sim)
+- Package version: myo-sim==0.2.5
+- License: Apache License, Version 2.0 (full text in LICENSES/Apache-2.0-myosim.txt)
+- Primary citation:
+  V. Caggiano, H. Wang, G. Durandau, M. Sartori, and V. Kumar,
+  "MyoSuite -- A contact-rich simulation suite for musculoskeletal motor control,"
+  Proceedings of the 4th Annual Learning for Dynamics and Control Conference (L4DC),
+  PMLR 168:492-507, 2022.
+
+Derived files in this repository:
+- robots/anthro-01/model/anthro01_physics.xml
+  MuJoCo 4.1.0-loadable physics model derived from myo_sim's myofullbody spec
+  with visual mesh geoms stripped, explicit compiled inertials preserved on all
+  non-world bodies, and collision primitives, tendon routing, wrap geoms,
+  musculotendon actuators, and polynomial joint couplings retained intact.
+- robots/anthro-01/model/meshes/*_lod{0,1,2}.obj
+  Body-local visual bone meshes extracted and decimated at three LOD tiers from
+  myo_sim==0.2.5 myofullbody assets.
+- robots/anthro-01/model/rig-manifest.json
+- robots/anthro-01/model/build-manifest.json
+
+All derived files are generated deterministically by tools/anthro/build_anthro_model.py
+for simulation-only modeling and visualization. No hardware qualification,
+manufacturing release, or physical operation authority is implied.

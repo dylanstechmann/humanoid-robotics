@@ -1,0 +1,38 @@
+{
+  "author": {
+    "handle": "local-owner",
+    "mode": "single_user"
+  },
+  "contribution_id": "example-day004-anthro01-polymer-001",
+  "created_at": "2026-12-06T12:00:00Z",
+  "direction": "benchmark_run",
+  "human_review_required": true,
+  "manufacturing_release": false,
+  "metrics": {
+    "archetype": "standard_anthro",
+    "benchmark_id": "locomotion_benchmark",
+    "covering": "printed_polymer",
+    "run_count": 1,
+    "runs": [
+      {
+        "archetype": "standard_anthro",
+        "biome_id": "subsurface_campus",
+        "com_stability_m": 0.91,
+        "cost_of_transport": 0.42,
+        "covering": "printed_polymer",
+        "experiment_id": "locomotion_benchmark",
+        "gravity_g": 1.0,
+        "nan_free": true,
+        "passed": true,
+        "stride_mps": 1.58
+      }
+    ]
+  },
+  "notes": "Synthetic reference fixture for settlement-sim/contribution/1 intake validation.",
+  "physical_operation_authorized": false,
+  "repo_sha": "a4055a2000000000000000000000000000000001",
+  "save_id": "save7:day004:9f86d081",
+  "schema": "settlement-sim/contribution/1",
+  "sim_sha": "bbb4c88000000000000000000000000000000001",
+  "simulation_only": true
+}
