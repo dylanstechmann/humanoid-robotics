@@ -1,0 +1,61 @@
+<mujoco model="calibration_tote">
+  <compiler angle="radian" meshdir="meshes" texturedir="textures" autolimits="true"/>
+
+  <default>
+    <default class="calibration_tote">
+      <default class="visual">
+        <geom group="2" type="mesh" contype="0" conaffinity="0" density="0" mass="0"/>
+      </default>
+      <default class="collision">
+        <geom group="3" type="mesh" contype="1" conaffinity="1" condim="4" friction="0.80 0.02 0.005" solref="0.004 1" solimp="0.95 0.99 0.001" margin="0" rgba="0.25 0.55 0.90 0.45"/>
+      </default>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="tote_basecolor" type="2d" file="tote_basecolor.png" colorspace="sRGB"/>
+    <texture name="tote_roughness" type="2d" file="tote_roughness.png" colorspace="linear"/>
+    <texture name="tote_normal" type="2d" file="tote_normal.png" colorspace="linear"/>
+    <material name="tote_polymer" rgba="1 1 1 1" metallic="0.0" roughness="1.0">
+      <layer texture="tote_basecolor" role="rgb"/>
+      <layer texture="tote_roughness" role="roughness"/>
+      <layer texture="tote_normal" role="normal"/>
+    </material>
+    <mesh name="tote_vis" file="tote_vis.obj" inertia="shell"/>
+    <mesh name="tote_base_col" file="tote_base_col.obj" maxhullvert="64"/>
+    <mesh name="tote_wall_front_col" file="tote_wall_front_col.obj" maxhullvert="64"/>
+    <mesh name="tote_wall_back_col" file="tote_wall_back_col.obj" maxhullvert="64"/>
+    <mesh name="tote_wall_left_lower_col" file="tote_wall_left_lower_col.obj" maxhullvert="64"/>
+    <mesh name="tote_wall_left_front_col" file="tote_wall_left_front_col.obj" maxhullvert="64"/>
+    <mesh name="tote_wall_left_back_col" file="tote_wall_left_back_col.obj" maxhullvert="64"/>
+    <mesh name="tote_handle_left_rim_col" file="tote_handle_left_rim_col.obj" maxhullvert="64"/>
+    <mesh name="tote_wall_right_lower_col" file="tote_wall_right_lower_col.obj" maxhullvert="64"/>
+    <mesh name="tote_wall_right_front_col" file="tote_wall_right_front_col.obj" maxhullvert="64"/>
+    <mesh name="tote_wall_right_back_col" file="tote_wall_right_back_col.obj" maxhullvert="64"/>
+    <mesh name="tote_handle_right_rim_col" file="tote_handle_right_rim_col.obj" maxhullvert="64"/>
+  </asset>
+
+  <worldbody>
+    <body name="calibration_tote" childclass="calibration_tote" pos="0 0 0" quat="1 0 0 0">
+      <geom name="tote_visual" class="visual" mesh="tote_vis" material="tote_polymer"/>
+      <geom name="tote_base_col" class="collision" mesh="tote_base_col" mass="0.386040" rgba="0.20 0.75 0.35 0.50"/>
+      <geom name="tote_wall_front_col" class="collision" mesh="tote_wall_front_col" mass="0.191399" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="tote_wall_back_col" class="collision" mesh="tote_wall_back_col" mass="0.181223" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="tote_wall_left_lower_col" class="collision" mesh="tote_wall_left_lower_col" mass="0.149466" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="tote_wall_left_front_col" class="collision" mesh="tote_wall_left_front_col" mass="0.016812" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="tote_wall_left_back_col" class="collision" mesh="tote_wall_left_back_col" mass="0.016812" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="tote_handle_left_rim_col" class="collision" mesh="tote_handle_left_rim_col" mass="0.037580" rgba="0.90 0.80 0.15 0.55"/>
+      <geom name="tote_wall_right_lower_col" class="collision" mesh="tote_wall_right_lower_col" mass="0.149466" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="tote_wall_right_front_col" class="collision" mesh="tote_wall_right_front_col" mass="0.016812" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="tote_wall_right_back_col" class="collision" mesh="tote_wall_right_back_col" mass="0.016812" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="tote_handle_right_rim_col" class="collision" mesh="tote_handle_right_rim_col" mass="0.037580" rgba="0.90 0.80 0.15 0.55"/>
+      <site name="left_handle_site" group="4" type="box" pos="0.000000 0.124000 0.167000" size="0.045000 0.007000 0.013000" rgba="0.95 0.25 0.25 0.35"/>
+      <site name="right_handle_site" group="4" type="box" pos="0.000000 -0.124000 0.167000" size="0.045000 0.007000 0.013000" rgba="0.95 0.25 0.25 0.35"/>
+      <site name="interior_center_site" group="4" type="box" pos="0.000000 0.000000 0.096000" size="0.164000 0.114000 0.080000" rgba="0.15 0.80 0.85 0.30"/>
+    </body>
+  </worldbody>
+
+  <sensor>
+    <subtreecom name="calibration_tote_com" body="calibration_tote"/>
+  </sensor>
+</mujoco>
