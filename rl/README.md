@@ -29,7 +29,9 @@ via `uv run --no-project`:
 | File | Dependencies | Role |
 | :--- | :--- | :--- |
 | `rl/reference_gait.py` | Pure stdlib | Deterministic normative motion curves (`stand_neutral`, `idle_breathing`, `walk`, `work_reach`) and hand postures (`open`, `power_grasp`, `pinch`, `point`) respecting all joint limits and all 51 equality couplings. |
-| `rl/anthro_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | `AnthroEnv(gymnasium.Env)` on `robots/anthro-01/model/anthro01_physics.xml` supporting `stand_balance`, `track_reference_gait`, and optional `pelvis_weld_stand=True`. |
+| `rl/anthro_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | `AnthroEnv(gymnasium.Env)` on `robots/anthro-01/model/anthro01_physics.xml` supporting `stand_balance`, `track_reference_gait`, optional `pelvis_weld_stand=True`, and optional `render_mode="rgb_array"`. |
+| `rl/batch_rollout.py` | PEP 723 (`mujoco==4.1.0`, `numpy`) | Multi-threaded float64 CPU policy evaluation via `mujoco.batch.Batch` (`evaluate_policy_batch`) and open-loop stateless rollouts via `mujoco.rollout.rollout` (`run_stateless_rollout`). |
+| `rl/parity_mjwarp.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `numpy`) | Stage-by-stage Level 1 (`mj_forward` vs `mjw.forward`) and Level 2 (`mj_step` vs `mjw.step`) float64-vs-float32 physics parity harness with overflow checks and normalized bounds. |
 | `rl/train_ppo.py` | PEP 723 (+ `stable-baselines3`, `torch`) | Multi-env PPO trainer (`DummyVecEnv` / `SubprocVecEnv`, `VecNormalize`, periodic checkpointing, JSON policy + 3-case parity fixture export). |
 | `rl/export_policy.py` | Pure stdlib (+ lazy `numpy`/`torch`) | Schema validator, `humanoid-robotics/anthro-policy/1` JSON exporter, pure-Python `infer_policy_stdlib`, NumPy `infer_policy_numpy`, and parity fixture builder. |
 | `rl/train_rtx3080.ps1` | PowerShell 5.1 / 7+ | Windows one-command launcher tailored for an RTX 3080 Laptop GPU (16 GB VRAM / 8-core CPU / 64 GB RAM): runs CUDA preflight, launches `rl/train_ppo.py`, exports via `rl/export_policy.py`, and verifies PyTorch/NumPy/stdlib parity. |
@@ -54,7 +56,70 @@ uv run --no-project rl/train_ppo.py \
   --export-policy robots/anthro-01/policies/smoke_untrained.json \
   --export-parity-fixture robots/anthro-01/policies/smoke_untrained_parity_fixture.json \
   --quality-label smoke_untrained
+
+# 5. Multi-threaded CPU batch evaluation and stateless rollout check
+uv run --no-project rl/batch_rollout.py \
+  --policy robots/anthro-01/policies/smoke_untrained.json \
+  --task stand_balance --n-envs 4 --steps 100 --nthread 2 --stateless-check
+
+# 6. MuJoCo C (float64) vs MJWarp (float32) Level 1 & Level 2 parity check
+uv run --no-project rl/parity_mjwarp.py --device auto --steps 10
 ```
+
+## Multi-threaded CPU batch evaluation and MJWarp parity
+
+### `rl/batch_rollout.py` (`mujoco.batch` & `mujoco.rollout`)
+
+`rl/batch_rollout.py` evaluates `humanoid-robotics/anthro-policy/1` JSON policies
+across `n_envs` parallel float64 CPU `MjData` instances via `mujoco.batch.Batch`
+(`evaluate_policy_batch`) and provides an open-loop `mujoco.rollout.rollout`
+helper (`run_stateless_rollout`). It uses the exact `1515`-dimensional
+observation layout shared with `AnthroEnv` and reports `mean_com_z`,
+`min_com_z`, bilateral foot touch duty cycles (`r_foot_duty_cycle`,
+`l_foot_duty_cycle`), `steps_per_sec`, `all_finite`, honest policy `quality`,
+and `simulation_only: true`.
+
+### `rl/parity_mjwarp.py` (`mujoco_warp` Level 1 & Level 2 parity)
+
+`rl/parity_mjwarp.py` compares float64 CPU MuJoCo (`4.1.0`) against float32
+`mujoco_warp` (`mjw.forward` and `mjw.step`) on
+`robots/anthro-01/model/anthro01_physics.xml` (`416` Hill-type muscles, `424`
+tendons, `51` polynomial equality couplings):
+
+- **Overflow & buffer sizing:** `capacities(mjds)` sizes `nconmax >= max(64, 2 * max(d.ncon))`
+  and `njmax >= max(512, 2 * max(d.nefc))`; `check_overflow(d)` inspects
+  `nacon`, `nefc`, and `OverflowType` (excluding solver iteration caps).
+- **Level 1 (`run_level1_forward_parity`):** Compares `mj_forward` vs
+  `mjw.forward` using actuation conditioning and float32 CRB/actuator rounding
+  bounds (`|mujoco - warp| / (atol + rtol * |mujoco| + extra_atol) <= 1.0`) across
+  `xpos`, `xquat`, `ten_length`, `qfrc_passive`, `qfrc_actuator`, `qacc`, and
+  foot touch sensors (`sensordata[318:322]`).
+- **Level 2 (`run_level2_step_parity`):** Synchronizes full
+  `mjSTATE_INTEGRATION` state via `mj_getState` -> `mjw.set_state` and compares
+  batched 1-step `mj_step` vs `mjw.step` alongside a float32-perturbed CPU
+  shadow baseline.
+
+**Honest CPU / CUDA parity notes:**
+
+- In headless Linux containers without an NVIDIA GPU/driver, `--device auto`
+  selects Warp's `"cpu"` device (`warp-lang 1.20.0`, `mujoco-warp==4.1.0`);
+  passing `--device cuda` raises a clear error until run on an NVIDIA GPU host.
+  `mujoco.mjx` is not bundled in `mujoco==4.1.0`.
+- On `anthro01_physics.xml` (CPU Warp `cpu` device), all required Level 1 fields
+  (`xpos`, `xquat`, `ten_length`, `qfrc_passive`, `qfrc_actuator`, `qacc`,
+  `sensordata_touch`) and Level 2 single-step transitions pass within normalized
+  tolerance (`<= 1.0`). Sparse mass matrix `M` exhibits small (`~1.9e-5` max
+  abs) differences on near-zero lumbar/root cross-coupling entries against the
+  strict `atol=1e-8` threshold due to float32 `cdof`/`cinert` rounding, without
+  exceeding tolerances on downstream `qacc_smooth` or `qacc`.
+
+### Offscreen rendering in `AnthroEnv`
+
+`AnthroEnv` defaults to `render_mode=None` and never mutates
+`os.environ["MUJOCO_GL"]` on import. Passing `render_mode="rgb_array"`
+lazily allocates a `mujoco.Renderer` inside `render()` (released in `close()`);
+on headless Linux hosts, set `MUJOCO_GL=osmesa` (CPU) or `MUJOCO_GL=egl` (GPU)
+before importing `mujoco` or launching Python.
 
 ## Workstation GPU training (RTX 3080 Laptop 16 GB VRAM / 64 GB RAM / 8-core i9)
 

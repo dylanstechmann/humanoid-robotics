@@ -57,7 +57,7 @@ COLLAPSE_PELVIS_Z = 0.45
 class AnthroEnv(gym.Env):
     """Whole-body musculoskeletal Gymnasium environment for Anthro-01."""
 
-    metadata = {"render_modes": []}
+    metadata = {"render_modes": ["rgb_array"], "render_fps": 100}
 
     def __init__(
         self,
@@ -71,6 +71,10 @@ class AnthroEnv(gym.Env):
         reset_noise_scale: float = 0.005,
         physics_xml_path: Path | str | None = None,
         rig_manifest_path: Path | str | None = None,
+        render_mode: str | None = None,
+        render_width: int = 640,
+        render_height: int = 480,
+        render_camera: str | int = -1,
     ) -> None:
         super().__init__()
         if task not in SUPPORTED_TASKS:
@@ -82,6 +86,13 @@ class AnthroEnv(gym.Env):
             raise ValueError("max_episode_steps must be >= 1")
         if gait_period_s <= 0.0:
             raise ValueError("gait_period_s must be positive")
+        if render_mode is not None and render_mode not in self.metadata["render_modes"]:
+            valid_modes = ", ".join(self.metadata["render_modes"])
+            raise ValueError(
+                f"Unsupported render_mode {render_mode!r}; expected None or one of: {valid_modes}"
+            )
+        if render_width < 1 or render_height < 1:
+            raise ValueError("render_width and render_height must be >= 1")
 
         self.task = task
         self.frame_skip = int(frame_skip)
@@ -90,6 +101,11 @@ class AnthroEnv(gym.Env):
         self.effort_weight = float(effort_weight)
         self.gait_period_s = float(gait_period_s)
         self.reset_noise_scale = float(reset_noise_scale)
+        self.render_mode = render_mode
+        self.render_width = int(render_width)
+        self.render_height = int(render_height)
+        self.render_camera = render_camera
+        self._renderer: mujoco.Renderer | None = None
         self.obs_layout = OBS_LAYOUT
 
         self.physics_xml_path = (
@@ -413,6 +429,28 @@ class AnthroEnv(gym.Env):
             "reward_terms": terms,
         }
         return obs, float(reward), terminated, truncated, info
+
+    def render(self) -> np.ndarray | None:
+        """Render the current simulation state as an RGB array when enabled."""
+        if self.render_mode is None:
+            return None
+        if self.render_mode != "rgb_array":
+            raise ValueError(f"Unsupported render_mode {self.render_mode!r}")
+        if self._renderer is None:
+            self._renderer = mujoco.Renderer(
+                self.model,
+                height=self.render_height,
+                width=self.render_width,
+            )
+        self._renderer.update_scene(self.data, camera=self.render_camera)
+        return self._renderer.render().copy()
+
+    def close(self) -> None:
+        """Release any lazily allocated offscreen MuJoCo renderer."""
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None
+        super().close()
 
 
 def main() -> int:
