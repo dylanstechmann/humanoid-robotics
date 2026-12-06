@@ -82,6 +82,7 @@ class SettlementIntakeTests(unittest.TestCase):
 
         for nested_flag in (
             "robotActuationAuthorized",
+            "robot_actuation_authorized",
             "clinicalOrSurgicalRelease",
             "biologicalMaterialPresent",
             "human_intervention_authorized",
@@ -128,11 +129,18 @@ class SettlementIntakeTests(unittest.TestCase):
             with self.assertRaises(TaskContractError):
                 audit_settlement_run(nan_path)
 
-            # Prototype-pollution key
-            for proto_key in ("__proto__", "constructor", "prototype"):
+            # Prototype-pollution key (case-insensitive)
+            for proto_key in (
+                "__proto__",
+                "__PROTO__",
+                "constructor",
+                "CONSTRUCTOR",
+                "prototype",
+                "PROTOTYPE",
+            ):
                 doc = copy.deepcopy(self.example)
                 doc["metrics"][proto_key] = {"x": 1}
-                with self.assertRaises(TaskContractError):
+                with self.assertRaises(TaskContractError, msg=f"key={proto_key!r} should fail"):
                     validate_contribution_doc(doc)
 
             # Host path token
@@ -170,6 +178,22 @@ class SettlementIntakeTests(unittest.TestCase):
         with self.assertRaises(TaskContractError):
             validate_contribution_doc(doc)
 
+        for c1_char in ("\u0080", "\u0085", "\u009f"):
+            doc = copy.deepcopy(self.example)
+            doc["notes"] = f"hello{c1_char}world"
+            with self.assertRaises(TaskContractError, msg=f"notes with {c1_char!r} should fail"):
+                validate_contribution_doc(doc)
+
+            doc = copy.deepcopy(self.example)
+            doc["metrics"]["tag"] = f"val{c1_char}x"
+            with self.assertRaises(TaskContractError, msg=f"string value with {c1_char!r} should fail"):
+                validate_contribution_doc(doc)
+
+            doc = copy.deepcopy(self.example)
+            doc["metrics"][f"key{c1_char}x"] = 1
+            with self.assertRaises(TaskContractError, msg=f"dict key with {c1_char!r} should fail"):
+                validate_contribution_doc(doc)
+
         doc = copy.deepcopy(self.example)
         doc["metrics"]["runs"][0]["covering"] = "titanium_armor"
         with self.assertRaises(TaskContractError):
@@ -184,6 +208,25 @@ class SettlementIntakeTests(unittest.TestCase):
         doc["metrics"]["runs"][0]["archetype"] = "mega_mech"
         with self.assertRaises(TaskContractError):
             validate_contribution_doc(doc)
+
+    def test_rejects_dotdot_and_windows_reserved_contribution_ids(self) -> None:
+        for bad_id in (
+            "contrib..evil",
+            "a..b",
+            "CON",
+            "con.run",
+            "PRN",
+            "AUX",
+            "NUL",
+            "COM1",
+            "com9.v1",
+            "LPT1",
+            "lpt9.json",
+        ):
+            doc = copy.deepcopy(self.example)
+            doc["contribution_id"] = bad_id
+            with self.assertRaises(TaskContractError, msg=f"contribution_id={bad_id!r} should fail"):
+                validate_contribution_doc(doc)
 
     def test_directory_handling_empty_and_duplicate_ids(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

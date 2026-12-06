@@ -58,11 +58,15 @@ REQUIRED_TOP_LEVEL_KEYS = frozenset((
 ))
 
 PROTOTYPE_POLLUTION_KEYS = frozenset(("__proto__", "constructor", "prototype"))
+WINDOWS_RESERVED_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+)
 
 FORBIDDEN_TRUE_FLAGS = frozenset(CUSTODY_FORBIDDEN_TRUE_FLAGS) | frozenset((
     "physical_operation_authorized",
     "manufacturing_release",
     "robotActuationAuthorized",
+    "robot_actuation_authorized",
     "clinicalOrSurgicalRelease",
     "biologicalMaterialPresent",
     "human_intervention_authorized",
@@ -97,14 +101,20 @@ def _is_ascii_printable(text: str) -> bool:
     return all(32 <= ord(ch) <= 126 for ch in text)
 
 
+def _has_c1_control(text: str) -> bool:
+    return any(0x80 <= ord(ch) <= 0x9F for ch in text)
+
+
 def _scan_recursive(node: Any, path: str) -> None:
     if isinstance(node, dict):
         for key, val in node.items():
-            if key in PROTOTYPE_POLLUTION_KEYS:
-                raise TaskContractError(f"forbidden prototype-pollution key at {path}.{key}")
             if isinstance(key, str):
+                if key.lower() in PROTOTYPE_POLLUTION_KEYS:
+                    raise TaskContractError(f"forbidden prototype-pollution key at {path}.{key}")
                 if "\x00" in key:
                     raise TaskContractError(f"NUL byte in key at {path}.{key}")
+                if _has_c1_control(key):
+                    raise TaskContractError(f"disallowed C1 control character in key at {path}.{key}")
                 if FORBIDDEN_HOST_PATH_RE.search(key):
                     raise TaskContractError(f"forbidden host path in key at {path}.{key}")
             if key in FORBIDDEN_TRUE_FLAGS and val is True:
@@ -119,6 +129,8 @@ def _scan_recursive(node: Any, path: str) -> None:
     elif isinstance(node, str):
         if "\x00" in node:
             raise TaskContractError(f"NUL byte in string at {path}")
+        if _has_c1_control(node):
+            raise TaskContractError(f"disallowed C1 control character in string at {path}")
         if FORBIDDEN_HOST_PATH_RE.search(node):
             raise TaskContractError(f"forbidden host path in string at {path}")
 
@@ -189,8 +201,12 @@ def validate_contribution_doc(doc: Any, *, raw_bytes: bytes | None = None) -> di
         raise TaskContractError(f"unexpected top-level keys: {', '.join(extra)}")
 
     contribution_id = _text(doc.get("contribution_id"), "contribution_id")
+    if ".." in contribution_id:
+        raise TaskContractError("contribution_id must not contain '..'")
     if not CONTRIBUTION_ID_RE.fullmatch(contribution_id):
         raise TaskContractError("contribution_id must match ^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$")
+    if contribution_id.split(".", 1)[0].upper() in WINDOWS_RESERVED_STEMS:
+        raise TaskContractError("contribution_id must not use a Windows reserved device name")
 
     created_at = _text(doc.get("created_at"), "created_at")
     if not CREATED_AT_RE.fullmatch(created_at):
@@ -245,7 +261,12 @@ def validate_contribution_doc(doc: Any, *, raw_bytes: bytes | None = None) -> di
     if len(notes) > 4096:
         raise TaskContractError("notes must be <= 4096 chars")
     for ch in notes:
-        if ch != "\n" and (ord(ch) < 32 or ord(ch) == 127 or unicodedata.category(ch).startswith("C")):
+        if ch != "\n" and (
+            ord(ch) < 32
+            or ord(ch) == 127
+            or 0x80 <= ord(ch) <= 0x9F
+            or unicodedata.category(ch).startswith("C")
+        ):
             raise TaskContractError("notes contains disallowed control character")
 
     if doc.get("simulation_only") is not True:
