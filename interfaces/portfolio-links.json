@@ -58,7 +58,7 @@
       "boundary": "future link is limited to simulated facilities support and custody"
     },
     {
-      "project": "base-editing-evidence",
+      "project": "base-editing-hub",
       "artifact": "data/outcomes.json",
       "expected_sha256": "aaca627e4df181ced100fe5d3fd7e775390abbb48f182131829234ea2323729f",
       "relationship": "evidence-receipt inventory context",
@@ -98,7 +98,7 @@
       "boundary": "development evidence only; no confirmatory or biological claim"
     },
     {
-      "project": "iris-color-without-contacts",
+      "project": "reversible-iris-color-change",
       "artifact": "research/evidence-gap-matrix.md",
       "expected_sha256": "8ca4c4adc376c886256806d39aa78e94068d2d26353990b5fa484edd8d5ea9d7",
       "relationship": "research evidence-gap and review context",

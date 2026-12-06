@@ -21,6 +21,7 @@ SUPPORTED_RECEIPT_SCHEMAS = (
     "bioprinting-workbench/inert-custody-receipt/1",
     "bioprinting-workbench/custody-chain/1",
     "baseevidence-desk-receipt/1",
+    "base-editing-hub/desk-receipt/2",
     "iris-color-without-contacts/desk-receipt/1",
     "reversible-iris-color-change/desk-receipt/2",
     "organoid-size-interval-handoff/1",
@@ -347,6 +348,12 @@ def _audit_bioprinting_receipt(doc):
 
 def _audit_baseevidence_receipt(doc):
     blockers = []
+    schema = doc.get("schema")
+    if schema == "base-editing-hub/desk-receipt/2":
+        if doc.get("project") not in (None, "base-editing-hub"):
+            blockers.append("baseevidence:project_schema_mismatch")
+    elif doc.get("project") not in (None, "base-editing-hub", "base-editing-evidence"):
+        blockers.append("baseevidence:project_schema_mismatch")
     inputs = doc.get("inputs")
     pinned = {}
     if not isinstance(inputs, dict):
@@ -389,10 +396,10 @@ def _audit_baseevidence_receipt(doc):
             blockers.append("baseevidence:plant_addendum_protocol_boundary_missing")
 
     return {
-        "source_project": "base-editing-evidence",
+        "source_project": "base-editing-hub",
         "carrier_class": "inert_evidence_inventory_receipt",
         "handoff_id": None,
-        "producer": "base-editing-evidence",
+        "producer": doc.get("project") or "base-editing-hub",
         "pinned_digests": pinned,
         "human_review_required": True,
     }, blockers
@@ -505,7 +512,10 @@ def audit_custody(document, *, source_path: str | Path | None = None):
         meta, schema_blockers = _audit_bioprinting_receipt(document)
     elif receipt_schema == "bioprinting-workbench/custody-chain/1":
         meta, schema_blockers = _audit_bioprinting_chain(document)
-    elif receipt_schema == "baseevidence-desk-receipt/1":
+    elif receipt_schema in (
+        "baseevidence-desk-receipt/1",
+        "base-editing-hub/desk-receipt/2",
+    ):
         meta, schema_blockers = _audit_baseevidence_receipt(document)
     elif receipt_schema in (
         "iris-color-without-contacts/desk-receipt/1",
