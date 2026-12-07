@@ -17,12 +17,17 @@ from humanoid_robotics import TaskContractError, audit_storm_receipt
 from humanoid_robotics.cli import main as cli_main
 
 
-RECEIPT_PATH = Path(
-    "/workspace/regen-workbench/studies/cross-portfolio-wave4-2026-11-29/farm-storm-sequence-3day.json"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WORKSPACE = REPO_ROOT.parent
+RECEIPT_PATH = (
+    WORKSPACE / "regen-workbench/studies/cross-portfolio-wave4-2026-11-29/farm-storm-sequence-3day.json"
 )
-SEQUENCE_PATH = Path("/workspace/rural-florida-agriculture/config/storm-sequence-example.json")
-MANIFEST_PATH = Path(
-    "/workspace/habitat-portfolio-2026-11-28/habitat-example/inputs/component-manifest.json"
+SEQUENCE_PATH = WORKSPACE / "rural-florida-agriculture/config/storm-sequence-example.json"
+MANIFEST_PATH = (
+    WORKSPACE / "habitat-portfolio-2026-11-28/habitat-example/inputs/component-manifest.json"
+)
+HAS_SIBLING_INPUTS = (
+    RECEIPT_PATH.is_file() and SEQUENCE_PATH.is_file() and MANIFEST_PATH.is_file()
 )
 
 RECEIPT_SHA256 = "587c9cffaec1baf8a4bdc1f217e93bee49c5c05367055ec1f2c85a83e36bf4e5"
@@ -30,6 +35,10 @@ SEQUENCE_SHA256 = "17e31b49c2ea20d4c61527f9f0379fae7872a726279dc5026c898ffd8624a
 MANIFEST_SHA256 = "e295a1fd6c7e1519a96bbef4bf86736b5f6d16b393f0f9151eaa8df93b44c736"
 
 
+@unittest.skipUnless(
+    HAS_SIBLING_INPUTS,
+    "sibling portfolio inputs (regen-workbench, rural-florida-agriculture, habitat-portfolio-2026-11-28) are required",
+)
 class StormReceiptAuditTests(unittest.TestCase):
     """Reproduce the standalone prototype's 15 tamper cases plus missing-input behavior."""
 

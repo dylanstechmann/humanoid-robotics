@@ -457,7 +457,7 @@ def main() -> int:
     """Quick CLI smoke run verifying environment reset and 10 steps."""
     for task_name in SUPPORTED_TASKS:
         env = AnthroEnv(task=task_name)
-        obs, info = env.reset(seed=42)
+        obs, _ = env.reset(seed=42)
         total_r = 0.0
         for _ in range(10):
             action = np.full(ACTION_DIM, 0.05, dtype=np.float32)

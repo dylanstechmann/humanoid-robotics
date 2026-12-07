@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 
 from .custody import _scan_forbidden_flags
+from .strict_json import loads_strict
 from .task import (
     SHA256_RE,
     TaskContractError,
@@ -84,8 +84,8 @@ def _replay_digests(workspace, fixture_id):
     if completed.returncode != 0:
         return None
     try:
-        result = json.loads(completed.stdout)
-    except json.JSONDecodeError:
+        result = loads_strict(completed.stdout, "drone probe output", TaskContractError)
+    except TaskContractError:
         return None
     if not isinstance(result, dict) or result.get("fixture_id") != fixture_id:
         return None

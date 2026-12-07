@@ -345,31 +345,64 @@ def infer_policy_stdlib(
     raise ValueError(f"Unsupported action_squash {squash!r}")
 
 
-def infer_policy_numpy(policy_dict: dict[str, Any], obs: Any) -> Any:
-    """NumPy float32 reference MLP forward pass matching ``infer_policy_stdlib``."""
+def compile_policy_numpy(policy_dict: dict[str, Any]) -> dict[str, Any]:
+    """Pre-decode policy normalization stats and float32 MLP weights once."""
     import numpy as np  # lazy optional import
 
     obs_dim = int(policy_dict["obs_dim"])
-    x = np.asarray(obs, dtype=np.float32).reshape(-1)
-    if x.shape[0] != obs_dim:
-        raise ValueError(f"Expected obs length {obs_dim}, got {x.shape[0]}")
-
-    obs_mean = np.asarray(policy_dict["obs_mean"], dtype=np.float32)
+    obs_mean = np.array(policy_dict["obs_mean"], dtype=np.float32, copy=True)
     obs_std = np.maximum(
         np.asarray(policy_dict["obs_std"], dtype=np.float32),
         np.float32(OBS_STD_FLOOR),
     )
+    obs_mean.setflags(write=False)
+    obs_std.setflags(write=False)
     obs_clip = np.float32(policy_dict["obs_clip"])
-    x = np.clip((x - obs_mean) / obs_std, -obs_clip, obs_clip)
 
+    compiled_layers: list[tuple[Any, Any, str]] = []
     for layer in policy_dict["layers"]:
         in_dim = int(layer["in_dim"])
         out_dim = int(layer["out_dim"])
         activation = str(layer["activation"])
         w_raw = base64.b64decode(layer["weight_f32_b64"].encode("ascii"), validate=True)
         b_raw = base64.b64decode(layer["bias_f32_b64"].encode("ascii"), validate=True)
-        weight = np.frombuffer(w_raw, dtype="<f4").reshape(out_dim, in_dim)
-        bias = np.frombuffer(b_raw, dtype="<f4").reshape(out_dim)
+        weight = np.frombuffer(w_raw, dtype="<f4").reshape(out_dim, in_dim).astype(
+            np.float32, copy=True
+        )
+        bias = np.frombuffer(b_raw, dtype="<f4").reshape(out_dim).astype(
+            np.float32, copy=True
+        )
+        weight.setflags(write=False)
+        bias.setflags(write=False)
+        compiled_layers.append((weight, bias, activation))
+
+    return {
+        "obs_dim": obs_dim,
+        "obs_mean": obs_mean,
+        "obs_std": obs_std,
+        "obs_clip": obs_clip,
+        "layers": tuple(compiled_layers),
+        "action_squash": str(policy_dict["action_squash"]),
+    }
+
+
+def infer_compiled_policy_numpy(compiled_policy: dict[str, Any], obs: Any) -> Any:
+    """NumPy float32 MLP forward pass using pre-compiled weights from ``compile_policy_numpy``."""
+    import numpy as np  # lazy optional import
+
+    obs_dim = int(compiled_policy["obs_dim"])
+    x = np.asarray(obs, dtype=np.float32).reshape(-1)
+    if x.shape[0] != obs_dim:
+        raise ValueError(f"Expected obs length {obs_dim}, got {x.shape[0]}")
+
+    obs_clip = compiled_policy["obs_clip"]
+    x = np.clip(
+        (x - compiled_policy["obs_mean"]) / compiled_policy["obs_std"],
+        -obs_clip,
+        obs_clip,
+    )
+
+    for weight, bias, activation in compiled_policy["layers"]:
         x = weight @ x + bias
         if activation == "tanh":
             x = np.tanh(x)
@@ -378,10 +411,15 @@ def infer_policy_numpy(policy_dict: dict[str, Any], obs: Any) -> Any:
         elif activation != "linear":
             raise ValueError(f"Unsupported activation {activation!r}")
 
-    squash = str(policy_dict["action_squash"])
+    squash = str(compiled_policy["action_squash"])
     if squash == "clip_0_1":
         return np.clip(x, np.float32(0.0), np.float32(1.0)).astype(np.float32)
     raise ValueError(f"Unsupported action_squash {squash!r}")
+
+
+def infer_policy_numpy(policy_dict: dict[str, Any], obs: Any) -> Any:
+    """NumPy float32 reference MLP forward pass matching ``infer_policy_stdlib``."""
+    return infer_compiled_policy_numpy(compile_policy_numpy(policy_dict), obs)
 
 
 def build_policy_dict(

@@ -38,7 +38,9 @@ rl/runs/rtx3080_<Task>_<timestamp>.
 
 .PARAMETER ExportOut
 Output path for the exported humanoid-robotics/anthro-policy/1 JSON file.
-Defaults to robots/anthro-01/policies/trained_<Task>.json.
+Defaults to robots/anthro-01/policies/trained_<Task>.json when
+TotalTimesteps >= 500000, or <RunDir>/smoke_<Task>.json when
+TotalTimesteps < 500000 so short smoke runs do not overwrite tracked policies.
 
 .PARAMETER Quality
 Optional policy quality tag override. When omitted, defaults honestly to
@@ -422,9 +424,16 @@ if ([string]::IsNullOrWhiteSpace($RunDir)) {
 }
 
 if ([string]::IsNullOrWhiteSpace($ExportOut)) {
-    $EffectiveExportOut = [System.IO.Path]::Combine("robots", "anthro-01", "policies", "trained_${Task}.json")
+    if ($TotalTimesteps -ge 500000) {
+        $EffectiveExportOut = [System.IO.Path]::Combine("robots", "anthro-01", "policies", "trained_${Task}.json")
+        $ExportOutSource = "auto-tracked"
+    } else {
+        $EffectiveExportOut = Join-Path $EffectiveRunDir "smoke_${Task}.json"
+        $ExportOutSource = "auto-short-run"
+    }
 } else {
     $EffectiveExportOut = Resolve-CallerPath -UserPath $ExportOut.Trim() -CallerDir $CallerDir -RepoRoot $RepoRoot
+    $ExportOutSource = "explicit"
 }
 
 $CheckpointDir = Join-Path $EffectiveRunDir "checkpoints"
@@ -554,6 +563,9 @@ try {
 
     if ($QualitySource -eq "auto" -and $EffectiveQuality -eq "smoke_short_run") {
         Write-Host ("[INFO] TotalTimesteps ({0}) < 500000 -> auto-labeling quality as ""smoke_short_run"" (pass -Quality to override)." -f $TotalTimesteps)
+    }
+    if ($ExportOutSource -eq "auto-short-run") {
+        Write-Host ("[INFO] TotalTimesteps ({0}) < 500000 -> routing default -ExportOut into RunDir ({1}) so tracked policies are not overwritten." -f $TotalTimesteps, $EffectiveExportOut)
     }
 
     # Verify required repository files exist on disk (also checked during -DryRun).

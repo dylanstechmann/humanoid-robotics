@@ -8,6 +8,7 @@ with zero third-party dependencies. MuJoCo 4.1.0, showcase rendering, and
 from __future__ import annotations
 
 import ast
+import base64
 import importlib.util
 import json
 import os
@@ -16,7 +17,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -61,12 +64,22 @@ except ImportError:
     HAS_RENDER_DEPS = False
 
 try:
+    from mujoco.studio import launch_thread as studio_launch_thread  # type: ignore[import-not-found]
     from mujoco.studio import messages as studio_messages  # type: ignore[import-not-found]
     from mujoco.studio import plugin as studio_plugin  # type: ignore[import-not-found]  # noqa: F401
+    from mujoco.studio import sim as studio_sim  # type: ignore[import-not-found]
+    from mujoco.studio import sim_history as studio_sim_history  # type: ignore[import-not-found]
+    from mujoco.studio import step_control as studio_step_control  # type: ignore[import-not-found]
+    from mujoco.studio import viewer_handle as studio_viewer_handle  # type: ignore[import-not-found]
 
     HAS_STUDIO_DEPS = HAS_MUJOCO_NUMPY
 except ImportError:
+    studio_launch_thread = None
     studio_messages = None
+    studio_sim = None
+    studio_sim_history = None
+    studio_step_control = None
+    studio_viewer_handle = None
     HAS_STUDIO_DEPS = False
 
 
@@ -145,6 +158,11 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
             "messages.PostModelEvent",
             "messages.HotReloadEvent",
             "messages.ResetEvent",
+            "messages.StepControlSnapshot",
+            "messages.RequestPauseEvent",
+            "messages.SingleStepEvent",
+            "studio_sim_history.SimHistorySnapshot",
+            "messages.StateEvent",
             "messages.PreStepEvent",
             "messages.StepEvent",
             "messages.PostStepEvent",
@@ -471,6 +489,388 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         self.assertEqual(
             viewer_inst.play_mode_idx, msg_mod.PLAY_MODES.index("kinematic_scrub")
         )
+
+    def test_sim_plugin_pause_compiled_policy_tonic_init_and_sim_history(self) -> None:
+        from rl import export_policy
+        from tools.anthro import compose_anthro_scene
+
+        msg_mod, sim_mod, _ = self._load_studio_modules()
+        spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1", covering="none", include_tote=False
+        )
+        model = spec.compile()
+        data = mujoco.MjData(model)
+
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.sent_snapshots: list[object] = []
+                self.model = m
+                self.data = d
+
+            def send_to_viewer(self, msg: object) -> None:
+                self.sent_snapshots.append(msg)
+
+            def reload(self) -> None:
+                pass
+
+        plugin_inst = sim_mod.AnthroSimPlugin()
+        plugin_inst.kinematic_step_sleep_s = 0.0
+        dummy_handle = _DummyHandle(model, data)
+        plugin_inst.handle = dummy_handle
+        plugin_inst.on_post_model(
+            studio_messages.PostModelEvent(model=model, data=data)
+        )
+
+        # 1. Compiled policy parity matches infer_policy_numpy bit-for-bit.
+        raw_policy = plugin_inst._ensure_policy()
+        compiled_policy = plugin_inst._ensure_compiled_policy()
+        obs0 = plugin_inst._compute_obs_for_policy(model, data)
+        ref_ctrl = export_policy.infer_policy_numpy(raw_policy, obs0)
+        fast_ctrl = export_policy.infer_compiled_policy_numpy(compiled_policy, obs0)
+        self.assertTrue(np.array_equal(ref_ctrl, fast_ctrl))
+
+        # 2. Pause / StepControl stops kinematic_play phase progression & snapshot churn.
+        plugin_inst.on_set_clip(msg_mod.SetClipEvent(clip="walk"))
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="kinematic_play")
+        )
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        self.assertFalse(
+            plugin_inst.on_step_control(
+                studio_messages.StepControlSnapshot(
+                    pause_state=studio_sim.PauseState.NORMAL_PAUSED,
+                    speed=100.0,
+                )
+            )
+        )
+        paused_phase = plugin_inst.phase
+        time.sleep(0.02)
+        with mock.patch.object(
+            plugin_inst, "_build_snapshot", wraps=plugin_inst._build_snapshot
+        ) as snap_spy:
+            for _ in range(5):
+                plugin_inst.on_pre_step(
+                    studio_messages.PreStepEvent(model=model, data=data)
+                )
+                self.assertTrue(
+                    plugin_inst.on_step(
+                        studio_messages.StepEvent(model=model, data=data)
+                    )
+                )
+                plugin_inst.on_post_step(
+                    studio_messages.PostStepEvent(model=model, data=data)
+                )
+            self.assertEqual(plugin_inst.phase, paused_phase)
+            self.assertEqual(snap_spy.call_count, 0)
+
+            # SingleStepEvent advances exactly one kinematic step while paused and
+            # consumes the event so StepControl does not latch a stale physics step.
+            self.assertTrue(
+                plugin_inst.on_single_step(studio_messages.SingleStepEvent())
+            )
+            plugin_inst.on_pre_step(
+                studio_messages.PreStepEvent(model=model, data=data)
+            )
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            plugin_inst.on_post_step(
+                studio_messages.PostStepEvent(model=model, data=data)
+            )
+            self.assertGreater(plugin_inst.phase, paused_phase)
+            self.assertEqual(snap_spy.call_count, 1)
+
+        # 3. SimHistory scrub preserves scrubbed pose in both kinematic_play & kinematic_scrub.
+        for kin_mode in ("kinematic_play", "kinematic_scrub"):
+            plugin_inst.on_set_play_mode(
+                msg_mod.SetPlayModeEvent(play_mode=kin_mode)
+            )
+            plugin_inst.on_pre_step(
+                studio_messages.PreStepEvent(model=model, data=data)
+            )
+            plugin_inst.on_post_step(
+                studio_messages.PostStepEvent(model=model, data=data)
+            )
+            data.qpos[2] = 0.777
+            data.time = 0.125
+            self.assertFalse(
+                plugin_inst.on_sim_history_scrub(
+                    studio_sim_history.SimHistorySnapshot(index=-5)
+                )
+            )
+            self.assertFalse(
+                plugin_inst.on_pause(
+                    studio_messages.RequestPauseEvent(
+                        pause_state=studio_sim.PauseState.NORMAL_PAUSED
+                    )
+                )
+            )
+            with mock.patch.object(
+                plugin_inst, "_build_snapshot", wraps=plugin_inst._build_snapshot
+            ) as scrub_snap_spy:
+                for _ in range(5):
+                    plugin_inst.on_pre_step(
+                        studio_messages.PreStepEvent(model=model, data=data)
+                    )
+                    plugin_inst.on_step(
+                        studio_messages.StepEvent(model=model, data=data)
+                    )
+                    plugin_inst.on_post_step(
+                        studio_messages.PostStepEvent(model=model, data=data)
+                    )
+                self.assertAlmostEqual(float(data.qpos[2]), 0.777, places=6)
+                self.assertEqual(scrub_snap_spy.call_count, 1)
+
+        # 4. Kinematic -> physics switch initializes data.act and data.ctrl to tonic_level.
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="kinematic_scrub")
+        )
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        self.assertTrue(np.allclose(data.act, 0.0))
+
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_tonic")
+        )
+        self.assertTrue(np.allclose(data.act, plugin_inst.tonic_level))
+        self.assertTrue(np.allclose(data.ctrl, plugin_inst.tonic_level))
+
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="kinematic_play")
+        )
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        self.assertTrue(np.allclose(data.act, 0.0))
+
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_smoke_untrained")
+        )
+        self.assertTrue(np.allclose(data.act, plugin_inst.tonic_level))
+        self.assertTrue(np.allclose(data.ctrl, plugin_inst.tonic_level))
+
+        # Reset pose while in physics mode preserves tonic activation initialization.
+        data.act[:] = 0.42
+        plugin_inst.on_reset_pose(msg_mod.ResetPoseEvent())
+        self.assertTrue(np.allclose(data.act, plugin_inst.tonic_level))
+        self.assertTrue(np.allclose(data.ctrl, plugin_inst.tonic_level))
+
+        # 5. Physics smoke policy uses compiled weights (0 b64decode), respects control rate
+        #    (policy_frame_skip=5), and does 0 inference / 0 snapshot rebuilds while paused.
+        self.assertFalse(
+            plugin_inst.on_step_control(
+                studio_messages.StepControlSnapshot(
+                    pause_state=studio_sim.PauseState.UNPAUSED,
+                    speed=100.0,
+                )
+            )
+        )
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        with (
+            mock.patch.object(
+                base64, "b64decode", wraps=base64.b64decode
+            ) as b64_spy,
+            mock.patch.object(
+                export_policy,
+                "infer_compiled_policy_numpy",
+                wraps=export_policy.infer_compiled_policy_numpy,
+            ) as infer_spy,
+        ):
+            for _ in range(10):
+                plugin_inst.on_pre_step(
+                    studio_messages.PreStepEvent(model=model, data=data)
+                )
+                self.assertFalse(
+                    plugin_inst.on_step(
+                        studio_messages.StepEvent(model=model, data=data)
+                    )
+                )
+                mujoco.mj_step(model, data)
+                plugin_inst.on_post_step(
+                    studio_messages.PostStepEvent(model=model, data=data)
+                )
+            self.assertEqual(b64_spy.call_count, 0)
+            self.assertEqual(infer_spy.call_count, 2)
+
+            # Pause physics: 10 idle ticks do zero inference and zero 416-row snapshot builds.
+            self.assertFalse(
+                plugin_inst.on_pause(
+                    studio_messages.RequestPauseEvent(
+                        pause_state=studio_sim.PauseState.NORMAL_PAUSED
+                    )
+                )
+            )
+            infer_spy.reset_mock()
+            with mock.patch.object(
+                plugin_inst, "_build_snapshot", wraps=plugin_inst._build_snapshot
+            ) as paused_snap_spy:
+                for _ in range(10):
+                    plugin_inst.on_pre_step(
+                        studio_messages.PreStepEvent(model=model, data=data)
+                    )
+                    self.assertFalse(
+                        plugin_inst.on_step(
+                            studio_messages.StepEvent(model=model, data=data)
+                        )
+                    )
+                    plugin_inst.on_post_step(
+                        studio_messages.PostStepEvent(model=model, data=data)
+                    )
+                self.assertEqual(infer_spy.call_count, 0)
+                self.assertEqual(paused_snap_spy.call_count, 0)
+                self.assertEqual(b64_spy.call_count, 0)
+
+    def test_sim_plugin_real_viewer_handle_step_control_and_sim_history_integration(
+        self,
+    ) -> None:
+        from rl import export_policy
+
+        msg_mod, sim_mod, _ = self._load_studio_modules()
+        viewer_ep, sim_ep = studio_launch_thread.make_thread_endpoints()
+        sc = studio_step_control.StepControl()
+        sh = studio_sim_history.SimHistory()
+        anthro = sim_mod.AnthroSimPlugin()
+        anthro.kinematic_step_sleep_s = 0.0
+
+        handle = studio_viewer_handle.ViewerHandle(
+            sim_ep, sim_plugins=[anthro, sc, sh]
+        )
+        try:
+            handle.dispatch(studio_messages.LoadModelEvent(path=""))
+            self.assertIsNotNone(handle.model)
+            self.assertIsNotNone(handle.data)
+            handle.sync()
+
+            # 1. SingleStepEvent in paused kinematic_play must NOT leak a stale
+            #    physics step into StepControl when switching to physics while paused.
+            viewer_ep.send_to_sim(
+                studio_messages.StepControlSnapshot(
+                    pause_state=studio_sim.PauseState.NORMAL_PAUSED,
+                    speed=100.0,
+                )
+            )
+            handle.sync()
+            phase_before = anthro.phase
+            viewer_ep.send_to_sim(studio_messages.SingleStepEvent())
+            handle.sync()
+            self.assertGreater(anthro.phase, phase_before)
+            self.assertEqual(float(handle.data.time), 0.0)
+
+            viewer_ep.send_to_sim(
+                msg_mod.SetPlayModeEvent(play_mode="physics_tonic")
+            )
+            handle.sync()
+            handle.sync()
+            self.assertEqual(float(handle.data.time), 0.0)
+            self.assertTrue(np.allclose(handle.data.act, anthro.tonic_level))
+            self.assertTrue(np.allclose(handle.data.ctrl, anthro.tonic_level))
+
+            # 2. Simultaneous ResetEvent + SimHistorySnapshot must NOT desync
+            #    AnthroSimPlugin._paused from StepControl when SimHistory ignores scrub.
+            viewer_ep.send_to_sim(
+                studio_messages.StepControlSnapshot(
+                    pause_state=studio_sim.PauseState.UNPAUSED,
+                    speed=100.0,
+                )
+            )
+            for _ in range(5):
+                time.sleep(0.004)
+                handle.sync()
+            self.assertGreater(float(handle.data.time), 0.0)
+            self.assertGreater(sh.sim_history.size(), 1)
+
+            viewer_ep.send_to_sim(studio_messages.ResetEvent())
+            viewer_ep.send_to_sim(studio_sim_history.SimHistorySnapshot(index=-1))
+            handle.sync()
+            self.assertEqual(
+                sc.step_control.get_pause_state(), studio_sim.PauseState.UNPAUSED
+            )
+            self.assertFalse(anthro._paused)
+
+            # 3. ResetPoseEvent dispatches ResetEvent, resetting SimHistory so
+            #    scrubbing cannot jump back to pre-reset frames.
+            for _ in range(5):
+                time.sleep(0.004)
+                handle.sync()
+            pre_reset_time = float(handle.data.time)
+            self.assertGreater(pre_reset_time, 0.0)
+
+            viewer_ep.send_to_sim(msg_mod.ResetPoseEvent())
+            handle.sync()
+            self.assertLess(float(handle.data.time), pre_reset_time)
+            self.assertEqual(sh.sim_history.size(), 1)
+            self.assertTrue(np.allclose(handle.data.act, anthro.tonic_level))
+
+            # 4. Paused physics_smoke_untrained: idle ticks do 0 snapshot builds,
+            #    StateEvent refreshes telemetry on edit, SimHistory scrub preserves
+            #    pose in physics & kinematic modes, and SingleStep respects frame_skip.
+            viewer_ep.send_to_sim(
+                msg_mod.SetPlayModeEvent(play_mode="physics_smoke_untrained")
+            )
+            for _ in range(8):
+                time.sleep(0.004)
+                handle.sync()
+            self.assertGreater(sh.sim_history.size(), 2)
+
+            viewer_ep.send_to_sim(
+                studio_messages.StepControlSnapshot(
+                    pause_state=studio_sim.PauseState.NORMAL_PAUSED,
+                    speed=100.0,
+                )
+            )
+            handle.sync()
+            _ = viewer_ep.get_sim_snapshots()
+
+            with mock.patch.object(
+                anthro, "_build_snapshot", wraps=anthro._build_snapshot
+            ) as snap_spy:
+                for _ in range(10):
+                    handle.sync()
+                self.assertEqual(snap_spy.call_count, 0)
+
+                # User edits a state value while paused -> telemetry refreshes once.
+                sig = int(mujoco.mjtState.mjSTATE_CTRL)
+                ctrl_state = np.full(
+                    mujoco.mj_stateSize(handle.model, sig), 0.33, dtype=np.float64
+                )
+                viewer_ep.send_to_sim(
+                    studio_messages.StateEvent(state=ctrl_state, state_sig=sig)
+                )
+                handle.sync()
+                self.assertEqual(snap_spy.call_count, 1)
+                self.assertTrue(np.allclose(handle.data.ctrl, 0.33))
+
+            # Scrub backward in physics mode: snapshot reflects scrubbed sim_time.
+            _ = viewer_ep.get_sim_snapshots()
+            t_before_scrub = float(handle.data.time)
+            viewer_ep.send_to_sim(studio_sim_history.SimHistorySnapshot(index=-2))
+            handle.sync()
+            t_after_scrub = float(handle.data.time)
+            self.assertLess(t_after_scrub, t_before_scrub)
+            snaps = [
+                s
+                for s in viewer_ep.get_sim_snapshots()
+                if isinstance(s, msg_mod.PlaybackStateSnapshot)
+            ]
+            self.assertEqual(len(snaps), 1)
+            self.assertAlmostEqual(snaps[0].sim_time, round(t_after_scrub, 4))
+
+            # Single-step 6 times from paused physics_smoke_untrained -> 2 inferences.
+            viewer_ep.send_to_sim(studio_messages.ResetEvent())
+            handle.sync()
+            with mock.patch.object(
+                export_policy,
+                "infer_compiled_policy_numpy",
+                wraps=export_policy.infer_compiled_policy_numpy,
+            ) as infer_spy:
+                for _ in range(6):
+                    viewer_ep.send_to_sim(studio_messages.SingleStepEvent())
+                    handle.sync()
+                self.assertEqual(infer_spy.call_count, 2)
+                self.assertAlmostEqual(
+                    float(handle.data.time),
+                    6.0 * float(handle.model.opt.timestep),
+                    places=9,
+                )
+        finally:
+            handle.close()
+            viewer_ep.close()
 
     def test_studiod_headless_workspace_verification(self) -> None:
         studiod_path = _resolve_studiod_script()

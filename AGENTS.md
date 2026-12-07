@@ -12,7 +12,7 @@ These repo-scoped rules are additive to the parent workspace `AGENTS.md` (`../AG
   - `BG-001..015` remain `UNRESOLVED`
 - Keep policy `quality` labels strictly honest:
   - `robots/anthro-01/policies/smoke_untrained.json` stays `"quality": "smoke_untrained"` (an untrained 2,000-step CPU pipeline verification check only; it does not stand or walk).
-  - Short training runs (`< 500000` steps in `rl/train_rtx3080.ps1`) auto-label `"smoke_short_run"` and write checkpoints under `rl/runs/<run_dir>`, and **must pass `-ExportOut rl/runs/<name>.json`** (because `$EffectiveExportOut` otherwise defaults to `robots/anthro-01/policies/trained_<Task>.json`) to avoid overwriting tracked `robots/anthro-01/policies/` files.
+  - Short training runs (`< 500000` steps in `rl/train_rtx3080.ps1`) auto-label `"smoke_short_run"`, write checkpoints under `rl/runs/<run_dir>`, and default `-ExportOut` into `<RunDir>/smoke_<Task>.json` (or pass `-ExportOut rl/runs/<name>.json` for a custom path) so tracked `robots/anthro-01/policies/` files are never overwritten by smoke runs.
 
 ## 2. Architecture and Immutability Invariants
 

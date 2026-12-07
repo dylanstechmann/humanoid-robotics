@@ -85,8 +85,12 @@ def run_benchmark(
     data.ctrl[:] = 0.05
     mujoco.mj_forward(model, data)
 
-    min_q = {jn: float(data.joint(jn).qpos[0]) for jn in DERMAL_FLEX_JOINTS}
-    max_q = dict(min_q)
+    dermal_qpos_adrs = np.array(
+        [int(model.joint(jn).qposadr[0]) for jn in DERMAL_FLEX_JOINTS],
+        dtype=np.intp,
+    )
+    min_q = data.qpos[dermal_qpos_adrs].copy()
+    max_q = min_q.copy()
     nan_free = state_is_finite(data)
 
     for ctrl_idx in range(steps):
@@ -118,17 +122,14 @@ def run_benchmark(
                 nan_free = False
                 break
 
-            for jn in DERMAL_FLEX_JOINTS:
-                val = float(data.joint(jn).qpos[0])
-                if val < min_q[jn]:
-                    min_q[jn] = val
-                if val > max_q[jn]:
-                    max_q[jn] = val
+            q_cur = data.qpos[dermal_qpos_adrs]
+            np.minimum(min_q, q_cur, out=min_q)
+            np.maximum(max_q, q_cur, out=max_q)
 
     wearing_bioprinted_skin = covering == "bioprinted_skin"
 
     if nan_free and wearing_bioprinted_skin:
-        excursions = [max_q[jn] - min_q[jn] for jn in DERMAL_FLEX_JOINTS]
+        excursions = max_q - min_q
         mean_exc_rad = float(np.mean(excursions))
         max_exc_rad = float(np.max(excursions))
         flex_ratio = float(cov_spec["flex_stiffness_ratio"])

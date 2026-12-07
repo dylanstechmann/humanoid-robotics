@@ -1,4 +1,3 @@
-import copy
 from contextlib import redirect_stdout
 import hashlib
 import io

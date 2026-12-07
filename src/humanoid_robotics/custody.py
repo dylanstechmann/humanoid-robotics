@@ -10,7 +10,6 @@ import re
 from .task import (
     SHA256_RE,
     TaskContractError,
-    _list,
     _object,
     _text,
 )

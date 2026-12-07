@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from humanoid_robotics import TaskContractError, audit_multisite
+from humanoid_robotics import audit_multisite
 from humanoid_robotics.cli import main as cli_main
 
 

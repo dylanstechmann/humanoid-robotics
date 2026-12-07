@@ -15,16 +15,15 @@ from .reserve_margin import SHARED_BUS_PROFILE_ARTIFACT, audit_reserve_margin
 from .robot_operations import audit_robot_operations
 from .settlement_intake import audit_settlement_run
 from .storm_receipt import audit_storm_receipt
+from .strict_json import load_strict
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
 from .variants import audit_variants
 
 
 def _read(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise TaskContractError(f"cannot read {path}: {error}") from error
+    document, _ = load_strict(path, str(path), TaskContractError)
+    return document
 
 
 def main(argv=None):

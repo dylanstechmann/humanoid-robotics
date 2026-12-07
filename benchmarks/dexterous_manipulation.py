@@ -73,6 +73,14 @@ def run_benchmark(
     )
     extensor_acts = list(rig["muscle_groups"]["Wrist-Extensor"])
 
+    # Pre-resolve actuator, joint, and fingertip body IDs outside the hot substep loop.
+    flexor_act_ids = np.array(
+        [int(model.actuator(aname).id) for aname in flexor_acts], dtype=np.intp
+    )
+    extensor_act_ids = np.array(
+        [int(model.actuator(aname).id) for aname in extensor_acts], dtype=np.intp
+    )
+
     q_init = np.asarray(
         sample_reference_qpos(rig, "work_reach", 0.0, hand_posture="open"),
         dtype=np.float64,
@@ -85,8 +93,19 @@ def run_benchmark(
     mujoco.mj_forward(model, data)
 
     tracked_joints = FINGER_FLEXION_JOINTS + WRIST_JOINTS
-    min_angles = {jn: float(data.joint(jn).qpos[0]) for jn in tracked_joints}
-    max_angles = dict(min_angles)
+    tracked_qpos_adrs = np.array(
+        [int(model.joint(jn).qposadr[0]) for jn in tracked_joints], dtype=np.intp
+    )
+    wrist_dof_adrs = np.array(
+        [int(model.joint(wn).dofadr[0]) for wn in WRIST_JOINTS], dtype=np.intp
+    )
+    thumb_r_id = int(model.body("distal_thumb_r").id)
+    index_r_id = int(model.body("distph2_r").id)
+    thumb_l_id = int(model.body("distal_thumb_l").id)
+    index_l_id = int(model.body("distph2_l").id)
+
+    min_angles_arr = data.qpos[tracked_qpos_adrs].copy()
+    max_angles_arr = min_angles_arr.copy()
 
     pinch_dists_r: list[float] = []
     pinch_dists_l: list[float] = []
@@ -124,10 +143,8 @@ def run_benchmark(
                 ctrl_noise=ctrl_noise,
             )
             data.ctrl[:] = ctrl_vec
-            for aname in flexor_acts:
-                data.actuator(aname).ctrl = flex_drive
-            for aname in extensor_acts:
-                data.actuator(aname).ctrl = ext_drive
+            data.ctrl[flexor_act_ids] = flex_drive
+            data.ctrl[extensor_act_ids] = ext_drive
             mujoco.mj_step2(model, data)
 
             if not state_is_finite(data):
@@ -135,32 +152,22 @@ def run_benchmark(
                 break
 
             substep_count += 1
-            for jn in tracked_joints:
-                val = float(data.joint(jn).qpos[0])
-                if val < min_angles[jn]:
-                    min_angles[jn] = val
-                if val > max_angles[jn]:
-                    max_angles[jn] = val
+            q_cur = data.qpos[tracked_qpos_adrs]
+            np.minimum(min_angles_arr, q_cur, out=min_angles_arr)
+            np.maximum(max_angles_arr, q_cur, out=max_angles_arr)
 
-            for wn in WRIST_JOINTS:
-                wv = float(data.joint(wn).qvel[0])
-                wrist_vel_sq_sum += wv * wv
+            wv = data.qvel[wrist_dof_adrs]
+            wrist_vel_sq_sum += float(np.dot(wv, wv))
 
             if cycle_wave >= 0.35:
-                d_r = float(
-                    np.linalg.norm(
-                        data.body("distal_thumb_r").xpos - data.body("distph2_r").xpos
-                    )
-                )
-                d_l = float(
-                    np.linalg.norm(
-                        data.body("distal_thumb_l").xpos - data.body("distph2_l").xpos
-                    )
-                )
+                d_r = float(np.linalg.norm(data.xpos[thumb_r_id] - data.xpos[index_r_id]))
+                d_l = float(np.linalg.norm(data.xpos[thumb_l_id] - data.xpos[index_l_id]))
                 pinch_dists_r.append(d_r)
                 pinch_dists_l.append(d_l)
 
     if nan_free and substep_count > 0:
+        min_angles = {jn: float(min_angles_arr[i]) for i, jn in enumerate(tracked_joints)}
+        max_angles = {jn: float(max_angles_arr[i]) for i, jn in enumerate(tracked_joints)}
         finger_roms = [max_angles[jn] - min_angles[jn] for jn in FINGER_FLEXION_JOINTS]
         finger_rom_rad = float(np.mean(finger_roms))
 

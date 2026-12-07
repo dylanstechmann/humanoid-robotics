@@ -19,19 +19,26 @@ from humanoid_robotics import TaskContractError, audit_operating_cycles
 from humanoid_robotics.cli import main as cli_main
 
 
-CYCLES_PATH = Path(__file__).resolve().parent.parent / "examples/operating-cycles-reviewed.json"
-MANIFEST_PATH = Path(
-    "/workspace/habitat-portfolio-2026-11-28/habitat-example/inputs/component-manifest.json"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WORKSPACE = REPO_ROOT.parent
+CYCLES_PATH = REPO_ROOT / "examples/operating-cycles-reviewed.json"
+MANIFEST_PATH = (
+    WORKSPACE / "habitat-portfolio-2026-11-28/habitat-example/inputs/component-manifest.json"
 )
-WORK_BREAKDOWN_PATH = Path(
-    "/workspace/open-construction-equipment/projects/bunker01/construction/work-breakdown.csv"
+WORK_BREAKDOWN_PATH = (
+    WORKSPACE / "open-construction-equipment/projects/bunker01/construction/work-breakdown.csv"
 )
+HAS_SIBLING_INPUTS = MANIFEST_PATH.is_file() and WORK_BREAKDOWN_PATH.is_file()
 
 CYCLES_SHA256 = "4925d70bdecb347d9079e073f4c6536a42a0629292e3c41821fb5fb01f0cc8cf"
 MANIFEST_SHA256 = "e295a1fd6c7e1519a96bbef4bf86736b5f6d16b393f0f9151eaa8df93b44c736"
 WORK_BREAKDOWN_SHA256 = "cf947580ca0de2af7fcd5bb8bd50c53f299ec4b19c09cc718cbb4979d30cbd06"
 
 
+@unittest.skipUnless(
+    HAS_SIBLING_INPUTS,
+    "sibling portfolio inputs (habitat-portfolio-2026-11-28, open-construction-equipment) are required",
+)
 class OperatingCyclesAuditTests(unittest.TestCase):
     """Reproduce the reviewed pass case plus tamper, missing-input and stability checks."""
 

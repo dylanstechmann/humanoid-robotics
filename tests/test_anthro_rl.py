@@ -354,9 +354,17 @@ class AnthroRLStdlibTests(unittest.TestCase):
             "Select-Object -First 1",
             "Running on CPU (-Device cpu).",
             "Load Policy JSON...",
+            "auto-short-run",
+            'Join-Path $EffectiveRunDir "smoke_${Task}.json"',
         ):
             self.assertIn(token, ps1_text, f"Missing expected token in train_rtx3080.ps1: {token}")
         self.assertNotIn("unsafe-best-match", ps1_text)
+
+        # Verify short-run (< 500000 steps) default ExportOut routes into $EffectiveRunDir.
+        self.assertRegex(
+            ps1_text,
+            r'if\s*\(\[string\]::IsNullOrWhiteSpace\(\$ExportOut\)\)\s*\{[^}]*if\s*\(\$TotalTimesteps\s+-ge\s+500000\)\s*\{[^}]*trained_\$\{Task\}\.json[^}]*\}\s*else\s*\{[^}]*Join-Path\s+\$EffectiveRunDir\s+"smoke_\$\{Task\}\.json"',
+        )
 
         # Verify $Seed rejects negative values (NumPy requires seed >= 0).
         self.assertRegex(

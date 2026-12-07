@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -278,6 +279,69 @@ def compute_physics_xml_sha256() -> str:
     return hashlib.sha256(PHYSICS_XML_PATH.read_bytes()).hexdigest()
 
 
+_BASELINE_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+
+
+def _get_baseline_reference(
+    physics_xml_sha256: str,
+    rig: dict[str, Any],
+) -> dict[str, Any]:
+    """Compile and cache baseline MjModel plus read-only reference arrays once."""
+    cache_key = (str(PHYSICS_XML_PATH), physics_xml_sha256)
+    cached = _BASELINE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    import mujoco  # lazy optional import
+    import numpy as np  # lazy optional import
+
+    baseline_model = mujoco.MjModel.from_xml_path(str(PHYSICS_XML_PATH))
+    envelope_body_ids = np.array(
+        [int(baseline_model.body(bname).id) for bname in COVERING_ENVELOPE_BODIES],
+        dtype=np.intp,
+    )
+    head_body_id = int(baseline_model.body("head").id)
+    hand_body_ids = np.array(
+        [int(baseline_model.body(bname).id) for bname in HAND_AND_WRIST_BODIES],
+        dtype=np.intp,
+    )
+    hand_dof_adrs = np.array(
+        [int(baseline_model.joint(jname).dofadr[0]) for jname in HAND_AND_WRIST_JOINTS],
+        dtype=np.intp,
+    )
+    hand_joint_set = set(HAND_AND_WRIST_JOINTS)
+    non_hand_dof_adrs = np.array(
+        [
+            int(baseline_model.joint(str(jmeta["name"])).dofadr[0])
+            for jmeta in rig["joints"]
+            if jmeta["type"] != "free" and str(jmeta["name"]) not in hand_joint_set
+        ],
+        dtype=np.intp,
+    )
+
+    ref = {
+        "baseline_model": baseline_model,
+        "envelope_body_ids": envelope_body_ids,
+        "envelope_base_masses": baseline_model.body_mass[envelope_body_ids].copy(),
+        "head_body_id": head_body_id,
+        "hand_body_ids": hand_body_ids,
+        "hand_dof_adrs": hand_dof_adrs,
+        "non_hand_dof_adrs": non_hand_dof_adrs,
+        "hand_body_mass": baseline_model.body_mass[hand_body_ids].copy(),
+        "hand_dof_damping": baseline_model.dof_damping[hand_dof_adrs].copy(),
+        "tendon_stiffness": baseline_model.tendon_stiffness.copy(),
+        "tendon_damping": baseline_model.tendon_damping.copy(),
+        "tendon_length0": baseline_model.tendon_length0.copy(),
+        "geom_contype": baseline_model.geom_contype.copy(),
+        "geom_conaffinity": baseline_model.geom_conaffinity.copy(),
+    }
+    for value in ref.values():
+        if isinstance(value, np.ndarray):
+            value.setflags(write=False)
+    _BASELINE_CACHE[cache_key] = ref
+    return ref
+
+
 def prepare_anthro_simulation(
     *,
     covering: str,
@@ -294,9 +358,10 @@ def prepare_anthro_simulation(
         covering, archetype
     )
     rig = load_rig_manifest(RIG_MANIFEST_PATH)
+    physics_xml_sha256 = compute_physics_xml_sha256()
+    ref = _get_baseline_reference(physics_xml_sha256, rig)
 
-    baseline_model = mujoco.MjModel.from_xml_path(str(PHYSICS_XML_PATH))
-    model = mujoco.MjModel.from_xml_path(str(PHYSICS_XML_PATH))
+    model = copy.copy(ref["baseline_model"])
     data = mujoco.MjData(model)
 
     model.opt.gravity[0] = 0.0
@@ -306,18 +371,15 @@ def prepare_anthro_simulation(
     # Distribute covering mass across proximal body envelope only (stops at wrist cuff).
     added_mass = float(cov_spec["added_mass_kg"])
     if added_mass > 0.0:
-        base_masses = np.array(
-            [float(model.body(bname).mass[0]) for bname in COVERING_ENVELOPE_BODIES],
-            dtype=np.float64,
-        )
+        env_ids = ref["envelope_body_ids"]
+        base_masses = ref["envelope_base_masses"]
         total_env_mass = float(np.sum(base_masses))
         if total_env_mass > 0.0:
-            for bname, base_m in zip(COVERING_ENVELOPE_BODIES, base_masses):
-                delta_m = added_mass * (base_m / total_env_mass)
-                new_m = base_m + delta_m
-                scale = new_m / base_m if base_m > 0.0 else 1.0
-                model.body(bname).mass[0] = new_m
-                model.body(bname).inertia[:] = model.body(bname).inertia * scale
+            new_masses = base_masses + added_mass * (base_masses / total_env_mass)
+            scales = np.ones_like(base_masses)
+            np.divide(new_masses, base_masses, out=scales, where=base_masses > 0.0)
+            model.body_mass[env_ids] = new_masses
+            model.body_inertia[env_ids] = model.body_inertia[env_ids] * scales[:, None]
 
     # Bioprinted skin includes anagen scalp hair mass on head body.
     if covering == "bioprinted_skin":
@@ -325,64 +387,61 @@ def prepare_anthro_simulation(
             cov_spec["vascular_interface"]["anagen_hair"]["scalp_mass_kg"]
         )
         if hair_mass > 0.0:
-            old_head_m = float(model.body("head").mass[0])
+            head_id = ref["head_body_id"]
+            old_head_m = float(model.body_mass[head_id])
             new_head_m = old_head_m + hair_mass
             scale = new_head_m / old_head_m if old_head_m > 0.0 else 1.0
-            model.body("head").mass[0] = new_head_m
-            model.body("head").inertia[:] = model.body("head").inertia * scale
+            model.body_mass[head_id] = new_head_m
+            model.body_inertia[head_id] = model.body_inertia[head_id] * scale
 
     # Scale joint damping only on non-hand/non-wrist joints (hands remain unobscured).
     flex_ratio = float(cov_spec["flex_stiffness_ratio"])
-    hand_joint_set = set(HAND_AND_WRIST_JOINTS)
-    for jmeta in rig["joints"]:
-        jname = str(jmeta["name"])
-        if jmeta["type"] == "free" or jname in hand_joint_set:
-            continue
-        dof_adr = int(model.joint(jname).dofadr[0])
-        model.dof_damping[dof_adr] = float(model.dof_damping[dof_adr]) * flex_ratio
+    non_hand_adrs = ref["non_hand_dof_adrs"]
+    model.dof_damping[non_hand_adrs] = model.dof_damping[non_hand_adrs] * flex_ratio
 
     mujoco.mj_setConst(model, data)
 
-    # Verify zero covering occlusion on bilateral 5-finger hands and wrist bodies/joints/tendons.
+    # Verify zero covering occlusion on bilateral 5-finger hands and wrist bodies/joints/tendons
+    # using vectorized public MjModel array comparisons against cached baseline references.
     hands_unobscured = bool(cov_doc.get("hands_unobscured", False)) and bool(
         cov_spec.get("hands_unobscured", False)
     )
-    for bname in HAND_AND_WRIST_BODIES:
-        if abs(float(model.body(bname).mass[0]) - float(baseline_model.body(bname).mass[0])) > 1e-12:
-            hands_unobscured = False
-    for jname in HAND_AND_WRIST_JOINTS:
-        dof_adr = int(model.joint(jname).dofadr[0])
-        base_adr = int(baseline_model.joint(jname).dofadr[0])
-        if abs(float(model.dof_damping[dof_adr]) - float(baseline_model.dof_damping[base_adr])) > 1e-12:
-            hands_unobscured = False
-    for tmeta in rig["tendons"]:
-        tname = str(tmeta["name"])
-        t_cur = model.tendon(tname)
-        t_base = baseline_model.tendon(tname)
-        if (
-            abs(float(t_cur._stiffness[0]) - float(t_base._stiffness[0])) > 1e-12
-            or abs(float(t_cur._damping[0]) - float(t_base._damping[0])) > 1e-12
-            or abs(float(t_cur._length0[0]) - float(t_base._length0[0])) > 1e-12
-        ):
-            hands_unobscured = False
-    for gidx in range(model.ngeom):
-        if (
-            model.geom_contype[gidx] != baseline_model.geom_contype[gidx]
-            or model.geom_conaffinity[gidx] != baseline_model.geom_conaffinity[gidx]
-        ):
-            hands_unobscured = False
+    if hands_unobscured:
+        hands_unobscured = bool(
+            np.all(
+                np.abs(model.body_mass[ref["hand_body_ids"]] - ref["hand_body_mass"])
+                <= 1e-12
+            )
+            and np.all(
+                np.abs(
+                    model.dof_damping[ref["hand_dof_adrs"]] - ref["hand_dof_damping"]
+                )
+                <= 1e-12
+            )
+            and np.all(
+                np.abs(model.tendon_stiffness - ref["tendon_stiffness"]) <= 1e-12
+            )
+            and np.all(
+                np.abs(model.tendon_damping - ref["tendon_damping"]) <= 1e-12
+            )
+            and np.all(
+                np.abs(model.tendon_length0 - ref["tendon_length0"]) <= 1e-12
+            )
+            and np.array_equal(model.geom_contype, ref["geom_contype"])
+            and np.array_equal(model.geom_conaffinity, ref["geom_conaffinity"])
+        )
 
     return {
         "model": model,
         "data": data,
-        "baseline_model": baseline_model,
+        "baseline_model": copy.copy(ref["baseline_model"]),
         "rig": rig,
         "covering_spec": cov_spec,
         "archetype_spec": arch_spec,
         "covering_doc": cov_doc,
         "archetype_doc": arch_doc,
         "hands_unobscured": hands_unobscured,
-        "physics_xml_sha256": compute_physics_xml_sha256(),
+        "physics_xml_sha256": physics_xml_sha256,
         "mujoco_version": str(mujoco.__version__),
     }
 
