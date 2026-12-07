@@ -29,8 +29,10 @@ Example 2,000-step CPU smoke run::
 from __future__ import annotations
 
 import argparse
+import math
 from pathlib import Path
 import random
+import re
 import sys
 import time
 from typing import Any
@@ -46,7 +48,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rl.anthro_env import AnthroEnv, SUPPORTED_TASKS  # noqa: E402
+from rl.anthro_env import (  # noqa: E402
+    AnthroEnv,
+    SUPPORTED_TASKS,
+    parse_imitation_weights_spec,
+)
 from rl.export_policy import (  # noqa: E402
     DEFAULT_PHYSICS_XML_PATH,
     OBS_CLIP_DEFAULT,
@@ -72,6 +78,7 @@ class _EnvFactory:
         max_episode_steps: int,
         pelvis_weld_stand: bool,
         physics_xml_path: str,
+        imitation_group_weights: dict[str, float] | None = None,
     ) -> None:
         self.task = task
         self.rank = rank
@@ -80,6 +87,7 @@ class _EnvFactory:
         self.max_episode_steps = max_episode_steps
         self.pelvis_weld_stand = pelvis_weld_stand
         self.physics_xml_path = physics_xml_path
+        self.imitation_group_weights = imitation_group_weights
 
     def __call__(self) -> Monitor:
         env = AnthroEnv(
@@ -87,6 +95,7 @@ class _EnvFactory:
             frame_skip=self.frame_skip,
             max_episode_steps=self.max_episode_steps,
             pelvis_weld_stand=self.pelvis_weld_stand,
+            imitation_group_weights=self.imitation_group_weights,
             physics_xml_path=self.physics_xml_path,
         )
         env.reset(seed=self.seed + self.rank)
@@ -120,9 +129,35 @@ def _choose_batch_size(rollout_buffer_size: int, requested: int) -> int:
     return target
 
 
+_CHECKPOINT_STEPS_RE = re.compile(r"^(?P<prefix>.+)_(?P<steps>\d+_steps)$")
+DEFAULT_LEARNING_RATE = 3e-4
+DEFAULT_BATCH_SIZE = 64
+
+
+def find_paired_vecnorm(resume_model: Path) -> Path | None:
+    """Locate a paired VecNormalize ``.pkl`` file next to ``resume_model``.
+
+    Supports both ``--save-model`` siblings (``<stem>.vecnorm.pkl``) and SB3
+    ``CheckpointCallback(save_vecnormalize=True)`` naming
+    (``<prefix>_vecnormalize_<N>_steps.pkl``).
+    """
+    sibling_vn = resume_model.with_suffix(".vecnorm.pkl")
+    if sibling_vn.is_file():
+        return sibling_vn
+    match = _CHECKPOINT_STEPS_RE.match(resume_model.stem)
+    if match is not None:
+        ckpt_vn = (
+            resume_model.parent
+            / f"{match.group('prefix')}_vecnormalize_{match.group('steps')}.pkl"
+        )
+        if ckpt_vn.is_file():
+            return ckpt_vn
+    return None
+
+
 def _choose_n_steps(timesteps: int, n_envs: int, explicit_n_steps: int | None) -> int:
     if explicit_n_steps is not None:
-        return max(16, int(explicit_n_steps))
+        return max(1, int(explicit_n_steps))
     per_env = max(16, timesteps // max(1, n_envs))
     if per_env >= 2048:
         return 2048
@@ -180,14 +215,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--batch-size",
         type=int,
-        default=64,
-        help="PPO minibatch size (default: 64).",
+        default=None,
+        help="PPO minibatch size (default: 64; preserves checkpoint value on --resume-model when omitted).",
     )
     parser.add_argument(
         "--learning-rate",
         type=float,
-        default=3e-4,
-        help="PPO Adam learning rate (default: 3e-4).",
+        default=None,
+        help="PPO Adam learning rate (default: 3e-4; preserves checkpoint value on --resume-model when omitted).",
     )
     parser.add_argument(
         "--frame-skip",
@@ -205,6 +240,31 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--pelvis-weld-stand",
         action="store_true",
         help="Weld pelvis to world at standing pose for rapid upper-body/bench tests.",
+    )
+    parser.add_argument(
+        "--imitation-weights",
+        type=str,
+        default="default",
+        help=(
+            "Joint-group imitation MSE weights for track_reference_gait: "
+            "'default' (legs=4,trunk=2,arms=1,hands=0.1), 'uniform', or "
+            "comma-separated group=val overrides."
+        ),
+    )
+    parser.add_argument(
+        "--resume-model",
+        type=Path,
+        default=None,
+        help="Optional saved SB3 PPO .zip checkpoint path to resume training from.",
+    )
+    parser.add_argument(
+        "--resume-vecnorm",
+        type=Path,
+        default=None,
+        help=(
+            "Optional saved VecNormalize .pkl path paired with --resume-model "
+            "(defaults to sibling <resume-model>.vecnorm.pkl when present)."
+        ),
     )
     parser.add_argument(
         "--checkpoint-dir",
@@ -257,8 +317,30 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--timesteps must be >= 1")
     if args.n_envs < 1:
         raise ValueError("--n-envs must be >= 1")
+    if args.frame_skip < 1:
+        raise ValueError("--frame-skip must be >= 1")
+    if args.max_episode_steps < 1:
+        raise ValueError("--max-episode-steps must be >= 1")
+    if args.checkpoint_freq < 1:
+        raise ValueError("--checkpoint-freq must be >= 1")
+    if args.n_steps is not None and args.n_steps < 1:
+        raise ValueError("--n-steps must be >= 1")
+    if args.batch_size is not None and args.batch_size < 1:
+        raise ValueError("--batch-size must be >= 1")
+    if args.learning_rate is not None and (
+        not math.isfinite(args.learning_rate) or args.learning_rate <= 0.0
+    ):
+        raise ValueError("--learning-rate must be finite and > 0")
     if args.export_parity_fixture is not None and args.export_policy is None:
         raise ValueError("--export-parity-fixture requires --export-policy")
+    if args.resume_vecnorm is not None and args.resume_model is None:
+        raise ValueError("--resume-vecnorm requires --resume-model")
+    if args.resume_model is not None and not args.resume_model.is_file():
+        raise FileNotFoundError(f"Resume model checkpoint not found: {args.resume_model}")
+    if args.resume_vecnorm is not None and not args.resume_vecnorm.is_file():
+        raise FileNotFoundError(f"Resume VecNormalize stats not found: {args.resume_vecnorm}")
+
+    imitation_weights = parse_imitation_weights_spec(args.imitation_weights)
 
     _seed_everything(args.seed)
     if args.device == "cpu" and args.n_envs == 1:
@@ -274,6 +356,7 @@ def main(argv: list[str] | None = None) -> int:
             max_episode_steps=args.max_episode_steps,
             pelvis_weld_stand=args.pelvis_weld_stand,
             physics_xml_path=physics_xml_str,
+            imitation_group_weights=imitation_weights,
         )
         for rank in range(args.n_envs)
     ]
@@ -283,131 +366,199 @@ def main(argv: list[str] | None = None) -> int:
     else:
         raw_vec = DummyVecEnv(factories)
 
-    vec_env = VecNormalize(
-        raw_vec,
-        norm_obs=True,
-        norm_reward=True,
-        clip_obs=OBS_CLIP_DEFAULT,
-        epsilon=1e-8,
-    )
+    vec_env: VecNormalize | None = None
+    try:
+        resuming = args.resume_model is not None
+        if resuming:
+            assert args.resume_model is not None
+            vecnorm_src: Path | None = args.resume_vecnorm
+            if vecnorm_src is None:
+                vecnorm_src = find_paired_vecnorm(args.resume_model)
+            if vecnorm_src is not None:
+                vec_env = VecNormalize.load(str(vecnorm_src), raw_vec)
+                vec_env.training = True
+                vec_env.norm_reward = True
+                print(f"Resumed VecNormalize stats from {vecnorm_src}")
+            else:
+                vec_env = VecNormalize(
+                    raw_vec,
+                    norm_obs=True,
+                    norm_reward=True,
+                    clip_obs=OBS_CLIP_DEFAULT,
+                    epsilon=1e-8,
+                )
+                print(
+                    "Warning: --resume-model supplied without VecNormalize stats; "
+                    "starting fresh VecNormalize."
+                )
 
-    n_steps = _choose_n_steps(args.timesteps, args.n_envs, args.n_steps)
-    rollout_buffer_size = n_steps * args.n_envs
-    batch_size = _choose_batch_size(rollout_buffer_size, args.batch_size)
+            custom_objects: dict[str, Any] = {}
+            if args.learning_rate is not None:
+                custom_objects["learning_rate"] = float(args.learning_rate)
+            if args.n_steps is not None:
+                custom_objects["n_steps"] = int(args.n_steps)
+            if args.batch_size is not None:
+                custom_objects["batch_size"] = int(args.batch_size)
 
-    policy_kwargs: dict[str, Any] = {
-        "net_arch": {"pi": list(args.net_arch), "vf": list(args.net_arch)},
-        "activation_fn": torch.nn.Tanh,
-    }
-
-    model = PPO(
-        "MlpPolicy",
-        vec_env,
-        learning_rate=args.learning_rate,
-        n_steps=n_steps,
-        batch_size=batch_size,
-        n_epochs=5,
-        gamma=0.99,
-        gae_lambda=0.95,
-        clip_range=0.2,
-        policy_kwargs=policy_kwargs,
-        seed=args.seed,
-        device=args.device,
-        verbose=1,
-    )
-
-    callbacks = []
-    if args.checkpoint_dir is not None:
-        args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        save_freq = max(1, int(args.checkpoint_freq) // args.n_envs)
-        callbacks.append(
-            CheckpointCallback(
-                save_freq=save_freq,
-                save_path=str(args.checkpoint_dir),
-                name_prefix=f"anthro01_{args.task}",
-                save_vecnormalize=True,
+            model = PPO.load(
+                str(args.resume_model),
+                env=vec_env,
+                device=args.device,
+                custom_objects=custom_objects or None,
             )
-        )
+            rollout_buffer_size = int(model.n_steps) * int(args.n_envs)
+            if args.batch_size is not None or int(model.batch_size) > rollout_buffer_size:
+                model.batch_size = _choose_batch_size(
+                    rollout_buffer_size, int(model.batch_size)
+                )
+            print(
+                f"Resumed SB3 PPO model from {args.resume_model} "
+                f"(prior num_timesteps={int(model.num_timesteps)}, "
+                f"n_steps={int(model.n_steps)}, batch_size={int(model.batch_size)}, "
+                f"lr={float(model.lr_schedule(1.0)):.3e})"
+            )
+        else:
+            vec_env = VecNormalize(
+                raw_vec,
+                norm_obs=True,
+                norm_reward=True,
+                clip_obs=OBS_CLIP_DEFAULT,
+                epsilon=1e-8,
+            )
 
-    t0 = time.perf_counter()
-    model.learn(
-        total_timesteps=args.timesteps,
-        callback=callbacks if callbacks else None,
-        progress_bar=False,
-    )
-    elapsed = time.perf_counter() - t0
-    actual_steps = int(model.num_timesteps)
+            effective_lr = (
+                DEFAULT_LEARNING_RATE
+                if args.learning_rate is None
+                else float(args.learning_rate)
+            )
+            effective_batch_req = (
+                DEFAULT_BATCH_SIZE if args.batch_size is None else int(args.batch_size)
+            )
+            n_steps = _choose_n_steps(args.timesteps, args.n_envs, args.n_steps)
+            rollout_buffer_size = n_steps * args.n_envs
+            batch_size = _choose_batch_size(rollout_buffer_size, effective_batch_req)
 
-    if args.save_model is not None:
-        args.save_model.parent.mkdir(parents=True, exist_ok=True)
-        model.save(str(args.save_model))
-        vecnorm_path = args.save_model.with_suffix(".vecnorm.pkl")
-        vec_env.save(str(vecnorm_path))
-        print(f"Saved SB3 model to {args.save_model} and VecNormalize to {vecnorm_path}")
+            policy_kwargs: dict[str, Any] = {
+                "net_arch": {"pi": list(args.net_arch), "vf": list(args.net_arch)},
+                "activation_fn": torch.nn.Tanh,
+            }
 
-    if args.export_policy is not None:
-        obs_mean = vec_env.obs_rms.mean.astype(np.float32).tolist()
-        obs_std = np.maximum(
-            np.sqrt(vec_env.obs_rms.var + vec_env.epsilon),
-            OBS_STD_FLOOR,
-        ).astype(np.float32).tolist()
-
-        policy_dict = export_sb3_ppo_policy(
-            model,
-            obs_mean=obs_mean,
-            obs_std=obs_std,
-            task=args.task,
-            quality=args.quality_label,
-            training_steps=actual_steps,
-            seed=args.seed,
-            physics_xml_path=args.physics_xml,
-            obs_clip=float(vec_env.clip_obs),
-            output_path=args.export_policy,
-        )
-        policy_bytes = args.export_policy.stat().st_size
-        print(
-            f"Exported policy JSON: {args.export_policy} "
-            f"({policy_bytes} bytes, quality={policy_dict['quality']}, "
-            f"training_steps={actual_steps})"
-        )
-
-        if args.export_parity_fixture is not None:
-            fixture = build_parity_fixture(
-                policy_dict,
-                policy_file=args.export_policy.name,
+            model = PPO(
+                "MlpPolicy",
+                vec_env,
+                learning_rate=effective_lr,
+                n_steps=n_steps,
+                batch_size=batch_size,
+                n_epochs=5,
+                gamma=0.99,
+                gae_lambda=0.95,
+                clip_range=0.2,
+                policy_kwargs=policy_kwargs,
                 seed=args.seed,
+                device=args.device,
+                verbose=1,
             )
-            # Cross-verify stdlib vs numpy parity on all 3 fixture cases.
-            max_np_err = 0.0
-            for case in fixture["cases"]:
-                stdlib_out = infer_policy_stdlib(policy_dict, case["obs"])
-                numpy_out = infer_policy_numpy(policy_dict, case["obs"])
-                err = float(
-                    np.max(
-                        np.abs(
-                            np.asarray(stdlib_out, dtype=np.float64)
-                            - numpy_out.astype(np.float64)
+
+        callbacks = []
+        if args.checkpoint_dir is not None:
+            args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+            save_freq = max(1, int(args.checkpoint_freq) // args.n_envs)
+            callbacks.append(
+                CheckpointCallback(
+                    save_freq=save_freq,
+                    save_path=str(args.checkpoint_dir),
+                    name_prefix=f"anthro01_{args.task}",
+                    save_vecnormalize=True,
+                )
+            )
+
+        start_steps = int(model.num_timesteps)
+        t0 = time.perf_counter()
+        model.learn(
+            total_timesteps=args.timesteps,
+            callback=callbacks if callbacks else None,
+            reset_num_timesteps=not resuming,
+            progress_bar=False,
+        )
+        elapsed = time.perf_counter() - t0
+        actual_steps = int(model.num_timesteps)
+        run_steps = max(actual_steps - start_steps, 0)
+
+        if args.save_model is not None:
+            args.save_model.parent.mkdir(parents=True, exist_ok=True)
+            model.save(str(args.save_model))
+            vecnorm_path = args.save_model.with_suffix(".vecnorm.pkl")
+            vec_env.save(str(vecnorm_path))
+            print(f"Saved SB3 model to {args.save_model} and VecNormalize to {vecnorm_path}")
+
+        if args.export_policy is not None:
+            obs_mean = vec_env.obs_rms.mean.astype(np.float32).tolist()
+            obs_std = np.maximum(
+                np.sqrt(vec_env.obs_rms.var + vec_env.epsilon),
+                OBS_STD_FLOOR,
+            ).astype(np.float32).tolist()
+
+            policy_dict = export_sb3_ppo_policy(
+                model,
+                obs_mean=obs_mean,
+                obs_std=obs_std,
+                task=args.task,
+                quality=args.quality_label,
+                training_steps=actual_steps,
+                seed=args.seed,
+                physics_xml_path=args.physics_xml,
+                obs_clip=float(vec_env.clip_obs),
+                output_path=args.export_policy,
+            )
+            policy_bytes = args.export_policy.stat().st_size
+            print(
+                f"Exported policy JSON: {args.export_policy} "
+                f"({policy_bytes} bytes, quality={policy_dict['quality']}, "
+                f"training_steps={actual_steps})"
+            )
+
+            if args.export_parity_fixture is not None:
+                fixture = build_parity_fixture(
+                    policy_dict,
+                    policy_file=args.export_policy.name,
+                    seed=args.seed,
+                )
+                # Cross-verify stdlib vs numpy parity on all 3 fixture cases.
+                max_np_err = 0.0
+                for case in fixture["cases"]:
+                    stdlib_out = infer_policy_stdlib(policy_dict, case["obs"])
+                    numpy_out = infer_policy_numpy(policy_dict, case["obs"])
+                    err = float(
+                        np.max(
+                            np.abs(
+                                np.asarray(stdlib_out, dtype=np.float64)
+                                - numpy_out.astype(np.float64)
+                            )
                         )
                     )
+                    max_np_err = max(max_np_err, err)
+                if max_np_err > 1e-5:
+                    raise RuntimeError(
+                        f"Parity fixture stdlib vs numpy error too large: {max_np_err:.3e}"
+                    )
+                write_json_ascii(args.export_parity_fixture, fixture)
+                print(
+                    f"Exported parity fixture: {args.export_parity_fixture} "
+                    f"({args.export_parity_fixture.stat().st_size} bytes, "
+                    f"max_stdlib_vs_numpy_err={max_np_err:.3e})"
                 )
-                max_np_err = max(max_np_err, err)
-            if max_np_err > 1e-5:
-                raise RuntimeError(
-                    f"Parity fixture stdlib vs numpy error too large: {max_np_err:.3e}"
-                )
-            write_json_ascii(args.export_parity_fixture, fixture)
-            print(
-                f"Exported parity fixture: {args.export_parity_fixture} "
-                f"({args.export_parity_fixture.stat().st_size} bytes, "
-                f"max_stdlib_vs_numpy_err={max_np_err:.3e})"
-            )
 
-    sps = actual_steps / max(elapsed, 1e-6)
-    print(
-        f"Training complete: task={args.task}, timesteps={actual_steps}, "
-        f"device={model.device}, elapsed={elapsed:.2f}s ({sps:.1f} steps/s)"
-    )
-    vec_env.close()
+        sps = run_steps / max(elapsed, 1e-6)
+        print(
+            f"Training complete: task={args.task}, timesteps={actual_steps} "
+            f"(+{run_steps} this run), device={model.device}, "
+            f"elapsed={elapsed:.2f}s ({sps:.1f} steps/s)"
+        )
+    finally:
+        if vec_env is not None:
+            vec_env.close()
+        else:
+            raw_vec.close()
     return 0
 
 

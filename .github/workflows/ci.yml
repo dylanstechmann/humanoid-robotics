@@ -112,11 +112,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/warp
-          key: warp-cpu-${{ runner.os }}-py312-${{ hashFiles('rl/parity_mjwarp.py', 'robots/anthro-01/model/anthro01_physics.xml') }}
+          key: warp-cpu-${{ runner.os }}-py312-${{ hashFiles('rl/parity_mjwarp.py', 'rl/benchmark_mjwarp_scaling.py', 'robots/anthro-01/model/anthro01_physics.xml') }}
           restore-keys: |
             warp-cpu-${{ runner.os }}-py312-
 
-      - name: Run MJWarp CPU parity tests
+      - name: Run MJWarp CPU parity and scaling smoke tests
         run: |
           uv run --no-project --with mujoco==4.1.0 --with "mujoco-warp>=4.1.0" --with "warp-lang>=1.20.0" --with numpy \
             python3 -B -m unittest tests.test_anthro_rl_tools.AnthroRLMJWarpParityTests -v

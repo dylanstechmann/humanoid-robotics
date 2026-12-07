@@ -56,6 +56,11 @@ except ImportError:
 try:
     import mujoco_warp as mjw  # type: ignore[import-not-found]  # noqa: F401
     import warp as wp  # type: ignore[import-not-found]  # noqa: F401
+    from rl.benchmark_mjwarp_scaling import (
+        SCALING_SCHEMA,
+        benchmark_mjwarp_scaling,
+        parse_nworlds,
+    )
     from rl.parity_mjwarp import (
         REQUIRED_REPORTED_FIELDS,
         _build_initial_standing_states,
@@ -70,6 +75,9 @@ try:
 except ImportError:
     mjw = None
     wp = None
+    SCALING_SCHEMA = ""
+    benchmark_mjwarp_scaling = None
+    parse_nworlds = None
     REQUIRED_REPORTED_FIELDS = ()
     _build_initial_standing_states = None
     capacities = None
@@ -81,6 +89,7 @@ except ImportError:
 
 BATCH_ROLLOUT_PATH = REPO_ROOT / "rl" / "batch_rollout.py"
 PARITY_MJWARP_PATH = REPO_ROOT / "rl" / "parity_mjwarp.py"
+SCALING_MJWARP_PATH = REPO_ROOT / "rl" / "benchmark_mjwarp_scaling.py"
 ANTHRO_ENV_PATH = REPO_ROOT / "rl" / "anthro_env.py"
 RL_README_PATH = REPO_ROOT / "rl" / "README.md"
 SMOKE_POLICY_PATH = (
@@ -115,6 +124,7 @@ class AnthroRLToolsStdlibTests(unittest.TestCase):
         paths = (
             BATCH_ROLLOUT_PATH,
             PARITY_MJWARP_PATH,
+            SCALING_MJWARP_PATH,
             ANTHRO_ENV_PATH,
             RL_README_PATH,
             Path(__file__).resolve(),
@@ -134,11 +144,17 @@ class AnthroRLToolsStdlibTests(unittest.TestCase):
             "rl/batch_rollout.py",
             "evaluate_policy_batch",
             "run_stateless_rollout",
+            "--pelvis-weld-stand",
+            "--terminate-on-collapse",
             "rl/parity_mjwarp.py",
+            "rl/benchmark_mjwarp_scaling.py",
             "run_level1_forward_parity",
             "run_level2_step_parity",
             "capacities",
             "check_overflow",
+            "--resume-model",
+            "--imitation-weights",
+            "-RunBatchEval",
             "render_mode",
         ):
             self.assertIn(
@@ -150,10 +166,14 @@ class AnthroRLToolsStdlibTests(unittest.TestCase):
     def test_pep723_headers_pin_mujoco_4_1_0_and_env_no_gl_mutation(self) -> None:
         batch_deps = _extract_pep723_deps(BATCH_ROLLOUT_PATH)
         parity_deps = _extract_pep723_deps(PARITY_MJWARP_PATH)
+        scaling_deps = _extract_pep723_deps(SCALING_MJWARP_PATH)
         self.assertIn("mujoco==4.1.0", batch_deps)
         self.assertIn("mujoco==4.1.0", parity_deps)
+        self.assertIn("mujoco==4.1.0", scaling_deps)
         self.assertTrue(any(d.startswith("mujoco-warp") for d in parity_deps))
         self.assertTrue(any(d.startswith("warp-lang") for d in parity_deps))
+        self.assertTrue(any(d.startswith("mujoco-warp") for d in scaling_deps))
+        self.assertTrue(any(d.startswith("warp-lang") for d in scaling_deps))
 
         env_src = ANTHRO_ENV_PATH.read_text(encoding="utf-8")
         tree = ast.parse(env_src, filename=str(ANTHRO_ENV_PATH))
@@ -236,6 +256,83 @@ class AnthroRLBatchAndRenderTests(unittest.TestCase):
         self.assertAlmostEqual(
             r1["l_foot_duty_cycle"], r2["l_foot_duty_cycle"], places=12
         )
+
+    def test_evaluate_policy_batch_pelvis_weld_and_early_termination(self) -> None:
+        weld_report = evaluate_policy_batch(
+            SMOKE_POLICY_PATH,
+            task="stand_balance",
+            n_envs=2,
+            steps=30,
+            nthread=2,
+            seed=42,
+            pelvis_weld_stand=True,
+            terminate_on_collapse=True,
+        )
+        self.assertTrue(weld_report["all_finite"])
+        self.assertTrue(weld_report["pelvis_weld_stand"])
+        self.assertEqual(weld_report["collapsed_envs"], 0)
+        self.assertEqual(weld_report["completed_env_steps"], 60)
+        self.assertGreater(weld_report["min_com_z"], 0.90)
+
+        stateless_weld = run_stateless_rollout(
+            n_envs=2,
+            steps=10,
+            ctrl_value=0.05,
+            seed=42,
+            pelvis_weld_stand=True,
+        )
+        self.assertTrue(stateless_weld["all_finite"])
+        self.assertTrue(stateless_weld["pelvis_weld_stand"])
+        self.assertAlmostEqual(stateless_weld["min_root_z"], 0.9455, delta=0.01)
+
+        collapse_report = evaluate_policy_batch(
+            SMOKE_POLICY_PATH,
+            task="stand_balance",
+            n_envs=2,
+            steps=100,
+            nthread=2,
+            seed=42,
+            pelvis_weld_stand=False,
+            terminate_on_collapse=True,
+        )
+        self.assertTrue(collapse_report["all_finite"])
+        self.assertTrue(collapse_report["terminate_on_collapse"])
+        self.assertEqual(collapse_report["collapsed_envs"], 2)
+        self.assertLess(collapse_report["mean_episode_length"], 100.0)
+        self.assertLess(collapse_report["completed_env_steps"], 200)
+
+        # Verify collapsed envs are frozen via subset stepping (ids=) once they collapse.
+        import rl.batch_rollout as batch_rollout_mod
+
+        step_ids_seen: list[object] = []
+        orig_step = batch_rollout_mod.batch.Batch.step
+
+        def _spy_step(batch_self: object, *args: object, **kwargs: object) -> object:
+            step_ids_seen.append(kwargs.get("ids"))
+            return orig_step(batch_self, *args, **kwargs)
+
+        with mock.patch.object(
+            batch_rollout_mod.batch.Batch, "step", autospec=True, side_effect=_spy_step
+        ):
+            subset_report = evaluate_policy_batch(
+                SMOKE_POLICY_PATH,
+                task="stand_balance",
+                n_envs=4,
+                steps=80,
+                nthread=2,
+                seed=42,
+                reset_noise_scale=0.02,
+                terminate_on_collapse=True,
+            )
+        self.assertTrue(subset_report["all_finite"])
+        self.assertEqual(subset_report["collapsed_envs"], 4)
+        self.assertGreater(len(step_ids_seen), 0)
+        # If envs collapsed on staggered steps, subset ids arrays must have been passed.
+        if len(set(subset_report["episode_lengths"])) > 1:
+            self.assertTrue(
+                any(ids is not None and len(ids) < 4 for ids in step_ids_seen),
+                "Expected Batch.step(ids=...) subset stepping for active envs only",
+            )
 
     @unittest.skipUnless(HAS_RL_RENDER_DEPS, "gymnasium, mujoco, and numpy are required")
     def test_batch_rollout_matches_anthro_env_obs_and_metrics(self) -> None:
@@ -455,6 +552,49 @@ class AnthroRLMJWarpParityTests(unittest.TestCase):
         self.assertFalse(l1_nan["fields"]["qacc"]["within_tolerance"])
         # Report remains strictly JSON-serializable without NaN literals.
         json_text = json.dumps(l1_nan, allow_nan=False)
+        self.assertTrue(json_text.isascii())
+
+    def test_benchmark_mjwarp_scaling_cpu_smoke(self) -> None:
+        self.assertEqual(parse_nworlds("1, 2, 4"), (1, 2, 4))
+        with self.assertRaises(ValueError):
+            parse_nworlds("0")
+        with self.assertRaises(ValueError):
+            parse_nworlds("")
+        with self.assertRaises(ValueError):
+            benchmark_mjwarp_scaling(nworlds=(1,), ctrl=float("nan"), device="cpu")
+        with self.assertRaises(ValueError):
+            benchmark_mjwarp_scaling(nworlds=(1,), ctrl=float("inf"), device="cpu")
+        with self.assertRaises(ValueError):
+            benchmark_mjwarp_scaling(nworlds=(1,), nconmax=0, device="cpu")
+        with self.assertRaises(ValueError):
+            benchmark_mjwarp_scaling(nworlds=(1,), njmax=0, device="cpu")
+        self.assertFalse(
+            (REPO_ROOT / "MUJOCO_LOG.TXT").exists(),
+            "Invalid ctrl validation must fail before invoking MuJoCo",
+        )
+
+        report = benchmark_mjwarp_scaling(
+            nworlds=(1, 2),
+            steps=2,
+            warmup_steps=1,
+            ctrl=0.05,
+            device="cpu",
+        )
+        self.assertEqual(report["schema"], SCALING_SCHEMA)
+        self.assertEqual(report["device"], "cpu")
+        self.assertFalse(report["use_cuda_graph"])
+        self.assertTrue(report["all_finite"])
+        self.assertTrue(report["simulation_only"])
+        self.assertFalse(report["physical_operation_authorized"])
+        self.assertFalse(report["manufacturing_release"])
+        self.assertEqual([r["nworld"] for r in report["results"]], [1, 2])
+        for row in report["results"]:
+            self.assertTrue(row["all_finite"])
+            self.assertEqual(row["overflow"]["overflow_bits"], 0)
+            self.assertGreater(row["env_steps_per_sec"], 0.0)
+            self.assertGreater(row["sim_realtime_factor"], 0.0)
+        self.assertGreater(report["peak_env_steps_per_sec"], 0.0)
+        json_text = json.dumps(report, allow_nan=False)
         self.assertTrue(json_text.isascii())
 
 

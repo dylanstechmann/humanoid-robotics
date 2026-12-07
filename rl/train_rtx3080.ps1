@@ -58,11 +58,45 @@ defers to rl/train_ppo.py auto-sizing for shorter runs.
 .PARAMETER BatchSize
 PPO minibatch size passed to --batch-size (default: 512).
 
+.PARAMETER LearningRate
+PPO Adam learning rate passed to --learning-rate (default: 0.0003).
+
+.PARAMETER FrameSkip
+MuJoCo physics substeps per control step passed to --frame-skip (default: 5).
+
+.PARAMETER MaxEpisodeSteps
+Maximum control steps per episode passed to --max-episode-steps (default: 500).
+
+.PARAMETER ImitationWeights
+Joint-group imitation MSE weights for track_reference_gait passed to
+--imitation-weights (default: "default" -> legs=4,trunk=2,arms=1,hands=0.1;
+also accepts "uniform" or comma-separated group=val overrides).
+
+.PARAMETER ResumeModel
+Optional saved SB3 PPO .zip checkpoint path passed to --resume-model.
+
+.PARAMETER ResumeVecNorm
+Optional saved VecNormalize .pkl path passed to --resume-vecnorm (requires
+-ResumeModel; defaults to sibling .vecnorm.pkl when omitted).
+
 .PARAMETER CheckpointFreq
 Total timesteps between periodic SB3 checkpoints (default: 100000).
 
 .PARAMETER PelvisWeldStand
 Pass --pelvis-weld-stand to weld pelvis height for rapid bench/upper-body tests.
+
+.PARAMETER RunBatchEval
+Run optional Step 4/4 closed-loop CPU batch evaluation via rl/batch_rollout.py
+after policy export and parity verification.
+
+.PARAMETER EvalEnvs
+Parallel CPU environments for -RunBatchEval (default: 4).
+
+.PARAMETER EvalSteps
+Control steps per environment for -RunBatchEval (default: 100).
+
+.PARAMETER EvalTerminateOnCollapse
+Pass --terminate-on-collapse to rl/batch_rollout.py during -RunBatchEval.
 
 .PARAMETER DryRun
 Print resolved configuration, preflight checks, and exact Python commands
@@ -76,10 +110,13 @@ stdlib/JS vs NumPy parity verification check.
 .\rl\train_rtx3080.ps1 -DryRun
 
 .EXAMPLE
-.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000000 -NEnvs 8
+.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000000 -NEnvs 8 -RunBatchEval
 
 .EXAMPLE
 .\rl\train_rtx3080.ps1 -Task track_reference_gait -TotalTimesteps 5000000 -NEnvs 8
+
+.EXAMPLE
+.\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000000 -ResumeModel rl/runs/prev/final.zip -LearningRate 0.0001
 
 .EXAMPLE
 .\rl\train_rtx3080.ps1 -Task stand_balance -TotalTimesteps 2000 -NEnvs 1 -Device cpu -ExportOut rl/runs/smoke_local.json
@@ -116,10 +153,35 @@ param(
     [ValidateRange(1, 2147483647)]
     [int]$BatchSize = 512,
 
+    [ValidateRange(0.0000001, 1.0)]
+    [double]$LearningRate = 0.0003,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$FrameSkip = 5,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$MaxEpisodeSteps = 500,
+
+    [string]$ImitationWeights = "default",
+
+    [string]$ResumeModel = "",
+
+    [string]$ResumeVecNorm = "",
+
     [ValidateRange(1, 2147483647)]
     [int]$CheckpointFreq = 100000,
 
     [switch]$PelvisWeldStand,
+
+    [switch]$RunBatchEval,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$EvalEnvs = 4,
+
+    [ValidateRange(1, 2147483647)]
+    [int]$EvalSteps = 100,
+
+    [switch]$EvalTerminateOnCollapse,
 
     [switch]$DryRun,
 
@@ -403,7 +465,23 @@ $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
 
 $TrainScriptRel = [System.IO.Path]::Combine("rl", "train_ppo.py")
 $ExportScriptRel = [System.IO.Path]::Combine("rl", "export_policy.py")
+$BatchRolloutScriptRel = [System.IO.Path]::Combine("rl", "batch_rollout.py")
 $PhysicsXmlRel = [System.IO.Path]::Combine("robots", "anthro-01", "model", "anthro01_physics.xml")
+
+$LearningRateStr = $LearningRate.ToString("G", [System.Globalization.CultureInfo]::InvariantCulture)
+$EffectiveImitationWeights = if ([string]::IsNullOrWhiteSpace($ImitationWeights)) { "default" } else { $ImitationWeights.Trim() }
+
+$EffectiveResumeModel = ""
+if (-not [string]::IsNullOrWhiteSpace($ResumeModel)) {
+    $EffectiveResumeModel = Resolve-CallerPath -UserPath $ResumeModel.Trim() -CallerDir $CallerDir -RepoRoot $RepoRoot
+}
+$EffectiveResumeVecNorm = ""
+if (-not [string]::IsNullOrWhiteSpace($ResumeVecNorm)) {
+    if ([string]::IsNullOrWhiteSpace($EffectiveResumeModel)) {
+        throw "-ResumeVecNorm requires -ResumeModel."
+    }
+    $EffectiveResumeVecNorm = Resolve-CallerPath -UserPath $ResumeVecNorm.Trim() -CallerDir $CallerDir -RepoRoot $RepoRoot
+}
 
 if ([string]::IsNullOrWhiteSpace($Quality)) {
     if ($TotalTimesteps -ge 500000) {
@@ -489,6 +567,14 @@ if ($UseExplicitNSteps) {
 }
 [void]$TrainPayload.Add("--batch-size")
 [void]$TrainPayload.Add($BatchSize.ToString())
+[void]$TrainPayload.Add("--learning-rate")
+[void]$TrainPayload.Add($LearningRateStr)
+[void]$TrainPayload.Add("--frame-skip")
+[void]$TrainPayload.Add($FrameSkip.ToString())
+[void]$TrainPayload.Add("--max-episode-steps")
+[void]$TrainPayload.Add($MaxEpisodeSteps.ToString())
+[void]$TrainPayload.Add("--imitation-weights")
+[void]$TrainPayload.Add($EffectiveImitationWeights)
 [void]$TrainPayload.Add("--checkpoint-dir")
 [void]$TrainPayload.Add($CheckpointDir)
 [void]$TrainPayload.Add("--checkpoint-freq")
@@ -499,6 +585,14 @@ if ($UseExplicitNSteps) {
 [void]$TrainPayload.Add($PhysicsXmlRel)
 if ($PelvisWeldStand.IsPresent) {
     [void]$TrainPayload.Add("--pelvis-weld-stand")
+}
+if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeModel)) {
+    [void]$TrainPayload.Add("--resume-model")
+    [void]$TrainPayload.Add($EffectiveResumeModel)
+}
+if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeVecNorm)) {
+    [void]$TrainPayload.Add("--resume-vecnorm")
+    [void]$TrainPayload.Add($EffectiveResumeVecNorm)
 }
 
 # Build exact CLI arguments matching rl/export_policy.py.
@@ -523,6 +617,30 @@ if (-not $SkipParityCheck.IsPresent) {
 [void]$ExportPayload.Add("--physics-xml")
 [void]$ExportPayload.Add($PhysicsXmlRel)
 
+# Build exact CLI arguments matching rl/batch_rollout.py (optional post-export eval).
+$EvalPayload = New-Object System.Collections.Generic.List[string]
+[void]$EvalPayload.Add($BatchRolloutScriptRel)
+[void]$EvalPayload.Add("--policy")
+[void]$EvalPayload.Add($EffectiveExportOut)
+[void]$EvalPayload.Add("--task")
+[void]$EvalPayload.Add($Task)
+[void]$EvalPayload.Add("--n-envs")
+[void]$EvalPayload.Add($EvalEnvs.ToString())
+[void]$EvalPayload.Add("--steps")
+[void]$EvalPayload.Add($EvalSteps.ToString())
+[void]$EvalPayload.Add("--frame-skip")
+[void]$EvalPayload.Add($FrameSkip.ToString())
+[void]$EvalPayload.Add("--seed")
+[void]$EvalPayload.Add($Seed.ToString())
+[void]$EvalPayload.Add("--physics-xml")
+[void]$EvalPayload.Add($PhysicsXmlRel)
+if ($PelvisWeldStand.IsPresent) {
+    [void]$EvalPayload.Add("--pelvis-weld-stand")
+}
+if ($EvalTerminateOnCollapse.IsPresent) {
+    [void]$EvalPayload.Add("--terminate-on-collapse")
+}
+
 $PreflightPayload = @("-c", $PreflightCode, $Device)
 $ParityPayload = @("-c", $ParityCode, $EffectiveExportOut, $ParityFixtureOut, $PhysicsXmlRel)
 
@@ -530,6 +648,8 @@ $PreflightRunnerArgs = @(Build-RunnerArgs -Runner $Runner -DeviceMode $Device -I
 $TrainRunnerArgs = @(Build-RunnerArgs -Runner $Runner -DeviceMode $Device -IsPep723Script $true -PayloadArgs $TrainPayload.ToArray())
 $ExportRunnerArgs = @(Build-RunnerArgs -Runner $Runner -DeviceMode $Device -IsPep723Script $false -PayloadArgs $ExportPayload.ToArray())
 $ParityRunnerArgs = @(Build-RunnerArgs -Runner $Runner -DeviceMode $Device -IsPep723Script $false -PayloadArgs $ParityPayload)
+$EvalRunnerArgs = @(Build-RunnerArgs -Runner $Runner -DeviceMode "cpu" -IsPep723Script $true -PayloadArgs $EvalPayload.ToArray())
+$TotalStepCount = if ($RunBatchEval.IsPresent) { 4 } else { 3 }
 
 Push-Location -LiteralPath $RepoRoot
 try {
@@ -546,8 +666,19 @@ try {
     Write-Host ("  NetArch         : {0}" -f $NetArch)
     Write-Host ("  NSteps          : {0}" -f $EffectiveNStepsDisplay)
     Write-Host ("  BatchSize       : {0}" -f $BatchSize)
+    Write-Host ("  LearningRate    : {0}" -f $LearningRateStr)
+    Write-Host ("  FrameSkip       : {0}" -f $FrameSkip)
+    Write-Host ("  MaxEpisodeSteps : {0}" -f $MaxEpisodeSteps)
+    Write-Host ("  ImitationWeights: {0}" -f $EffectiveImitationWeights)
     Write-Host ("  CheckpointFreq  : {0}" -f $CheckpointFreq)
     Write-Host ("  PelvisWeldStand : {0}" -f $PelvisWeldStand.IsPresent)
+    if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeModel)) {
+        Write-Host ("  ResumeModel     : {0}" -f $EffectiveResumeModel)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeVecNorm)) {
+        Write-Host ("  ResumeVecNorm   : {0}" -f $EffectiveResumeVecNorm)
+    }
+    Write-Host ("  RunBatchEval    : {0}" -f $RunBatchEval.IsPresent)
     Write-Host ("  Quality         : {0} ({1})" -f $EffectiveQuality, $QualitySource)
     Write-Host ("  RunDir          : {0}" -f $EffectiveRunDir)
     Write-Host ("  SaveModel       : {0}" -f $SaveModelPath)
@@ -569,7 +700,11 @@ try {
     }
 
     # Verify required repository files exist on disk (also checked during -DryRun).
-    foreach ($reqFile in @($TrainScriptRel, $ExportScriptRel, $PhysicsXmlRel)) {
+    $requiredRepoFiles = @($TrainScriptRel, $ExportScriptRel, $PhysicsXmlRel)
+    if ($RunBatchEval.IsPresent) {
+        $requiredRepoFiles = @($TrainScriptRel, $ExportScriptRel, $BatchRolloutScriptRel, $PhysicsXmlRel)
+    }
+    foreach ($reqFile in $requiredRepoFiles) {
         if (-not (Test-Path -LiteralPath $reqFile -PathType Leaf)) {
             throw ("Required repository file not found: {0}" -f $reqFile)
         }
@@ -579,21 +714,37 @@ try {
         Write-Host "[DRY RUN] Preflight dependency and CUDA check (not executed in -DryRun):"
         Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $PreflightRunnerArgs))
         Write-Host ""
-        Write-Host "[DRY RUN] Step 1/3 - PPO training (rl/train_ppo.py):"
+        Write-Host ("[DRY RUN] Step 1/{0} - PPO training (rl/train_ppo.py):" -f $TotalStepCount)
         Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $TrainRunnerArgs))
         Write-Host ""
-        Write-Host "[DRY RUN] Step 2/3 - Policy JSON export + PyTorch-vs-NumPy check (rl/export_policy.py):"
+        Write-Host ("[DRY RUN] Step 2/{0} - Policy JSON export + PyTorch-vs-NumPy check (rl/export_policy.py):" -f $TotalStepCount)
         Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $ExportRunnerArgs))
         Write-Host ""
         if ($SkipParityCheck.IsPresent) {
-            Write-Host "[DRY RUN] Step 3/3 - Post-export stdlib/JS vs NumPy parity check: SKIPPED (-SkipParityCheck)."
+            Write-Host ("[DRY RUN] Step 3/{0} - Post-export stdlib/JS vs NumPy parity check: SKIPPED (-SkipParityCheck)." -f $TotalStepCount)
         } else {
-            Write-Host "[DRY RUN] Step 3/3 - Post-export schema (1515 -> 416) & stdlib/JS vs NumPy parity check:"
+            Write-Host ("[DRY RUN] Step 3/{0} - Post-export schema (1515 -> 416) & stdlib/JS vs NumPy parity check:" -f $TotalStepCount)
             Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $ParityRunnerArgs))
+        }
+        if ($RunBatchEval.IsPresent) {
+            Write-Host ""
+            Write-Host ("[DRY RUN] Step 4/{0} - Post-export closed-loop CPU batch evaluation (rl/batch_rollout.py):" -f $TotalStepCount)
+            Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $EvalRunnerArgs))
         }
         Write-Host ""
         Write-Host "[DRY RUN] Complete. No files were created and training was not launched."
         exit 0
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeModel)) {
+        if (-not (Test-Path -LiteralPath $EffectiveResumeModel -PathType Leaf)) {
+            throw ("Resume model checkpoint not found: {0}" -f $EffectiveResumeModel)
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeVecNorm)) {
+        if (-not (Test-Path -LiteralPath $EffectiveResumeVecNorm -PathType Leaf)) {
+            throw ("Resume VecNormalize file not found: {0}" -f $EffectiveResumeVecNorm)
+        }
     }
 
     if ($Runner.Kind -eq "missing") {
@@ -680,7 +831,7 @@ try {
 
     # Step 1: Run PPO training via rl/train_ppo.py.
     Write-Host ""
-    Write-Host "[STEP 1/3] Starting PPO training (rl/train_ppo.py)..."
+    Write-Host ("[STEP 1/{0}] Starting PPO training (rl/train_ppo.py)..." -f $TotalStepCount)
     Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $TrainRunnerArgs))
     $trainExit = Invoke-NativeCommand -Executable $Runner.Executable -Arguments $TrainRunnerArgs
     if ($trainExit -ne 0) {
@@ -696,7 +847,7 @@ try {
 
     # Step 2: Export policy JSON (+ optional parity fixture) via rl/export_policy.py.
     Write-Host ""
-    Write-Host "[STEP 2/3] Exporting humanoid-robotics/anthro-policy/1 JSON via rl/export_policy.py..."
+    Write-Host ("[STEP 2/{0}] Exporting humanoid-robotics/anthro-policy/1 JSON via rl/export_policy.py..." -f $TotalStepCount)
     Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $ExportRunnerArgs))
     $exportExit = Invoke-NativeCommand -Executable $Runner.Executable -Arguments $ExportRunnerArgs
     if ($exportExit -ne 0) {
@@ -710,12 +861,23 @@ try {
     # Step 3: Verify schema, 1515 -> 416 dimensions, finite tensors, and parity.
     Write-Host ""
     if ($SkipParityCheck.IsPresent) {
-        Write-Host "[STEP 3/3] Skipping post-export stdlib/JS vs NumPy parity check (-SkipParityCheck)."
+        Write-Host ("[STEP 3/{0}] Skipping post-export stdlib/JS vs NumPy parity check (-SkipParityCheck)." -f $TotalStepCount)
     } else {
-        Write-Host "[STEP 3/3] Verifying schema (humanoid-robotics/anthro-policy/1), 1515 -> 416 dims, finite tensors, and stdlib/JS vs NumPy parity..."
+        Write-Host ("[STEP 3/{0}] Verifying schema (humanoid-robotics/anthro-policy/1), 1515 -> 416 dims, finite tensors, and stdlib/JS vs NumPy parity..." -f $TotalStepCount)
         $parityExit = Invoke-NativeCommand -Executable $Runner.Executable -Arguments $ParityRunnerArgs
         if ($parityExit -ne 0) {
             throw ("Export parity verification failed with exit code {0}." -f $parityExit)
+        }
+    }
+
+    # Optional Step 4: Closed-loop CPU batch evaluation via rl/batch_rollout.py.
+    if ($RunBatchEval.IsPresent) {
+        Write-Host ""
+        Write-Host ("[STEP 4/{0}] Running post-export closed-loop CPU batch evaluation (rl/batch_rollout.py)..." -f $TotalStepCount)
+        Write-Host ("  {0}" -f (Format-CommandLine -Executable $Runner.DisplayExe -Arguments $EvalRunnerArgs))
+        $evalExit = Invoke-NativeCommand -Executable $Runner.Executable -Arguments $EvalRunnerArgs
+        if ($evalExit -ne 0) {
+            throw ("Post-export batch evaluation failed with exit code {0}." -f $evalExit)
         }
     }
 

@@ -51,6 +51,40 @@ from rl.reference_gait import (  # noqa: E402
 
 SUPPORTED_TASKS: tuple[str, ...] = ("stand_balance", "track_reference_gait")
 OBS_BOUND = 1e6
+COLLAPSE_PELVIS_Z = 0.45
+
+
+def _build_model(
+    xml_path: Path,
+    rig_manifest: dict[str, Any],
+    *,
+    pelvis_weld_stand: bool = False,
+) -> mujoco.MjModel:
+    """Compile canonical physics XML with optional standing pelvis weld constraint."""
+    if not pelvis_weld_stand:
+        return mujoco.MjModel.from_xml_path(str(xml_path))
+
+    spec = mujoco.MjSpec.from_file(str(xml_path))
+    base_model = spec.compile()
+    base_data = mujoco.MjData(base_model)
+    base_data.qpos[:] = np.asarray(build_standing_qpos(rig_manifest), dtype=np.float64)
+    mujoco.mj_fwdPosition(base_model, base_data)
+    pelvis_pos = base_data.body("pelvis").xpos.copy()
+    pelvis_quat = base_data.body("pelvis").xquat.copy()
+
+    eq = spec.add_equality()
+    eq.name = "pelvis_weld_stand"
+    eq.type = mujoco.mjtEq.mjEQ_WELD
+    eq.objtype = mujoco.mjtObj.mjOBJ_BODY
+    eq.name1 = "world"
+    eq.name2 = "pelvis"
+    eq.data[0:3] = [0.0, 0.0, 0.0]
+    eq.data[3:6] = pelvis_pos.tolist()
+    eq.data[6:10] = pelvis_quat.tolist()
+    eq.data[10] = 1.0
+    eq.solref = [0.005, 1.0]
+    eq.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
+    return spec.compile()
 
 
 def _compile_numpy_policy(policy_dict: dict[str, Any]) -> dict[str, Any]:
@@ -247,6 +281,9 @@ def evaluate_policy_batch(
     frame_skip: int = 5,
     reset_noise_scale: float = 0.005,
     gait_period_s: float = 1.2,
+    pelvis_weld_stand: bool = False,
+    terminate_on_collapse: bool = False,
+    collapse_pelvis_z: float = COLLAPSE_PELVIS_Z,
     physics_xml_path: Path | str | None = None,
     rig_manifest_path: Path | str | None = None,
 ) -> dict[str, Any]:
@@ -264,6 +301,8 @@ def evaluate_policy_batch(
         raise ValueError("frame_skip must be >= 1")
     if gait_period_s <= 0.0:
         raise ValueError("gait_period_s must be positive")
+    if not math.isfinite(collapse_pelvis_z):
+        raise ValueError("collapse_pelvis_z must be finite")
 
     policy_file = Path(policy_path)
     policy_dict = json.loads(policy_file.read_text(encoding="utf-8"))
@@ -281,14 +320,19 @@ def evaluate_policy_batch(
         else DEFAULT_RIG_MANIFEST_PATH
     )
 
-    model = mujoco.MjModel.from_xml_path(str(xml_path))
     rig_manifest = load_rig_manifest(rig_path)
+    model = _build_model(
+        xml_path,
+        rig_manifest,
+        pelvis_weld_stand=bool(pelvis_weld_stand),
+    )
     if model.nq != 129 or model.nv != 128 or model.nu != ACTION_DIM:
         raise ValueError(
             f"Unexpected Anthro-01 dimensions: nq={model.nq}, nv={model.nv}, nu={model.nu}"
         )
 
     full_body_id = int(model.body("Full Body").id)
+    pelvis_id = int(model.body("pelvis").id)
     body_ids = (
         int(model.body("calcn_r").id),
         int(model.body("calcn_l").id),
@@ -334,6 +378,9 @@ def evaluate_policy_batch(
     sim_batch.forward(stage=mujoco.mjtStage.mjSTAGE_ACC)
 
     dt_ctrl = float(model.opt.timestep) * frame_skip
+    active = np.ones(n_envs, dtype=bool)
+    collapsed = np.zeros(n_envs, dtype=bool)
+    episode_lengths = np.zeros(n_envs, dtype=np.int64)
     com_z_sum = 0.0
     min_com_z = float("inf")
     r_contact_hits = 0.0
@@ -343,6 +390,9 @@ def evaluate_policy_batch(
 
     t0 = time.perf_counter()
     for step_idx in range(steps):
+        if not bool(np.any(active)):
+            break
+
         if task == "stand_balance":
             phases = phase_offsets
         else:
@@ -366,35 +416,54 @@ def evaluate_policy_batch(
             sensor_adrs=sensor_adrs,
         )
 
-        ctrl[:] = _infer_policy_batch_numpy(compiled_policy, obs_batch)
+        actions = _infer_policy_batch_numpy(compiled_policy, obs_batch)
+        all_active = bool(np.all(active))
+        if all_active:
+            ctrl[:] = actions
+            step_ids: np.ndarray | None = None
+        else:
+            ctrl[active] = actions[active]
+            step_ids = np.flatnonzero(active).astype(np.int32)
 
         try:
-            sim_batch.step(nstep=frame_skip, stage=mujoco.mjtStage.mjSTAGE_NONE)
+            sim_batch.step(
+                ids=step_ids,
+                nstep=frame_skip,
+                stage=mujoco.mjtStage.mjSTAGE_NONE,
+            )
         except batch.SimulationError:
             all_finite = False
             break
 
         step_finite = bool(
-            np.all(np.isfinite(qpos))
-            and np.all(np.isfinite(qvel))
-            and np.all(np.isfinite(act))
-            and np.all(np.isfinite(act_len))
-            and np.all(np.isfinite(act_vel))
-            and np.all(np.isfinite(subtree_com[:, full_body_id, :]))
+            np.all(np.isfinite(qpos[active]))
+            and np.all(np.isfinite(qvel[active]))
+            and np.all(np.isfinite(act[active]))
+            and np.all(np.isfinite(act_len[active]))
+            and np.all(np.isfinite(act_vel[active]))
+            and np.all(np.isfinite(subtree_com[active, full_body_id, :]))
         )
         if not step_finite:
             all_finite = False
             break
 
-        com_z = subtree_com[:, full_body_id, 2]
-        r_touch = sensordata[:, sensor_adrs[0]] + sensordata[:, sensor_adrs[1]]
-        l_touch = sensordata[:, sensor_adrs[2]] + sensordata[:, sensor_adrs[3]]
+        com_z = subtree_com[active, full_body_id, 2]
+        r_touch = sensordata[active, sensor_adrs[0]] + sensordata[active, sensor_adrs[1]]
+        l_touch = sensordata[active, sensor_adrs[2]] + sensordata[active, sensor_adrs[3]]
 
         com_z_sum += float(np.sum(com_z))
         min_com_z = min(min_com_z, float(np.min(com_z)))
         r_contact_hits += float(np.sum(r_touch > CONTACT_THRESHOLD_N))
         l_contact_hits += float(np.sum(l_touch > CONTACT_THRESHOLD_N))
-        total_env_steps += n_envs
+        active_count = int(np.sum(active))
+        total_env_steps += active_count
+        episode_lengths[active] += 1
+
+        if terminate_on_collapse:
+            newly_collapsed = active & (xpos[:, pelvis_id, 2] < float(collapse_pelvis_z))
+            if bool(np.any(newly_collapsed)):
+                collapsed |= newly_collapsed
+                active &= ~newly_collapsed
 
     elapsed_s = max(time.perf_counter() - t0, 1e-9)
     total_physics_steps = total_env_steps * frame_skip
@@ -420,6 +489,11 @@ def evaluate_policy_batch(
         "frame_skip": int(frame_skip),
         "nthread": int(nthread),
         "seed": int(seed),
+        "pelvis_weld_stand": bool(pelvis_weld_stand),
+        "terminate_on_collapse": bool(terminate_on_collapse),
+        "collapsed_envs": int(np.sum(collapsed)),
+        "episode_lengths": [int(v) for v in episode_lengths.tolist()],
+        "mean_episode_length": float(np.mean(episode_lengths)),
         "completed_env_steps": int(total_env_steps),
         "mean_com_z": float(mean_com_z),
         "min_com_z": float(min_com_z),
@@ -442,6 +516,7 @@ def run_stateless_rollout(
     ctrl_value: float = 0.05,
     seed: int = 42,
     reset_noise_scale: float = 0.0,
+    pelvis_weld_stand: bool = False,
     physics_xml_path: Path | str | None = None,
     rig_manifest_path: Path | str | None = None,
 ) -> dict[str, Any]:
@@ -462,9 +537,13 @@ def run_stateless_rollout(
         else DEFAULT_RIG_MANIFEST_PATH
     )
 
-    model = mujoco.MjModel.from_xml_path(str(xml_path))
-    data = mujoco.MjData(model)
     rig_manifest = load_rig_manifest(rig_path)
+    model = _build_model(
+        xml_path,
+        rig_manifest,
+        pelvis_weld_stand=bool(pelvis_weld_stand),
+    )
+    data = mujoco.MjData(model)
 
     sig = int(mujoco.mjtState.mjSTATE_FULLPHYSICS)
     state_size = int(mujoco.mj_stateSize(model, sig))
@@ -505,6 +584,7 @@ def run_stateless_rollout(
         "n_envs": int(n_envs),
         "steps": int(steps),
         "ctrl_value": float(ctrl_value),
+        "pelvis_weld_stand": bool(pelvis_weld_stand),
         "state_shape": [int(dim) for dim in state_out.shape],
         "sensordata_shape": [int(dim) for dim in sensor_out.shape],
         "mean_root_z": float(np.mean(root_z)),
@@ -555,6 +635,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Physics substeps per control step (default: 5).",
     )
     parser.add_argument(
+        "--pelvis-weld-stand",
+        action="store_true",
+        help="Weld pelvis to world at standing pose (matching AnthroEnv --pelvis-weld-stand).",
+    )
+    parser.add_argument(
+        "--terminate-on-collapse",
+        action="store_true",
+        help=(
+            "Stop accumulating metrics for environments whose pelvis_z drops "
+            "below 0.45 m (matching AnthroEnv early termination)."
+        ),
+    )
+    parser.add_argument(
         "--physics-xml",
         type=Path,
         default=DEFAULT_PHYSICS_XML_PATH,
@@ -583,6 +676,8 @@ def main(argv: list[str] | None = None) -> int:
         nthread=args.nthread,
         seed=args.seed,
         frame_skip=args.frame_skip,
+        pelvis_weld_stand=args.pelvis_weld_stand,
+        terminate_on_collapse=args.terminate_on_collapse,
         physics_xml_path=args.physics_xml,
     )
     if args.stateless_check:
@@ -590,6 +685,7 @@ def main(argv: list[str] | None = None) -> int:
             n_envs=args.n_envs,
             steps=min(args.steps, 20),
             seed=args.seed,
+            pelvis_weld_stand=args.pelvis_weld_stand,
             physics_xml_path=args.physics_xml,
         )
 
@@ -600,10 +696,19 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     else:
+        extra_parts: list[str] = []
+        if report["pelvis_weld_stand"]:
+            extra_parts.append("pelvis_weld=True")
+        if report["terminate_on_collapse"]:
+            extra_parts.append(
+                f"collapsed={report['collapsed_envs']}/{report['n_envs']}, "
+                f"mean_ep_len={report['mean_episode_length']:.1f}"
+            )
+        extra_str = (", " + ", ".join(extra_parts)) if extra_parts else ""
         print(
             f"Batch eval ({report['policy']}, quality={report['quality']}, "
             f"task={report['task']}, n_envs={report['n_envs']}, steps={report['steps']}, "
-            f"nthread={report['nthread']}): "
+            f"nthread={report['nthread']}{extra_str}): "
             f"mean_com_z={report['mean_com_z']:.4f} m, min_com_z={report['min_com_z']:.4f} m, "
             f"r_duty={report['r_foot_duty_cycle']:.3f}, l_duty={report['l_foot_duty_cycle']:.3f}, "
             f"sps={report['steps_per_sec']:.1f} phys/s, all_finite={report['all_finite']}, "
