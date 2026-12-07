@@ -21,29 +21,78 @@ Produces:
 - ``<out_dir>/anthro01_work_reach_tote_rgb.png``
 - ``<out_dir>/anthro01_depth.png``
 
-Sets ``MUJOCO_GL=osmesa`` before importing ``mujoco`` when ``DISPLAY`` is unset
-so headless Linux containers without Vulkan/X11 render deterministically.
+Selects ``MUJOCO_GL=osmesa`` (falling back cleanly to ``egl`` when OSMesa is
+absent and EGL is available) before importing ``mujoco`` whenever ``DISPLAY``
+and ``MUJOCO_GL`` are unset on headless Linux hosts.
 """
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import os
-
-if not os.environ.get("DISPLAY") and "MUJOCO_GL" not in os.environ:
-    os.environ["MUJOCO_GL"] = "osmesa"
-
-import argparse
-import importlib.util
-import json
-from pathlib import Path
 import sys
-import tempfile
-from typing import Any
+from typing import MutableMapping
 
-from absl import flags
-import mujoco
-import numpy as np
-from PIL import Image
+
+def _library_loadable(sonames: tuple[str, ...], find_name: str) -> bool:
+    """Return True if a shared GL backend library can be located or loaded."""
+    if ctypes.util.find_library(find_name):
+        return True
+    for name in sonames:
+        try:
+            ctypes.CDLL(name)
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def configure_headless_gl(
+    environ: MutableMapping[str, str] | None = None,
+    *,
+    platform: str | None = None,
+) -> str | None:
+    """Configure ``MUJOCO_GL`` (``osmesa`` -> ``egl`` fallback) on headless Linux."""
+    env = os.environ if environ is None else environ
+    existing = env.get("MUJOCO_GL")
+    if existing:
+        return existing
+    target_platform = sys.platform if platform is None else platform
+    if not target_platform.startswith("linux"):
+        return None
+    if env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"):
+        return None
+    if _library_loadable(("libOSMesa.so.8", "libOSMesa.so.6", "libOSMesa.so"), "OSMesa"):
+        if env is os.environ:
+            os.environ["MUJOCO_GL"] = "osmesa"
+        else:
+            env["MUJOCO_GL"] = "osmesa"
+        return "osmesa"
+    if _library_loadable(("libEGL.so.1", "libEGL.so"), "EGL"):
+        if env is os.environ:
+            os.environ["MUJOCO_GL"] = "egl"
+        else:
+            env["MUJOCO_GL"] = "egl"
+        return "egl"
+    if env is os.environ:
+        os.environ["MUJOCO_GL"] = "osmesa"
+    else:
+        env["MUJOCO_GL"] = "osmesa"
+    return "osmesa"
+
+
+configure_headless_gl()
+
+import argparse  # noqa: E402
+import importlib.util  # noqa: E402
+import json  # noqa: E402
+from pathlib import Path  # noqa: E402
+import tempfile  # noqa: E402
+from typing import Any  # noqa: E402
+
+import mujoco  # noqa: E402
+import numpy as np  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -113,6 +162,8 @@ def _load_showcase_module(
     quick: bool = False,
 ) -> tuple[Any, list[Any]]:
     """Dynamically load ``render_showcase_shot`` and configure headless fallback."""
+    from absl import flags
+
     script_dir = str(script_path.parent)
     if script_dir not in sys.path:
         sys.path.insert(0, script_dir)
@@ -248,16 +299,71 @@ def _render_snapshot(
     return rgb, depth_m
 
 
+def render_repo_rgb_and_depth(
+    *,
+    lod: str = "lod1",
+    covering: str = "none",
+    hair_pigment: str = "obsidian_black",
+    iris_pigment: str = "cyan_sensor",
+    include_workbench: bool = False,
+    include_tote: bool = False,
+    include_prop: bool = False,
+    width: int = 160,
+    height: int = 120,
+    clip: str = "stand_neutral",
+    phase: float = 0.0,
+    hand_posture: str = "open",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Repo-local offscreen RGB + metric depth render with zero external skill scripts."""
+    rig_manifest = reference_gait.load_rig_manifest()
+    spec = compose_anthro_scene.build_anthro_visual_spec(
+        lod=lod,
+        covering=covering,
+        hair_pigment=hair_pigment,
+        iris_pigment=iris_pigment,
+        include_workbench=include_workbench,
+        include_tote=include_tote,
+        include_prop=include_prop,
+        include_floor=True,
+    )
+    qpos = np.asarray(
+        reference_gait.sample_reference_qpos(
+            rig_manifest, clip, phase, hand_posture=hand_posture
+        ),
+        dtype=np.float64,
+    )
+    rgb, depth_m = _render_snapshot(
+        spec,
+        qpos,
+        width=width,
+        height=height,
+        lookat=(0.0, -0.18 if include_workbench else 0.0, 0.90),
+        distance=2.45,
+        azimuth=135.0,
+        elevation=-15.0,
+        capture_depth=True,
+    )
+    if depth_m is None:
+        raise RuntimeError("Depth renderer returned None")
+    return rgb, depth_m
+
+
 def render_all_visuals(
     out_dir: Path,
     *,
     quick: bool = False,
     lod: str = "lod1",
     covering: str = "none",
+    hair_pigment: str = "obsidian_black",
+    iris_pigment: str = "cyan_sensor",
+    include_workbench: bool = False,
+    include_prop: bool = False,
     showcase_script: Path | None = None,
     try_filament: bool = False,
 ) -> dict[str, Any]:
     """Generate showcase turntables and headless RGB/depth snapshots in ``out_dir``."""
+    from PIL import Image
+
     out_path = Path(out_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
 
@@ -269,8 +375,11 @@ def render_all_visuals(
         snap_w, snap_h = 800, 600
 
     script_path = resolve_showcase_script(showcase_script)
+    is_headless_linux = sys.platform.startswith("linux") and not (
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    )
     force_osmesa = (not try_filament) and (
-        os.environ.get("MUJOCO_GL") == "osmesa" or not os.environ.get("DISPLAY")
+        os.environ.get("MUJOCO_GL") in ("osmesa", "egl") or is_headless_linux
     )
     rss, renderer_bundles = _load_showcase_module(
         script_path,
@@ -302,7 +411,11 @@ def render_all_visuals(
                 tmp_xml,
                 lod=lod,
                 covering=covering,
+                hair_pigment=hair_pigment,
+                iris_pigment=iris_pigment,
+                include_workbench=False,
                 include_tote=False,
+                include_prop=False,
                 include_floor=False,
                 strip_freejoint=True,
             )
@@ -324,7 +437,11 @@ def render_all_visuals(
     stand_spec = compose_anthro_scene.build_anthro_visual_spec(
         lod=lod,
         covering=covering,
+        hair_pigment=hair_pigment,
+        iris_pigment=iris_pigment,
+        include_workbench=include_workbench,
         include_tote=False,
+        include_prop=include_prop,
         include_floor=True,
     )
     q_stand = np.asarray(
@@ -338,7 +455,7 @@ def render_all_visuals(
         q_stand,
         width=snap_w,
         height=snap_h,
-        lookat=(0.0, 0.0, 0.92),
+        lookat=(0.0, -0.14 if include_workbench else 0.0, 0.92),
         distance=2.55,
         azimuth=135.0,
         elevation=-14.0,
@@ -349,7 +466,11 @@ def render_all_visuals(
     walk_spec = compose_anthro_scene.build_anthro_visual_spec(
         lod=lod,
         covering=covering,
+        hair_pigment=hair_pigment,
+        iris_pigment=iris_pigment,
+        include_workbench=False,
         include_tote=False,
+        include_prop=False,
         include_floor=True,
     )
     q_walk0 = np.asarray(
@@ -370,12 +491,15 @@ def render_all_visuals(
     )
     Image.fromarray(walk_rgb).save(out_path / "anthro01_walk_phase0_rgb.png")
 
-    # 3 & 4. Work reach + calibration_tote RGB & metric depth
+    # 3 & 4. Work reach + workbench/tote/prop RGB & metric depth
     work_spec = compose_anthro_scene.build_anthro_visual_spec(
         lod=lod,
         covering="printed_polymer" if covering == "none" else covering,
+        hair_pigment=hair_pigment,
+        iris_pigment=iris_pigment,
+        include_workbench=include_workbench,
         include_tote=True,
-        tote_pos=(0.0, -0.48, 0.0),
+        include_prop=include_prop,
         include_floor=True,
     )
     q_work = np.asarray(
@@ -389,8 +513,8 @@ def render_all_visuals(
         q_work,
         width=snap_w,
         height=snap_h,
-        lookat=(0.0, -0.22, 0.78),
-        distance=2.35,
+        lookat=(0.0, -0.22, 0.88 if include_workbench else 0.78),
+        distance=2.45 if include_workbench else 2.35,
         azimuth=130.0,
         elevation=-18.0,
         capture_depth=True,
@@ -413,6 +537,11 @@ def render_all_visuals(
         "quick": bool(quick),
         "lod": lod,
         "covering": covering,
+        "hair_pigment": hair_pigment,
+        "iris_pigment": iris_pigment,
+        "include_workbench": bool(include_workbench),
+        "include_prop": bool(include_prop),
+        "gl_backend": os.environ.get("MUJOCO_GL", "native"),
         "tote_frames": int(tote_info["frames"]),
         "anthro_frames": int(anthro_info["frames"]),
         "depth_min_m": float(np.nanmin(work_depth_m)),
@@ -445,7 +574,29 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--covering",
         choices=compose_anthro_scene.COVERING_MODES,
         default="none",
-        help="Covering mode for turntable and stand/walk snapshots.",
+        help="Covering mode for turntable and stand/walk snapshots (all 5 coverings.json modes).",
+    )
+    parser.add_argument(
+        "--hair-pigment",
+        choices=compose_anthro_scene.HAIR_PIGMENTS,
+        default="obsidian_black",
+        help="Anagen hair pigment when --covering bioprinted_skin.",
+    )
+    parser.add_argument(
+        "--iris-pigment",
+        choices=compose_anthro_scene.IRIS_PIGMENTS,
+        default="cyan_sensor",
+        help="Reversible iris pigment when --covering bioprinted_skin.",
+    )
+    parser.add_argument(
+        "--include-workbench",
+        action="store_true",
+        help="Attach calibrated workbench_table (0.80 m height) and place tote/prop at waist height.",
+    )
+    parser.add_argument(
+        "--include-prop",
+        action="store_true",
+        help="Attach calibrated inert calibration_vial grasp prop.",
     )
     parser.add_argument(
         "--showcase-script",
@@ -456,7 +607,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--try-filament",
         action="store_true",
-        help="Attempt native Filament GPU context instead of OSMesa fallback.",
+        help="Attempt native Filament GPU context instead of OSMesa/EGL fallback.",
     )
     return parser.parse_args(argv)
 
@@ -468,6 +619,10 @@ def main(argv: list[str] | None = None) -> int:
         quick=bool(args.quick),
         lod=args.lod,
         covering=args.covering,
+        hair_pigment=args.hair_pigment,
+        iris_pigment=args.iris_pigment,
+        include_workbench=bool(args.include_workbench),
+        include_prop=bool(args.include_prop),
         showcase_script=args.showcase_script,
         try_filament=bool(args.try_filament),
     )

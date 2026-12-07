@@ -1,24 +1,36 @@
 # Anthro-01 MuJoCo Studio Workspace
 
-Interactive MuJoCo Studio Web + Dear ImGui inspection workspace for Anthro-01.
+Interactive MuJoCo Studio Web + Dear ImGui + ImPlot inspection workspace for Anthro-01.
 
-**Safety & Policy Scope:** `SIMULATION ONLY / smoke_untrained`. The bundled
-`robots/anthro-01/policies/smoke_untrained.json` checkpoint is an untrained
-pipeline smoke-test policy and is not qualified for physical operation.
+**Safety & Policy Scope:** `SIMULATION ONLY / smoke_untrained`. Checked-in
+`robots/anthro-01/policies/smoke_untrained.json` is an untrained pipeline
+smoke-test policy (`quality: smoke_untrained`) and is not qualified for physical
+operation (`physical_operation_authorized: false`, `manufacturing_release: false`).
 
 ## Architecture
 
 - `messages.py` -- Shared `@dataclass(frozen=True)` `PlaybackStateSnapshot` and
   control events (`SetClipEvent`, `SetPhaseEvent`, `SetHandPostureEvent`,
-  `SetSceneOptionsEvent`, `SetPlayModeEvent`, `ResetPoseEvent`).
+  `SetSceneOptionsEvent`, `SetPlayModeEvent`, `SetPolicyEvent`,
+  `RefreshPoliciesEvent`, `ResetPoseEvent`), plus the five covering modes
+  (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
+  `bioprinted_skin`) and hair/iris pigment tables.
 - `sim_plugin.py` -- `AnthroSimPlugin` running on the simulation thread. Builds
-  the visual `MjSpec` scene via `tools/anthro/compose_anthro_scene.py`, handles
-  kinematic clip playback/scrubbing via `rl/reference_gait.py` (`StepEvent`
-  at `Priority.USER` consumes stepping in kinematic modes), and runs tonic or
-  `smoke_untrained.json` controls in physics modes.
+  the non-mutating visual `MjSpec` scene via `tools/anthro/compose_anthro_scene.py`
+  (supporting all five coverings from `robots/anthro-01/coverings.json` with
+  hands unobscured, optional `workbench_table`, `calibration_tote`, and
+  `calibration_vial` props), handles kinematic clip playback/scrubbing via
+  `rl/reference_gait.py` (`StepEvent` at `Priority.USER` consumes stepping in
+  kinematic modes and honors `StepControl.set_paused(...)` + `SimHistory`), and
+  runs tonic or compiled JSON policies (`robots/anthro-01/policies/*.json` and
+  `rl/runs/**/*.json`, exposed as repo-relative POSIX labels with zero host path
+  leaks) in physics modes.
 - `viewer_plugin.py` -- `AnthroViewerPlugin` running on the viewer thread.
-  Renders the Dear ImGui control panel using the Tables API and `ListClipper`
-  for the 416-actuator telemetry view, decoupled from physics execution.
+  Renders the Dear ImGui control panel using the Tables API, `ListClipper` for
+  the 416-actuator telemetry view, policy selector (`SetPolicyEvent` /
+  `RefreshPoliciesEvent`), covering/pigment/workbench scene controls, and live
+  ImPlot telemetry traces for COM-Z height (`m`) and bilateral foot contact
+  forces (`N`), decoupled from physics execution.
 
 ## Launch
 
@@ -37,6 +49,12 @@ pane (or `http://127.0.0.1:<http_port>` locally) once ready.
 ## Headless Verification
 
 ```sh
+# Repo-local Studio plugin, ImGui/ImPlot build_gui(), and offscreen RGB+depth smoke tests
+ANTHRO_REQUIRE_RENDER=1 MUJOCO_GL=osmesa \
+  uv run --no-project --with mujoco==4.1.0 --with numpy \
+  python3 -B -m unittest tests.test_anthro_studio_and_render -v
+
+# Optional sidecar daemon headless step check
 uv run --no-project --with mujoco==4.1.0 --with numpy \
   python3 <skill_dir>/mujoco-studio-sidecar/scripts/studiod.py \
   --workspace_dir=tools/anthro/studio \

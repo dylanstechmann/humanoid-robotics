@@ -13,6 +13,7 @@ import messages as user_messages  # noqa: E402
 from mujoco.studio import messages  # noqa: E402
 from mujoco.studio import plugin  # noqa: E402
 from mujoco.studio.app import plugins as app_plugins  # noqa: E402
+from mujoco.studio.implot import implot  # noqa: E402
 
 imgui = app_plugins.imgui
 
@@ -24,23 +25,96 @@ EDITABLE_FILES: tuple[str, ...] = (
 
 
 def _short_path(path: Path) -> str:
-    home = Path.home()
-    if path.is_relative_to(home):
-        return "~/" + str(path.relative_to(home))
-    return str(path)
+    repo_root = _STUDIO_DIR.parents[2]
+    if path.is_relative_to(repo_root):
+        return path.relative_to(repo_root).as_posix()
+    return path.name
 
 
 class AnthroViewerPlugin(plugin.ViewerPlugin):
-    """Dear ImGui panel for Anthro-01 motion clips, scene options, and muscle telemetry."""
+    """Dear ImGui & ImPlot panel for Anthro-01 clips, coverings, policies, and telemetry."""
 
     clip_idx: int = 0
     phase: float = 0.0
     hand_idx: int = 0
     covering_idx: int = 0
+    hair_idx: int = 0
+    iris_idx: int = 0
     include_tote: bool = True
+    include_workbench: bool = False
+    include_prop: bool = False
     play_mode_idx: int = 0
+    policy_idx: int = 0
     window_open: bool = True
+    max_trace_samples: int = 240
     state: user_messages.PlaybackStateSnapshot = user_messages.PlaybackStateSnapshot()
+
+    _trace_x: list[float] | None = None
+    _trace_com_z: list[float] | None = None
+    _trace_r_force: list[float] | None = None
+    _trace_l_force: list[float] | None = None
+    _trace_mode: str = ""
+    _trace_sample_idx: int = 0
+
+    def _ensure_trace_buffers(self) -> tuple[list[float], list[float], list[float], list[float]]:
+        if (
+            self._trace_x is None
+            or self._trace_com_z is None
+            or self._trace_r_force is None
+            or self._trace_l_force is None
+        ):
+            self._trace_x = []
+            self._trace_com_z = []
+            self._trace_r_force = []
+            self._trace_l_force = []
+        return (
+            self._trace_x,
+            self._trace_com_z,
+            self._trace_r_force,
+            self._trace_l_force,
+        )
+
+    def _clear_traces(self) -> None:
+        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        xs.clear()
+        coms.clear()
+        rfs.clear()
+        lfs.clear()
+        self._trace_sample_idx = 0
+
+    def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
+        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        mode = snapshot.play_mode
+        is_physics = mode in ("physics_tonic", "physics_smoke_untrained", "physics_policy")
+        if mode != self._trace_mode:
+            self._clear_traces()
+            self._trace_mode = mode
+
+        if is_physics:
+            x_val = float(snapshot.sim_time)
+            if xs and x_val < xs[-1]:
+                self._clear_traces()
+            if xs and abs(x_val - xs[-1]) < 1e-9:
+                coms[-1] = float(snapshot.com_z)
+                rfs[-1] = float(snapshot.r_foot_force_n)
+                lfs[-1] = float(snapshot.l_foot_force_n)
+                return
+        else:
+            x_val = float(self._trace_sample_idx)
+            self._trace_sample_idx += 1
+
+        xs.append(x_val)
+        coms.append(float(snapshot.com_z))
+        rfs.append(float(snapshot.r_foot_force_n))
+        lfs.append(float(snapshot.l_foot_force_n))
+
+        limit = max(16, int(self.max_trace_samples))
+        if len(xs) > limit:
+            overflow = len(xs) - limit
+            del xs[:overflow]
+            del coms[:overflow]
+            del rfs[:overflow]
+            del lfs[:overflow]
 
     @messages.handler
     def on_state_snapshot(
@@ -53,10 +127,31 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             self.hand_idx = user_messages.HAND_POSTURES.index(snapshot.hand_posture)
         if snapshot.covering in user_messages.COVERING_MODES:
             self.covering_idx = user_messages.COVERING_MODES.index(snapshot.covering)
+        hair_pigment = getattr(snapshot, "hair_pigment", "obsidian_black")
+        if hair_pigment in user_messages.HAIR_PIGMENTS:
+            self.hair_idx = user_messages.HAIR_PIGMENTS.index(hair_pigment)
+        iris_pigment = getattr(snapshot, "iris_pigment", "cyan_sensor")
+        if iris_pigment in user_messages.IRIS_PIGMENTS:
+            self.iris_idx = user_messages.IRIS_PIGMENTS.index(iris_pigment)
         if snapshot.play_mode in user_messages.PLAY_MODES:
             self.play_mode_idx = user_messages.PLAY_MODES.index(snapshot.play_mode)
         self.include_tote = bool(snapshot.include_tote)
+        self.include_workbench = bool(getattr(snapshot, "include_workbench", False))
+        self.include_prop = bool(getattr(snapshot, "include_prop", False))
         self.phase = float(snapshot.phase)
+
+        policies = getattr(
+            snapshot, "available_policies", (user_messages.DEFAULT_POLICY_REL,)
+        )
+        selected = getattr(
+            snapshot, "selected_policy", user_messages.DEFAULT_POLICY_REL
+        )
+        if selected in policies:
+            self.policy_idx = policies.index(selected)
+        else:
+            self.policy_idx = 0
+
+        self._append_trace_sample(snapshot)
 
     @messages.handler
     def on_build_gui(self, event: messages.BuildGuiEvent) -> None:
@@ -78,12 +173,18 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             imgui.Separator()
             self.build_telemetry_gui()
             imgui.Separator()
+            self.build_traces_gui()
+            imgui.Separator()
             self.build_muscle_table_gui()
         finally:
             imgui.End()
 
     def build_header_gui(self) -> None:
-        imgui.TextUnformatted("Status: SIMULATION ONLY / smoke_untrained")
+        quality = str(getattr(self.state, "policy_quality", "smoke_untrained"))
+        if quality == "smoke_untrained":
+            imgui.TextUnformatted("Status: SIMULATION ONLY / smoke_untrained")
+        else:
+            imgui.TextUnformatted(f"Status: SIMULATION ONLY / {quality}")
         imgui.SetItemTooltip(
             "Digital concept verification only.\n"
             "smoke_untrained policy is untrained\n"
@@ -99,6 +200,18 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         layout_flags = int(imgui.TableFlags.SizingStretchProp) | int(
             imgui.TableFlags.NoPadOuterX
         )
+        available_policies = list(
+            getattr(
+                self.state,
+                "available_policies",
+                (user_messages.DEFAULT_POLICY_REL,),
+            )
+        )
+        if not available_policies:
+            available_policies = [user_messages.DEFAULT_POLICY_REL]
+        if self.policy_idx >= len(available_policies):
+            self.policy_idx = 0
+
         if imgui.BeginTable("##anthro_controls_table", 2, layout_flags):
             try:
                 imgui.TableSetupColumn(
@@ -124,6 +237,25 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     self.viewer.send_to_sim(
                         user_messages.SetPlayModeEvent(
                             play_mode=user_messages.PLAY_MODES[new_mode_idx]
+                        )
+                    )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Policy:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                pol_changed, new_pol_idx = imgui.Combo(
+                    "##policy_selector",
+                    self.policy_idx,
+                    available_policies,
+                )
+                if pol_changed and 0 <= new_pol_idx < len(available_policies):
+                    self.policy_idx = new_pol_idx
+                    self.viewer.send_to_sim(
+                        user_messages.SetPolicyEvent(
+                            policy_path=available_policies[new_pol_idx]
                         )
                     )
 
@@ -200,6 +332,45 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     list(user_messages.COVERING_MODES),
                 )
 
+                hair_changed = False
+                new_hair_idx = self.hair_idx
+                iris_changed = False
+                new_iris_idx = self.iris_idx
+                active_covering = user_messages.COVERING_MODES[new_cov_idx]
+                if active_covering == "bioprinted_skin":
+                    imgui.TableNextRow()
+                    imgui.TableNextColumn()
+                    imgui.AlignTextToFramePadding()
+                    imgui.TextUnformatted("Hair Pigment:")
+                    imgui.TableNextColumn()
+                    imgui.SetNextItemWidth(-1)
+                    hair_changed, new_hair_idx = imgui.Combo(
+                        "##hair_pigment",
+                        self.hair_idx,
+                        list(user_messages.HAIR_PIGMENTS),
+                    )
+
+                    imgui.TableNextRow()
+                    imgui.TableNextColumn()
+                    imgui.AlignTextToFramePadding()
+                    imgui.TextUnformatted("Iris Pigment:")
+                    imgui.TableNextColumn()
+                    imgui.SetNextItemWidth(-1)
+                    iris_changed, new_iris_idx = imgui.Combo(
+                        "##iris_pigment",
+                        self.iris_idx,
+                        list(user_messages.IRIS_PIGMENTS),
+                    )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Workbench Table:")
+                imgui.TableNextColumn()
+                wb_changed, new_wb = imgui.Checkbox(
+                    "##include_workbench", self.include_workbench
+                )
+
                 imgui.TableNextRow()
                 imgui.TableNextColumn()
                 imgui.AlignTextToFramePadding()
@@ -209,26 +380,62 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "##include_tote", self.include_tote
                 )
 
-                if cov_changed or tote_changed:
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Calibration Vial:")
+                imgui.TableNextColumn()
+                prop_changed, new_prop = imgui.Checkbox(
+                    "##include_prop", self.include_prop
+                )
+
+                if (
+                    cov_changed
+                    or hair_changed
+                    or iris_changed
+                    or wb_changed
+                    or tote_changed
+                    or prop_changed
+                ):
                     self.covering_idx = new_cov_idx
+                    self.hair_idx = new_hair_idx
+                    self.iris_idx = new_iris_idx
+                    self.include_workbench = bool(new_wb)
                     self.include_tote = bool(new_tote)
+                    self.include_prop = bool(new_prop)
                     self.viewer.send_to_sim(
                         user_messages.SetSceneOptionsEvent(
                             covering=user_messages.COVERING_MODES[self.covering_idx],
                             include_tote=self.include_tote,
+                            include_workbench=self.include_workbench,
+                            include_prop=self.include_prop,
+                            hair_pigment=user_messages.HAIR_PIGMENTS[self.hair_idx],
+                            iris_pigment=user_messages.IRIS_PIGMENTS[self.iris_idx],
                         )
                     )
             finally:
                 imgui.EndTable()
 
         if imgui.Button("Reset Pose###ResetPoseBtn"):
+            self._clear_traces()
             self.viewer.send_to_sim(user_messages.ResetPoseEvent())
         imgui.SetItemTooltip(
             "Reset phase to 0.0 and\nrestore the initial clip pose."
         )
+        imgui.SameLine()
+        if imgui.Button("Refresh Policies###RefreshPoliciesBtn"):
+            self.viewer.send_to_sim(user_messages.RefreshPoliciesEvent())
+        imgui.SetItemTooltip(
+            "Rescan robots/anthro-01/policies/\nand rl/runs/ for JSON policies."
+        )
+        imgui.SameLine()
+        if imgui.Button("Clear Traces###ClearTracesBtn"):
+            self._clear_traces()
+        imgui.SetItemTooltip("Clear live COM-Z and\nfoot-contact force plots.")
 
     def build_telemetry_gui(self) -> None:
         s = self.state
+        policy_quality = str(getattr(s, "policy_quality", "smoke_untrained"))
         flags = (
             int(imgui.TableFlags.BordersInnerH)
             | int(imgui.TableFlags.RowBg)
@@ -248,6 +455,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     ("Left Foot Force", f"{s.l_foot_force_n:.2f} N"),
                     ("Peak Muscle Act", f"{s.peak_act:.4f}"),
                     ("Sim Time", f"{s.sim_time:.4f} s"),
+                    ("Policy Quality", policy_quality),
                 ):
                     imgui.TableNextRow()
                     imgui.TableNextColumn()
@@ -256,6 +464,42 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     imgui.TextUnformatted(val)
             finally:
                 imgui.EndTable()
+
+    def build_traces_gui(self) -> None:
+        if not imgui.CollapsingHeader(
+            "Live Telemetry Traces###AnthroTracesHeader",
+            int(imgui.TreeNodeFlags.DefaultOpen),
+        ):
+            return
+        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        is_physics = self.state.play_mode in (
+            "physics_tonic",
+            "physics_smoke_untrained",
+            "physics_policy",
+        )
+        x_label = "Sim Time (s)" if is_physics else "Sample"
+        axis_flags = int(implot.AxisFlags.AutoFit)
+
+        if implot.BeginPlot(
+            "COM Height (z)##AnthroComZPlot", imgui.Vec2(-1.0, 110.0)
+        ):
+            try:
+                implot.SetupAxes(x_label, "m", axis_flags, axis_flags)
+                if xs:
+                    implot.PlotLine("COM z", xs, coms)
+            finally:
+                implot.EndPlot()
+
+        if implot.BeginPlot(
+            "Foot Contact Forces##AnthroFootForcePlot", imgui.Vec2(-1.0, 110.0)
+        ):
+            try:
+                implot.SetupAxes(x_label, "N", axis_flags, axis_flags)
+                if xs:
+                    implot.PlotLine("R foot (N)", xs, rfs)
+                    implot.PlotLine("L foot (N)", xs, lfs)
+            finally:
+                implot.EndPlot()
 
     def build_muscle_table_gui(self) -> None:
         rows = self.state.muscle_preview_rows

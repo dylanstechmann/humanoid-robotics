@@ -70,7 +70,12 @@ try:
     from mujoco.studio import sim as studio_sim  # type: ignore[import-not-found]
     from mujoco.studio import sim_history as studio_sim_history  # type: ignore[import-not-found]
     from mujoco.studio import step_control as studio_step_control  # type: ignore[import-not-found]
+    from mujoco.studio import ux as studio_ux  # type: ignore[import-not-found]
     from mujoco.studio import viewer_handle as studio_viewer_handle  # type: ignore[import-not-found]
+    from mujoco.studio import web_viewer as studio_web_viewer  # type: ignore[import-not-found]
+    from mujoco.studio.app import plugins as studio_app_plugins  # type: ignore[import-not-found]
+    from mujoco.studio.implot import implot as studio_implot  # type: ignore[import-not-found]
+    from mujoco.studio.web import headless_ui as studio_headless_ui  # type: ignore[import-not-found]
 
     HAS_STUDIO_DEPS = HAS_MUJOCO_NUMPY
 except ImportError:
@@ -79,7 +84,12 @@ except ImportError:
     studio_sim = None
     studio_sim_history = None
     studio_step_control = None
+    studio_ux = None
     studio_viewer_handle = None
+    studio_web_viewer = None
+    studio_app_plugins = None
+    studio_implot = None
+    studio_headless_ui = None
     HAS_STUDIO_DEPS = False
 
 
@@ -166,6 +176,8 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
             "messages.PreStepEvent",
             "messages.StepEvent",
             "messages.PostStepEvent",
+            "user_messages.SetPolicyEvent",
+            "user_messages.RefreshPoliciesEvent",
         ):
             self.assertIn(required_event, handler_events)
 
@@ -174,9 +186,16 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
             "class AnthroViewerPlugin",
             "BuildGuiEvent",
             "def build_gui",
+            "def build_traces_gui",
             "BeginTable",
             "ListClipper",
+            "implot.BeginPlot",
+            "implot.PlotLine",
+            "implot.EndPlot",
             "SIMULATION ONLY / smoke_untrained",
+            "Workbench Table:",
+            "Calibration Vial:",
+            "Policy:",
             "0.0, 0.999",
         ):
             self.assertIn(token, viewer_src, f"viewer_plugin.py missing {token}")
@@ -201,6 +220,131 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
         src = RENDER_SCRIPT_PATH.read_text(encoding="utf-8")
         self.assertIn("tempfile.gettempdir()", src)
         self.assertIn('os.environ["MUJOCO_GL"] = "osmesa"', src)
+        self.assertIn('os.environ["MUJOCO_GL"] = "egl"', src)
+        self.assertIn("def configure_headless_gl", src)
+        self.assertIn("def render_repo_rgb_and_depth", src)
+
+
+@unittest.skipUnless(
+    HAS_MUJOCO_NUMPY,
+    "mujoco and numpy are required",
+)
+class AnthroRepoOffscreenRenderTests(unittest.TestCase):
+    """CI-native repo-local mujoco.Renderer RGB + depth & GL backend fallback tests."""
+
+    def test_configure_headless_gl_osmesa_and_egl_fallback(self) -> None:
+        from tools.anthro import render_anthro_visuals
+
+        # 1. Explicit MUJOCO_GL is preserved untouched.
+        env_explicit = {"MUJOCO_GL": "glfw"}
+        self.assertEqual(
+            render_anthro_visuals.configure_headless_gl(env_explicit), "glfw"
+        )
+        self.assertEqual(env_explicit["MUJOCO_GL"], "glfw")
+
+        # 2. DISPLAY or WAYLAND_DISPLAY set -> leaves MUJOCO_GL unset for native display.
+        env_display = {"DISPLAY": ":0"}
+        self.assertIsNone(
+            render_anthro_visuals.configure_headless_gl(env_display, platform="linux")
+        )
+        self.assertNotIn("MUJOCO_GL", env_display)
+
+        env_wayland = {"WAYLAND_DISPLAY": "wayland-0"}
+        self.assertIsNone(
+            render_anthro_visuals.configure_headless_gl(env_wayland, platform="linux")
+        )
+        self.assertNotIn("MUJOCO_GL", env_wayland)
+
+        # 2b. Non-Linux platforms (Windows/macOS) -> never force Linux-only osmesa/egl.
+        for non_linux in ("win32", "darwin"):
+            env_other: dict[str, str] = {}
+            self.assertIsNone(
+                render_anthro_visuals.configure_headless_gl(
+                    env_other, platform=non_linux
+                )
+            )
+            self.assertNotIn("MUJOCO_GL", env_other)
+
+        # 3. Headless Linux with OSMesa available -> selects osmesa.
+        env_osmesa: dict[str, str] = {}
+        with mock.patch.object(
+            render_anthro_visuals,
+            "_library_loadable",
+            side_effect=lambda _so, name: name == "OSMesa",
+        ):
+            self.assertEqual(
+                render_anthro_visuals.configure_headless_gl(
+                    env_osmesa, platform="linux"
+                ),
+                "osmesa",
+            )
+        self.assertEqual(env_osmesa["MUJOCO_GL"], "osmesa")
+
+        # 4. Headless Linux without OSMesa but with EGL -> falls back cleanly to egl.
+        env_egl: dict[str, str] = {}
+        with mock.patch.object(
+            render_anthro_visuals,
+            "_library_loadable",
+            side_effect=lambda _so, name: name == "EGL",
+        ):
+            self.assertEqual(
+                render_anthro_visuals.configure_headless_gl(env_egl, platform="linux"),
+                "egl",
+            )
+        self.assertEqual(env_egl["MUJOCO_GL"], "egl")
+
+    def test_repo_local_offscreen_rgb_and_depth_smoke(self) -> None:
+        from tools.anthro import render_anthro_visuals
+
+        try:
+            rgb, depth_m = render_anthro_visuals.render_repo_rgb_and_depth(
+                lod="lod1",
+                covering="bioprinted_skin",
+                hair_pigment="obsidian_black",
+                iris_pigment="cyan_sensor",
+                include_workbench=True,
+                include_tote=True,
+                include_prop=True,
+                width=160,
+                height=120,
+                clip="work_reach",
+                phase=0.25,
+                hand_posture="power_grasp",
+            )
+        except Exception as exc:
+            if os.environ.get("ANTHRO_REQUIRE_RENDER") == "1":
+                raise
+            self.skipTest(f"Offscreen GL renderer unavailable: {exc}")
+            return
+
+        self.assertEqual(rgb.shape, (120, 160, 3))
+        self.assertEqual(rgb.dtype, np.uint8)
+        self.assertGreater(float(np.std(rgb)), 0.0)
+
+        self.assertEqual(depth_m.shape, (120, 160))
+        self.assertEqual(depth_m.dtype, np.float32)
+        valid_depth = depth_m[np.isfinite(depth_m) & (depth_m > 0.1) & (depth_m < 10.0)]
+        self.assertGreater(valid_depth.size, 100)
+        self.assertGreater(float(np.std(valid_depth)), 0.0)
+
+        depth_rgb = render_anthro_visuals._depth_meters_to_rgb(depth_m)
+        self.assertEqual(depth_rgb.shape, (120, 160, 3))
+        self.assertEqual(depth_rgb.dtype, np.uint8)
+        self.assertGreater(float(np.std(depth_rgb)), 0.0)
+
+    def test_repo_local_render_respects_anthro_require_render_env(self) -> None:
+        from tools.anthro import render_anthro_visuals
+
+        with (
+            mock.patch.dict(os.environ, {"ANTHRO_REQUIRE_RENDER": "1"}, clear=False),
+            mock.patch.object(
+                render_anthro_visuals,
+                "render_repo_rgb_and_depth",
+                side_effect=RuntimeError("simulated offscreen GL error"),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "simulated offscreen GL error"):
+                self.test_repo_local_offscreen_rgb_and_depth_smoke()
 
 
 @unittest.skipUnless(
@@ -910,6 +1054,271 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             self.assertTrue(status_path.is_file(), "studiod did not write status.json")
             status = json.loads(status_path.read_text(encoding="utf-8"))
             self.assertTrue(status.get("ok"), f"Unexpected status.json: {status}")
+
+    def test_sim_plugin_policy_selector_coverings_and_workbench_scene_options(self) -> None:
+        from tools.anthro import compose_anthro_scene
+
+        msg_mod, sim_mod, _ = self._load_studio_modules()
+        discovered = sim_mod.discover_available_policies(REPO_ROOT)
+        self.assertGreaterEqual(len(discovered), 1)
+        self.assertEqual(discovered[0], msg_mod.DEFAULT_POLICY_REL)
+        for rel in discovered:
+            self.assertIsNone(FORBIDDEN_PATH_RE.search(rel))
+            self.assertFalse(rel.startswith("/"))
+            self.assertNotIn("..", rel)
+
+        # Reject path traversal and absolute paths in policy resolver.
+        self.assertIsNone(sim_mod.resolve_policy_rel_path("../README.md", REPO_ROOT))
+        self.assertIsNone(sim_mod.resolve_policy_rel_path("/etc/passwd", REPO_ROOT))
+        self.assertIsNotNone(
+            sim_mod.resolve_policy_rel_path(msg_mod.DEFAULT_POLICY_REL, REPO_ROOT)
+        )
+
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.sent_snapshots: list[object] = []
+                self.reloaded = 0
+                self.model = m
+                self.data = d
+
+            def send_to_viewer(self, msg: object) -> None:
+                self.sent_snapshots.append(msg)
+
+            def reload(self) -> None:
+                self.reloaded += 1
+
+        spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="bioprinted_skin",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+        )
+        model = spec.compile()
+        data = mujoco.MjData(model)
+
+        plugin_inst = sim_mod.AnthroSimPlugin()
+        plugin_inst.kinematic_step_sleep_s = 0.0
+        dummy_handle = _DummyHandle(model, data)
+        plugin_inst.handle = dummy_handle
+        plugin_inst.on_post_model(studio_messages.PostModelEvent(model=model, data=data))
+
+        # Scene options support all 5 coverings, hair/iris pigments, workbench, tote, prop.
+        plugin_inst.on_set_scene_options(
+            msg_mod.SetSceneOptionsEvent(
+                covering="bioprinted_skin",
+                include_tote=True,
+                include_workbench=True,
+                include_prop=True,
+                hair_pigment="golden_blonde",
+                iris_pigment="emerald_green",
+            )
+        )
+        self.assertEqual(plugin_inst.covering, "bioprinted_skin")
+        self.assertTrue(plugin_inst.include_workbench)
+        self.assertTrue(plugin_inst.include_prop)
+        self.assertEqual(plugin_inst.hair_pigment, "golden_blonde")
+        self.assertEqual(plugin_inst.iris_pigment, "emerald_green")
+        self.assertEqual(dummy_handle.reloaded, 1)
+
+        # Policy selector & physics_policy mode execute compiled policy cleanly.
+        plugin_inst.on_refresh_policies(msg_mod.RefreshPoliciesEvent())
+        plugin_inst.on_set_policy(
+            msg_mod.SetPolicyEvent(policy_path=msg_mod.DEFAULT_POLICY_REL)
+        )
+        self.assertEqual(plugin_inst.selected_policy, msg_mod.DEFAULT_POLICY_REL)
+        self.assertEqual(plugin_inst.policy_quality, "smoke_untrained")
+
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_policy")
+        )
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        self.assertFalse(
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+        )
+        mujoco.mj_step(model, data)
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(snap.selected_policy, msg_mod.DEFAULT_POLICY_REL)
+        self.assertEqual(snap.policy_quality, "smoke_untrained")
+        self.assertIn(msg_mod.DEFAULT_POLICY_REL, snap.available_policies)
+
+        # Regression: nested rl/runs/**/*.json discovery, malformed/corrupt JSON
+        # resilience, deleted-policy quality reset, and play_mode honesty.
+        smoke_raw = json.loads(
+            (REPO_ROOT / msg_mod.DEFAULT_POLICY_REL).read_text(encoding="utf-8")
+        )
+        with tempfile.TemporaryDirectory(prefix="test_policy_disc_") as tmpdir:
+            tmp_root = Path(tmpdir)
+            pol_dir = tmp_root / "robots" / "anthro-01" / "policies"
+            runs_dir = tmp_root / "rl" / "runs"
+            pol_dir.mkdir(parents=True)
+            runs_dir.mkdir(parents=True)
+            (pol_dir / "smoke_untrained.json").write_text(
+                json.dumps(smoke_raw), encoding="utf-8"
+            )
+            nested_cand = dict(smoke_raw)
+            nested_cand["quality"] = "trained_candidate"
+            nested_path = runs_dir / "exp1" / "stage2" / "cand.json"
+            nested_path.parent.mkdir(parents=True)
+            nested_path.write_text(json.dumps(nested_cand), encoding="utf-8")
+
+            # Malformed null obs_dim and header-only corrupt JSON must not crash or list.
+            (runs_dir / "bad_null.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "humanoid-robotics/anthro-policy/1",
+                        "obs_dim": None,
+                        "action_dim": 416,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (runs_dir / "corrupt_header_only.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "humanoid-robotics/anthro-policy/1",
+                        "obs_dim": 1515,
+                        "action_dim": 416,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            disc = sim_mod.discover_available_policies(tmp_root)
+            self.assertEqual(
+                disc,
+                (msg_mod.DEFAULT_POLICY_REL, "rl/runs/exp1/stage2/cand.json"),
+            )
+
+            with (
+                mock.patch.object(sim_mod, "REPO_ROOT", tmp_root),
+                mock.patch.object(
+                    sim_mod,
+                    "DEFAULT_SMOKE_POLICY_PATH",
+                    pol_dir / "smoke_untrained.json",
+                ),
+            ):
+                p2 = sim_mod.AnthroSimPlugin()
+                p2.play_mode = "physics_smoke_untrained"
+                p2.on_set_policy(
+                    msg_mod.SetPolicyEvent(policy_path="rl/runs/exp1/stage2/cand.json")
+                )
+                self.assertEqual(p2.selected_policy, "rl/runs/exp1/stage2/cand.json")
+                self.assertEqual(p2.policy_quality, "trained_candidate")
+                # Selecting a non-default policy promotes physics_smoke_untrained -> physics_policy.
+                self.assertEqual(p2.play_mode, "physics_policy")
+
+                # Explicitly switching back to physics_smoke_untrained restores default smoke policy.
+                p2.on_set_play_mode(
+                    msg_mod.SetPlayModeEvent(play_mode="physics_smoke_untrained")
+                )
+                self.assertEqual(p2.selected_policy, msg_mod.DEFAULT_POLICY_REL)
+                self.assertEqual(p2.policy_quality, "smoke_untrained")
+
+                # Re-select candidate, delete it on disk, then refresh -> quality resets cleanly.
+                p2.on_set_policy(
+                    msg_mod.SetPolicyEvent(policy_path="rl/runs/exp1/stage2/cand.json")
+                )
+                self.assertEqual(p2.policy_quality, "trained_candidate")
+                nested_path.unlink()
+                p2.on_refresh_policies(msg_mod.RefreshPoliciesEvent())
+                self.assertEqual(p2.selected_policy, msg_mod.DEFAULT_POLICY_REL)
+                self.assertEqual(p2.policy_quality, "smoke_untrained")
+
+    def test_viewer_plugin_build_gui_and_implot_traces_smoke(self) -> None:
+        msg_mod, _, viewer_mod = self._load_studio_modules()
+        imgui = studio_app_plugins.imgui
+
+        class _DummyViewer:
+            def __init__(self) -> None:
+                self.sent_events: list[object] = []
+
+            def send_to_sim(self, event: object) -> None:
+                self.sent_events.append(event)
+
+        viewer_inst = viewer_mod.AnthroViewerPlugin()
+        viewer_inst.viewer = _DummyViewer()
+
+        ui = studio_headless_ui.HeadlessUi(
+            "AnthroViewerSmoke", studio_web_viewer._find_assets_dir()
+        )
+        try:
+            ctx = ui.get_context()
+            imgui.SetCurrentContext(ctx)
+            studio_ux.set_imgui_context(ctx)
+            studio_ux.set_implot_context(ui.get_implot_context())
+            studio_implot.set_imgui_context(ctx)
+            studio_implot.set_implot_context(ui.get_implot_context())
+
+            # Frame 1: Initial empty-trace kinematic frame
+            imgui.NewFrame()
+            viewer_inst.build_gui()
+            imgui.EndFrame()
+
+            # Feed bioprinted_skin + workbench + prop physics snapshots to populate ImPlot traces.
+            rows = tuple((f"muscle_{i}", 0.05 + 0.001 * i, 0.15) for i in range(416))
+            for step in range(5):
+                snap = msg_mod.PlaybackStateSnapshot(
+                    clip="work_reach",
+                    phase=0.25,
+                    hand_posture="power_grasp",
+                    covering="bioprinted_skin",
+                    include_tote=True,
+                    include_workbench=True,
+                    include_prop=True,
+                    hair_pigment="auburn_copper",
+                    iris_pigment="cyan_sensor",
+                    play_mode="physics_policy",
+                    selected_policy=msg_mod.DEFAULT_POLICY_REL,
+                    policy_quality="smoke_untrained",
+                    available_policies=(
+                        msg_mod.DEFAULT_POLICY_REL,
+                        "rl/runs/demo_candidate.json",
+                    ),
+                    com_z=0.94 - 0.01 * step,
+                    r_foot_force_n=210.0 + 5.0 * step,
+                    l_foot_force_n=205.0 - 4.0 * step,
+                    peak_act=0.12,
+                    sim_time=0.01 * (step + 1),
+                    muscle_preview_rows=rows,
+                )
+                viewer_inst.on_state_snapshot(snap)
+                imgui.NewFrame()
+                viewer_inst.build_gui()
+                imgui.EndFrame()
+
+            self.assertEqual(len(viewer_inst._trace_x), 5)
+            self.assertEqual(len(viewer_inst._trace_com_z), 5)
+            self.assertEqual(len(viewer_inst._trace_r_force), 5)
+            self.assertEqual(len(viewer_inst._trace_l_force), 5)
+            self.assertEqual(
+                viewer_inst.covering_idx,
+                msg_mod.COVERING_MODES.index("bioprinted_skin"),
+            )
+            self.assertTrue(viewer_inst.include_workbench)
+            self.assertTrue(viewer_inst.include_prop)
+
+            # Reset sim_time backward clears traces cleanly and renders 1-sample ImPlot frame.
+            viewer_inst.on_state_snapshot(
+                msg_mod.PlaybackStateSnapshot(
+                    play_mode="physics_policy",
+                    sim_time=0.0,
+                    com_z=0.945,
+                )
+            )
+            self.assertEqual(len(viewer_inst._trace_x), 1)
+            imgui.NewFrame()
+            viewer_inst.build_gui()
+            imgui.EndFrame()
+
+            # Frame with window closed is a clean no-op.
+            viewer_inst.window_open = False
+            imgui.NewFrame()
+            viewer_inst.build_gui()
+            imgui.EndFrame()
+        finally:
+            ui.close()
 
 
 if __name__ == "__main__":

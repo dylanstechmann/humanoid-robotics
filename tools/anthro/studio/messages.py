@@ -6,6 +6,8 @@ import dataclasses
 
 from mujoco.studio import messages
 
+DEFAULT_POLICY_REL = "robots/anthro-01/policies/smoke_untrained.json"
+
 CLIP_NAMES: tuple[str, ...] = (
     "stand_neutral",
     "idle_breathing",
@@ -22,7 +24,26 @@ HAND_POSTURES: tuple[str, ...] = (
 
 COVERING_MODES: tuple[str, ...] = (
     "none",
+    "legacy_printed_shell",
     "printed_polymer",
+    "printed_metal",
+    "bioprinted_skin",
+)
+
+HAIR_PIGMENTS: tuple[str, ...] = (
+    "obsidian_black",
+    "chestnut_brown",
+    "auburn_copper",
+    "golden_blonde",
+    "silver_platinum",
+)
+
+IRIS_PIGMENTS: tuple[str, ...] = (
+    "cyan_sensor",
+    "amber_hazel",
+    "emerald_green",
+    "sapphire_blue",
+    "warm_brown",
 )
 
 PLAY_MODES: tuple[str, ...] = (
@@ -30,6 +51,7 @@ PLAY_MODES: tuple[str, ...] = (
     "kinematic_scrub",
     "physics_tonic",
     "physics_smoke_untrained",
+    "physics_policy",
 )
 
 
@@ -42,7 +64,14 @@ class PlaybackStateSnapshot(messages.Snapshot):
     hand_posture: str = "open"
     covering: str = "none"
     include_tote: bool = True
+    include_workbench: bool = False
+    include_prop: bool = False
+    hair_pigment: str = "obsidian_black"
+    iris_pigment: str = "cyan_sensor"
     play_mode: str = "kinematic_play"
+    selected_policy: str = DEFAULT_POLICY_REL
+    policy_quality: str = "smoke_untrained"
+    available_policies: tuple[str, ...] = (DEFAULT_POLICY_REL,)
     com_z: float = 0.0
     r_foot_force_n: float = 0.0
     l_foot_force_n: float = 0.0
@@ -74,10 +103,14 @@ class SetHandPostureEvent(messages.Event):
 
 @dataclasses.dataclass(frozen=True)
 class SetSceneOptionsEvent(messages.Event):
-    """UI -> Sim: update MjSpec scene options (covering, calibration_tote) and reload."""
+    """UI -> Sim: update MjSpec scene options (covering, workbench, tote, prop) and reload."""
 
     covering: str = "none"
     include_tote: bool = True
+    include_workbench: bool = False
+    include_prop: bool = False
+    hair_pigment: str = "obsidian_black"
+    iris_pigment: str = "cyan_sensor"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -85,6 +118,18 @@ class SetPlayModeEvent(messages.Event):
     """UI -> Sim: switch between kinematic playback/scrub and physics policy modes."""
 
     play_mode: str = "kinematic_play"
+
+
+@dataclasses.dataclass(frozen=True)
+class SetPolicyEvent(messages.Event):
+    """UI -> Sim: select a repo-relative policy JSON from policies/ or rl/runs/."""
+
+    policy_path: str = DEFAULT_POLICY_REL
+
+
+@dataclasses.dataclass(frozen=True)
+class RefreshPoliciesEvent(messages.Event):
+    """UI -> Sim: rescan robots/anthro-01/policies/ and rl/runs/ for policy JSONs."""
 
 
 @dataclasses.dataclass(frozen=True)

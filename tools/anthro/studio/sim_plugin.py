@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 from pathlib import Path
@@ -29,20 +30,122 @@ from rl import export_policy  # noqa: E402
 from rl import reference_gait  # noqa: E402
 from tools.anthro import compose_anthro_scene  # noqa: E402
 
+_COMPOSER_PATH = Path(compose_anthro_scene.__file__).resolve()
+if not hasattr(compose_anthro_scene, "DEFAULT_WORKBENCH_XML"):
+    compose_anthro_scene = importlib.reload(compose_anthro_scene)
+_COMPOSER_MTIME: float = _COMPOSER_PATH.stat().st_mtime
+
+
+def _get_fresh_composer() -> Any:
+    global compose_anthro_scene, _COMPOSER_MTIME
+    try:
+        current_mtime = _COMPOSER_PATH.stat().st_mtime
+    except OSError:
+        return compose_anthro_scene
+    if current_mtime != _COMPOSER_MTIME or not hasattr(
+        compose_anthro_scene, "DEFAULT_WORKBENCH_XML"
+    ):
+        compose_anthro_scene = importlib.reload(compose_anthro_scene)
+        _COMPOSER_MTIME = current_mtime
+    return compose_anthro_scene
+
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
 )
+DEFAULT_POLICY_REL = user_messages.DEFAULT_POLICY_REL
+
+_POLICY_SEARCH_REL_DIRS: tuple[Path, ...] = (
+    Path("robots") / "anthro-01" / "policies",
+    Path("rl") / "runs",
+)
+
+
+def _is_valid_policy_file(path: Path) -> bool:
+    if not path.is_file() or path.suffix.lower() != ".json":
+        return False
+    if path.name.endswith("_parity_fixture.json"):
+        return False
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(raw, dict) or raw.get("schema") != export_policy.POLICY_SCHEMA:
+        return False
+    try:
+        export_policy.validate_policy_dict(raw)
+    except (KeyError, TypeError, ValueError):
+        return False
+    return True
+
+
+def discover_available_policies(repo_root: Path = REPO_ROOT) -> tuple[str, ...]:
+    """Scan ``robots/anthro-01/policies/*.json`` and ``rl/runs/**/*.json`` for policies.
+
+    Returns sorted repo-relative POSIX paths (zero host-specific absolute paths).
+    """
+    root = Path(repo_root).resolve()
+    found: set[str] = set()
+
+    for rel_dir in _POLICY_SEARCH_REL_DIRS:
+        base_dir = root / rel_dir
+        if not base_dir.is_dir():
+            continue
+        base_resolved = base_dir.resolve()
+        if rel_dir == Path("rl") / "runs":
+            candidates = sorted(base_dir.rglob("*.json"))
+        else:
+            candidates = sorted(base_dir.glob("*.json"))
+        for cand in candidates:
+            resolved = cand.resolve()
+            if not resolved.is_relative_to(base_resolved):
+                continue
+            if _is_valid_policy_file(resolved):
+                found.add(resolved.relative_to(root).as_posix())
+
+    ordered = sorted(found)
+    if DEFAULT_POLICY_REL in ordered:
+        ordered.remove(DEFAULT_POLICY_REL)
+        ordered.insert(0, DEFAULT_POLICY_REL)
+    elif not ordered:
+        ordered.append(DEFAULT_POLICY_REL)
+    return tuple(ordered)
+
+
+def resolve_policy_rel_path(
+    rel_path: str, repo_root: Path = REPO_ROOT
+) -> Path | None:
+    """Resolve a repo-relative policy path strictly within allowed policy directories."""
+    if not rel_path or rel_path.startswith("/") or "\\" in rel_path:
+        return None
+    parts = Path(rel_path).parts
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+
+    root = Path(repo_root).resolve()
+    candidate = (root / rel_path).resolve()
+    allowed_roots = tuple((root / rel_dir).resolve() for rel_dir in _POLICY_SEARCH_REL_DIRS)
+    if not any(candidate.is_relative_to(allowed) for allowed in allowed_roots):
+        return None
+    if not candidate.is_file():
+        return None
+    return candidate
 
 
 class AnthroSimPlugin(plugin.SimPlugin):
-    """Drives the Anthro-01 MjSpec scene, kinematic clips, and physics smoke policy."""
+    """Drives the Anthro-01 MjSpec scene, kinematic clips, and physics policy rollouts."""
 
     clip: str = "stand_neutral"
     phase: float = 0.0
     hand_posture: str = "open"
     covering: str = "none"
     include_tote: bool = True
+    include_workbench: bool = False
+    include_prop: bool = False
+    hair_pigment: str = "obsidian_black"
+    iris_pigment: str = "cyan_sensor"
     play_mode: str = "kinematic_play"
+    selected_policy: str = DEFAULT_POLICY_REL
+    policy_quality: str = "smoke_untrained"
     lod: str = "lod1"
     tonic_level: float = 0.05
     policy_frame_skip: int = 5
@@ -51,6 +154,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _rig_manifest: dict[str, Any] | None = None
     _policy_dict: dict[str, Any] | None = None
     _compiled_policy: dict[str, Any] | None = None
+    _loaded_policy_rel: str | None = None
+    _available_policies: tuple[str, ...] = ()
     _last_snapshot: user_messages.PlaybackStateSnapshot | None = None
     _last_snapshot_time: float | None = None
     _last_wall_time: float | None = None
@@ -69,39 +174,97 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _last_policy_ctrl: np.ndarray | None = None
     _last_policy_ctrl_time: float | None = None
 
+    @staticmethod
+    def _is_kinematic_mode(mode: str) -> bool:
+        return mode in ("kinematic_play", "kinematic_scrub")
+
+    @staticmethod
+    def _is_policy_mode(mode: str) -> bool:
+        return mode in ("physics_smoke_untrained", "physics_policy")
+
+    @staticmethod
+    def _is_physics_mode(mode: str) -> bool:
+        return mode in ("physics_tonic", "physics_smoke_untrained", "physics_policy")
+
     def _ensure_rig_manifest(self) -> dict[str, Any]:
         if self._rig_manifest is None:
             self._rig_manifest = reference_gait.load_rig_manifest()
         return self._rig_manifest
 
+    def _sync_policy_quality(self) -> None:
+        resolved = resolve_policy_rel_path(self.selected_policy, REPO_ROOT)
+        if resolved is None and DEFAULT_SMOKE_POLICY_PATH.is_file():
+            resolved = DEFAULT_SMOKE_POLICY_PATH
+        if resolved is None:
+            self.policy_quality = "smoke_untrained"
+            return
+        try:
+            raw = json.loads(resolved.read_text(encoding="utf-8"))
+            self.policy_quality = str(raw.get("quality", "smoke_untrained"))
+        except Exception:
+            self.policy_quality = "smoke_untrained"
+
+    def _refresh_available_policies(self) -> tuple[str, ...]:
+        self._available_policies = discover_available_policies(REPO_ROOT)
+        if self.selected_policy not in self._available_policies:
+            self.selected_policy = self._available_policies[0]
+            self._policy_dict = None
+            self._compiled_policy = None
+            self._loaded_policy_rel = None
+            self._last_policy_ctrl = None
+            self._last_policy_ctrl_time = None
+            self._sync_policy_quality()
+        return self._available_policies
+
     def _ensure_policy(self) -> dict[str, Any]:
-        if self._policy_dict is None:
-            raw = json.loads(DEFAULT_SMOKE_POLICY_PATH.read_text(encoding="utf-8"))
+        if (
+            self._policy_dict is None
+            or self._loaded_policy_rel != self.selected_policy
+        ):
+            resolved = resolve_policy_rel_path(self.selected_policy, REPO_ROOT)
+            if resolved is None:
+                resolved = DEFAULT_SMOKE_POLICY_PATH
+                self.selected_policy = DEFAULT_POLICY_REL
+            raw = json.loads(resolved.read_text(encoding="utf-8"))
             export_policy.validate_policy_dict(raw)
             self._policy_dict = raw
+            self._compiled_policy = None
+            self._loaded_policy_rel = self.selected_policy
+            self.policy_quality = str(raw.get("quality", "smoke_untrained"))
         return self._policy_dict
 
     def _ensure_compiled_policy(self) -> dict[str, Any]:
+        policy = self._ensure_policy()
         if self._compiled_policy is None:
-            self._compiled_policy = export_policy.compile_policy_numpy(
-                self._ensure_policy()
-            )
+            self._compiled_policy = export_policy.compile_policy_numpy(policy)
         return self._compiled_policy
 
     def _watched_files(self) -> list[Path]:
+        composer = _get_fresh_composer()
         watched = [
-            compose_anthro_scene.DEFAULT_PHYSICS_XML,
-            compose_anthro_scene.DEFAULT_RIG_MANIFEST,
+            composer.DEFAULT_PHYSICS_XML,
+            composer.DEFAULT_RIG_MANIFEST,
         ]
-        if self.include_tote and compose_anthro_scene.DEFAULT_TOTE_XML.is_file():
-            watched.append(compose_anthro_scene.DEFAULT_TOTE_XML)
+        if composer.DEFAULT_COVERINGS_JSON.is_file():
+            watched.append(composer.DEFAULT_COVERINGS_JSON)
+        if self.include_workbench and composer.DEFAULT_WORKBENCH_XML.is_file():
+            watched.append(composer.DEFAULT_WORKBENCH_XML)
+        if self.include_tote and composer.DEFAULT_TOTE_XML.is_file():
+            watched.append(composer.DEFAULT_TOTE_XML)
+        if self.include_prop and composer.DEFAULT_PROP_XML.is_file():
+            watched.append(composer.DEFAULT_PROP_XML)
         return watched
 
     def _build_spec(self) -> mujoco.MjSpec:
-        return compose_anthro_scene.build_anthro_visual_spec(
+        composer = _get_fresh_composer()
+        return composer.build_anthro_visual_spec(
             lod=self.lod,
             covering=self.covering,
+            hair_pigment=self.hair_pigment,
+            iris_pigment=self.iris_pigment,
+            include_workbench=self.include_workbench,
             include_tote=self.include_tote,
+            include_prop=self.include_prop,
             pelvis_weld_stand=False,
             strip_freejoint=False,
             include_floor=True,
@@ -199,6 +362,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
     def _build_snapshot(
         self, model: mujoco.MjModel, data: mujoco.MjData
     ) -> user_messages.PlaybackStateSnapshot:
+        if not self._available_policies:
+            self._refresh_available_policies()
         if not self._actuator_names or len(self._actuator_names) != model.nu:
             self._actuator_names = tuple(
                 mujoco.mj_id2name(model, int(mujoco.mjtObj.mjOBJ_ACTUATOR), i)
@@ -227,7 +392,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
             hand_posture=self.hand_posture,
             covering=self.covering,
             include_tote=bool(self.include_tote),
+            include_workbench=bool(self.include_workbench),
+            include_prop=bool(self.include_prop),
+            hair_pigment=self.hair_pigment,
+            iris_pigment=self.iris_pigment,
             play_mode=self.play_mode,
+            selected_policy=self.selected_policy,
+            policy_quality=self.policy_quality,
+            available_policies=self._available_policies,
             com_z=round(com_z, 4),
             r_foot_force_n=round(r_force, 2),
             l_foot_force_n=round(l_force, 2),
@@ -253,6 +425,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
     @messages.handler
     def on_post_model(self, event: messages.PostModelEvent) -> None:
+        self._refresh_available_policies()
         self._actuator_names = tuple(
             mujoco.mj_id2name(event.model, int(mujoco.mjtObj.mjOBJ_ACTUATOR), i)
             or f"act_{i}"
@@ -275,8 +448,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._snapshot_dirty = True
         self._stepped_this_tick = False
 
-        is_kinematic = self.play_mode in ("kinematic_play", "kinematic_scrub")
-        if is_kinematic:
+        if self._is_kinematic_mode(self.play_mode):
             self._pending_physics_init = False
             self._apply_kinematic_pose(event.model, event.data)
         elif float(event.data.time) == 0.0:
@@ -324,7 +496,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._single_step_pending = True
         self._history_scrubbed = False
         self._snapshot_dirty = True
-        if self.play_mode in ("kinematic_play", "kinematic_scrub"):
+        if self._is_kinematic_mode(self.play_mode):
             return True
         return False
 
@@ -386,11 +558,65 @@ class AnthroSimPlugin(plugin.SimPlugin):
     ) -> None:
         if event.covering not in user_messages.COVERING_MODES:
             return
-        new_tote = bool(event.include_tote)
-        if event.covering != self.covering or new_tote != self.include_tote:
+        new_tote = bool(getattr(event, "include_tote", self.include_tote))
+        new_wb = bool(getattr(event, "include_workbench", self.include_workbench))
+        new_prop = bool(getattr(event, "include_prop", self.include_prop))
+        new_hair = str(getattr(event, "hair_pigment", self.hair_pigment))
+        new_iris = str(getattr(event, "iris_pigment", self.iris_pigment))
+        if new_hair not in user_messages.HAIR_PIGMENTS:
+            new_hair = self.hair_pigment
+        if new_iris not in user_messages.IRIS_PIGMENTS:
+            new_iris = self.iris_pigment
+
+        changed = (
+            event.covering != self.covering
+            or new_tote != self.include_tote
+            or new_wb != self.include_workbench
+            or new_prop != self.include_prop
+            or new_hair != self.hair_pigment
+            or new_iris != self.iris_pigment
+        )
+        if changed:
             self.covering = event.covering
             self.include_tote = new_tote
+            self.include_workbench = new_wb
+            self.include_prop = new_prop
+            self.hair_pigment = new_hair
+            self.iris_pigment = new_iris
             self.handle.reload()
+
+    @messages.handler
+    def on_set_policy(self, event: user_messages.SetPolicyEvent) -> None:
+        rel_path = str(getattr(event, "policy_path", ""))
+        resolved = resolve_policy_rel_path(rel_path, REPO_ROOT)
+        if resolved is None:
+            return
+        try:
+            raw = json.loads(resolved.read_text(encoding="utf-8"))
+            export_policy.validate_policy_dict(raw)
+            compiled = export_policy.compile_policy_numpy(raw)
+        except Exception:
+            return
+        self.selected_policy = resolved.relative_to(REPO_ROOT).as_posix()
+        self.policy_quality = str(raw.get("quality", "smoke_untrained"))
+        self._policy_dict = raw
+        self._compiled_policy = compiled
+        self._loaded_policy_rel = self.selected_policy
+        self._last_policy_ctrl = None
+        self._last_policy_ctrl_time = None
+        if (
+            self.play_mode == "physics_smoke_untrained"
+            and self.selected_policy != DEFAULT_POLICY_REL
+        ):
+            self.play_mode = "physics_policy"
+        self._refresh_available_policies()
+        self._snapshot_dirty = True
+
+    @messages.handler
+    def on_refresh_policies(self, event: user_messages.RefreshPoliciesEvent) -> None:
+        del event
+        self._refresh_available_policies()
+        self._snapshot_dirty = True
 
     @messages.handler
     def on_set_play_mode(self, event: user_messages.SetPlayModeEvent) -> None:
@@ -399,13 +625,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
         prev_mode = self.play_mode
         new_mode = event.play_mode
         self.play_mode = new_mode
+        if (
+            new_mode == "physics_smoke_untrained"
+            and self.selected_policy != DEFAULT_POLICY_REL
+        ):
+            self.selected_policy = DEFAULT_POLICY_REL
+            self._policy_dict = None
+            self._compiled_policy = None
+            self._loaded_policy_rel = None
+            self._sync_policy_quality()
         self._last_wall_time = None
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
         self._snapshot_dirty = True
 
-        was_kinematic = prev_mode in ("kinematic_play", "kinematic_scrub")
-        is_kinematic = new_mode in ("kinematic_play", "kinematic_scrub")
+        was_kinematic = self._is_kinematic_mode(prev_mode)
+        is_kinematic = self._is_kinematic_mode(new_mode)
         if is_kinematic:
             self._history_scrubbed = False
             self._kinematic_dirty = True
@@ -437,7 +672,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._snapshot_dirty = True
         if self.handle.model is not None and self.handle.data is not None:
             self._apply_kinematic_pose(self.handle.model, self.handle.data)
-            if self.play_mode in ("physics_tonic", "physics_smoke_untrained"):
+            if self._is_physics_mode(self.play_mode):
                 self._init_physics_state(self.handle.model, self.handle.data)
 
     @messages.handler
@@ -458,7 +693,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if handle is not None and handle.model is not None and handle.data is not None:
             mujoco.mj_resetData(handle.model, handle.data)
             self._apply_kinematic_pose(handle.model, handle.data)
-            if self.play_mode in ("physics_tonic", "physics_smoke_untrained"):
+            if self._is_physics_mode(self.play_mode):
                 self._init_physics_state(handle.model, handle.data)
 
     @messages.handler
@@ -512,7 +747,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self._apply_kinematic_pose(event.model, event.data)
             return
 
-        # Physics modes: physics_tonic and physics_smoke_untrained.
+        # Physics modes: physics_tonic, physics_smoke_untrained, physics_policy.
         self._last_wall_time = None
         if self._pending_physics_init:
             self._pending_physics_init = False
@@ -526,7 +761,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
         if self.play_mode == "physics_tonic":
             event.data.ctrl[:] = self.tonic_level
-        elif self.play_mode == "physics_smoke_untrained":
+        elif self._is_policy_mode(self.play_mode):
             sim_time = float(event.data.time)
             dt_ctrl = float(event.model.opt.timestep) * max(
                 1, int(self.policy_frame_skip)
@@ -550,7 +785,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     @messages.handler(priority=messages.Priority.USER)
     def on_step(self, event: messages.StepEvent) -> bool:
         del event
-        if self.play_mode in ("kinematic_play", "kinematic_scrub"):
+        if self._is_kinematic_mode(self.play_mode):
             if self.kinematic_step_sleep_s > 0.0:
                 time.sleep(self.kinematic_step_sleep_s)
             return True
@@ -562,7 +797,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         single_stepped = self._single_step_pending
         self._single_step_pending = False
 
-        if self.play_mode in ("kinematic_play", "kinematic_scrub"):
+        if self._is_kinematic_mode(self.play_mode):
             if (
                 not self._snapshot_dirty
                 and not self._stepped_this_tick
