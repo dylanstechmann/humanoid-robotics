@@ -8,11 +8,16 @@
 # ///
 """Procedural MuJoCo 4.1.0 MjSpec scene composer for Anthro-01.
 
-Layers the 86 body-local visual bone meshes (LOD0/LOD1/LOD2), optional
-non-colliding ``printed_polymer`` fairing shells, optional ``calibration_tote``
-workbench prop, standing pelvis weld, and turntable options on top of canonical
-``robots/anthro-01/model/anthro01_physics.xml`` without mutating canonical
-model files.
+Layers the 86 body-local visual bone meshes (LOD0/LOD1/LOD2), all 5 visual
+covering modes from ``robots/anthro-01/coverings.json`` (``none``,
+``legacy_printed_shell``, ``printed_polymer``, ``printed_metal``, and
+``bioprinted_skin`` stopping at wrist cuffs with ``hands_unobscured: true``
+plus Anagen hair and iris visual details), a grounded ``stand_neutral``
+``<keyframe>``, clamped upstream ``myoarm`` tendon alpha (``<= 1.0``),
+optional calibrated ``workbench_table``, ``calibration_vial`` grasp prop,
+waist-height ``calibration_tote``, standing pelvis weld, and turntable options
+on top of canonical ``robots/anthro-01/model/anthro01_physics.xml`` without
+mutating canonical model files.
 """
 
 from __future__ import annotations
@@ -31,12 +36,50 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_PHYSICS_XML = REPO_ROOT / "robots" / "anthro-01" / "model" / "anthro01_physics.xml"
 DEFAULT_RIG_MANIFEST = REPO_ROOT / "robots" / "anthro-01" / "model" / "rig-manifest.json"
+DEFAULT_COVERINGS_JSON = REPO_ROOT / "robots" / "anthro-01" / "coverings.json"
 DEFAULT_TOTE_XML = (
     REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_tote" / "model.xml"
 )
+DEFAULT_WORKBENCH_XML = (
+    REPO_ROOT / "robots" / "anthro-01" / "assets" / "workbench_table" / "model.xml"
+)
+DEFAULT_PROP_XML = (
+    REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_vial" / "model.xml"
+)
 
-COVERING_MODES: tuple[str, ...] = ("none", "printed_polymer")
+WORKBENCH_SURFACE_Z = 0.800
+DEFAULT_WORKBENCH_POS: tuple[float, float, float] = (-0.025, -0.52, 0.0)
+# Rotate workbench +90 deg around +Z so table +X front faces +Y toward Anthro-01.
+DEFAULT_WORKBENCH_QUAT: tuple[float, float, float, float] = (0.70710678, 0.0, 0.0, 0.70710678)
+DEFAULT_FLOOR_TOTE_POS: tuple[float, float, float] = (0.0, -0.48, 0.0)
+DEFAULT_FLOOR_PROP_POS: tuple[float, float, float] = (0.24, -0.44, 0.0)
+
+COVERING_MODES: tuple[str, ...] = (
+    "none",
+    "legacy_printed_shell",
+    "printed_polymer",
+    "printed_metal",
+    "bioprinted_skin",
+)
 VALID_LODS: tuple[str, ...] = ("lod0", "lod1", "lod2")
+
+HAIR_PIGMENT_RGBA: dict[str, list[float]] = {
+    "obsidian_black": [0.07, 0.07, 0.09, 1.0],
+    "chestnut_brown": [0.28, 0.17, 0.11, 1.0],
+    "auburn_copper": [0.46, 0.20, 0.12, 1.0],
+    "golden_blonde": [0.76, 0.62, 0.34, 1.0],
+    "silver_platinum": [0.79, 0.81, 0.84, 1.0],
+}
+HAIR_PIGMENTS: tuple[str, ...] = tuple(HAIR_PIGMENT_RGBA.keys())
+
+IRIS_PIGMENT_RGBA: dict[str, list[float]] = {
+    "cyan_sensor": [0.12, 0.78, 0.90, 1.0],
+    "amber_hazel": [0.72, 0.50, 0.16, 1.0],
+    "emerald_green": [0.16, 0.64, 0.36, 1.0],
+    "sapphire_blue": [0.16, 0.42, 0.82, 1.0],
+    "warm_brown": [0.38, 0.22, 0.12, 1.0],
+}
+IRIS_PIGMENTS: tuple[str, ...] = tuple(IRIS_PIGMENT_RGBA.keys())
 
 FORBIDDEN_PATH_RE = re.compile(
     "|".join(
@@ -76,7 +119,77 @@ MATERIAL_STYLE: dict[str, dict[str, Any]] = {
 POLYMER_SHELL_RGBA: list[float] = [0.84, 0.87, 0.91, 0.52]
 POLYMER_TRIM_RGBA: list[float] = [0.22, 0.38, 0.56, 0.90]
 
-# Fairing bodies for printed_polymer mode: (body_name, geom_shape, extra_radius_m)
+# Visual-only material profiles for each non-"none" covering in coverings.json.
+COVERING_STYLE: dict[str, dict[str, Any]] = {
+    "legacy_printed_shell": {
+        "shell_mat": "anthro_legacy_shell",
+        "shell_rgba": [0.73, 0.71, 0.67, 0.62],
+        "shell_metallic": 0.02,
+        "shell_roughness": 0.62,
+        "shell_specular": 0.28,
+        "trim_mat": "anthro_legacy_trim",
+        "trim_rgba": [0.30, 0.32, 0.35, 0.92],
+        "trim_metallic": 0.08,
+        "trim_roughness": 0.55,
+        "trim_specular": 0.32,
+        "shell_suffix": "_legacy_shell",
+        "collar_suffix": "_legacy_collar",
+        "pad_scale": 0.88,
+        "include_neck": False,
+    },
+    "printed_polymer": {
+        "shell_mat": "anthro_polymer_shell",
+        "shell_rgba": list(POLYMER_SHELL_RGBA),
+        "shell_metallic": 0.05,
+        "shell_roughness": 0.40,
+        "shell_specular": 0.40,
+        "trim_mat": "anthro_polymer_trim",
+        "trim_rgba": list(POLYMER_TRIM_RGBA),
+        "trim_metallic": 0.05,
+        "trim_roughness": 0.42,
+        "trim_specular": 0.40,
+        "shell_suffix": "_polymer_shell",
+        "collar_suffix": "_polymer_collar",
+        "pad_scale": 1.00,
+        "include_neck": False,
+    },
+    "printed_metal": {
+        "shell_mat": "anthro_metal_shell",
+        "shell_rgba": [0.56, 0.60, 0.66, 0.76],
+        "shell_metallic": 0.82,
+        "shell_roughness": 0.26,
+        "shell_specular": 0.78,
+        "trim_mat": "anthro_metal_trim",
+        "trim_rgba": [0.24, 0.27, 0.31, 0.96],
+        "trim_metallic": 0.72,
+        "trim_roughness": 0.30,
+        "trim_specular": 0.72,
+        "shell_suffix": "_metal_shell",
+        "collar_suffix": "_metal_collar",
+        "pad_scale": 1.16,
+        "include_neck": True,
+    },
+    "bioprinted_skin": {
+        "shell_mat": "anthro_bioprinted_skin",
+        "shell_rgba": [0.85, 0.72, 0.63, 0.70],
+        "shell_metallic": 0.0,
+        "shell_roughness": 0.54,
+        "shell_specular": 0.24,
+        "trim_mat": "anthro_skin_wrist_cuff",
+        "trim_rgba": [0.26, 0.36, 0.44, 0.94],
+        "trim_metallic": 0.20,
+        "trim_roughness": 0.38,
+        "trim_specular": 0.45,
+        "shell_suffix": "_skin_shell",
+        "collar_suffix": "_skin_cuff",
+        "pad_scale": 0.92,
+        "include_neck": True,
+    },
+}
+
+# Fairing bodies stopping at wrist cuffs (ulna_r, ulna_l) so bilateral 5-finger
+# articulated hands remain completely unobscured (hands_unobscured: true).
+# Tuple fields: (body_name, geom_shape, extra_radius_m)
 POLYMER_FAIRING_BODIES: tuple[tuple[str, str, float], ...] = (
     ("torso", "ellipsoid", 0.012),
     ("pelvis", "ellipsoid", 0.010),
@@ -91,11 +204,36 @@ POLYMER_FAIRING_BODIES: tuple[tuple[str, str, float], ...] = (
     ("tibia_l", "capsule", 0.020),
 )
 
+WRIST_CUFF_STOP_BODIES: frozenset[str] = frozenset({"ulna_r", "ulna_l"})
+
+# Subcutaneous vascular regions strictly inside the dermal envelope (matching
+# coverings.json vascular_interface.vessel_regions: thoracic, neck_carotid,
+# brachial, radial, femoral, tibial).
+VASCULAR_VESSEL_BODIES: tuple[tuple[str, str, float], ...] = (
+    ("torso", "thoracic", 0.0032),
+    ("neck", "neck_carotid", 0.0022),
+    ("humerus_r", "brachial_r", 0.0024),
+    ("humerus_l", "brachial_l", 0.0024),
+    ("ulna_r", "radial_r", 0.0020),
+    ("ulna_l", "radial_l", 0.0020),
+    ("femur_r", "femoral_r", 0.0030),
+    ("femur_l", "femoral_l", 0.0030),
+    ("tibia_r", "tibial_r", 0.0024),
+    ("tibia_l", "tibial_l", 0.0024),
+)
+
 
 def _load_rig_manifest(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != "humanoid-robotics/anthro-rig/1":
         raise ValueError(f"Unexpected rig-manifest schema: {data.get('schema')!r}")
+    return data
+
+
+def _load_coverings_spec(path: Path = DEFAULT_COVERINGS_JSON) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("schema") != "humanoid-robotics/covering-specs/1":
+        raise ValueError(f"Unexpected covering-specs schema: {data.get('schema')!r}")
     return data
 
 
@@ -136,6 +274,30 @@ def _build_standing_qpos_from_manifest(
     return qpos
 
 
+def _clamp_tendon_rgba(spec: mujoco.MjSpec, physics_xml_path: Path) -> None:
+    """Clamp upstream myoarm tendon rgba channels (e.g. alpha=41.0 -> 1.0) in-memory."""
+    # Clamp default classes declared in the canonical XML without touching disk.
+    xml_root = ET.fromstring(physics_xml_path.read_text(encoding="utf-8"))
+    default_classes: set[str] = {"main"}
+    for el in xml_root.iter("default"):
+        cname = el.get("class")
+        if cname:
+            default_classes.add(cname)
+
+    for cname in sorted(default_classes):
+        dflt = spec.find_default(cname)
+        if dflt is None:
+            continue
+        rgba = [float(c) for c in dflt.tendon.rgba]
+        if any(c > 1.0 or c < 0.0 for c in rgba):
+            dflt.tendon.rgba = [min(1.0, max(0.0, c)) for c in rgba]
+
+    for tendon in spec.tendons:
+        rgba = [float(c) for c in tendon.rgba]
+        if any(c > 1.0 or c < 0.0 for c in rgba):
+            tendon.rgba = [min(1.0, max(0.0, c)) for c in rgba]
+
+
 def _add_visual_bone_meshes(
     spec: mujoco.MjSpec,
     rig_manifest: dict[str, Any],
@@ -170,7 +332,11 @@ def _add_visual_bone_meshes(
             raise FileNotFoundError(f"Missing visual bone mesh: {mesh_file}")
 
         mname = f"anthro_vis_{bname}_{lod}"
-        spec.add_mesh(name=mname, file=str(mesh_file), inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL)
+        spec.add_mesh(
+            name=mname,
+            file=str(mesh_file),
+            inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
+        )
 
         mat_cls = str(body_meta.get("material_class", "titanium"))
         style = MATERIAL_STYLE[mat_cls]
@@ -190,27 +356,231 @@ def _add_visual_bone_meshes(
         )
 
 
-def _add_printed_polymer_coverings(
+def _add_bioprinted_skin_details(
     spec: mujoco.MjSpec,
     rig_manifest: dict[str, Any],
+    *,
+    hair_pigment: str,
+    iris_pigment: str,
 ) -> None:
-    shell_mat = spec.add_material(
-        name="anthro_polymer_shell",
-        rgba=list(POLYMER_SHELL_RGBA),
-        metallic=0.05,
-        roughness=0.40,
-        specular=0.40,
+    """Add visual-only Anagen hair, bilateral iris details, and dermal vessels."""
+    hair_rgba = list(HAIR_PIGMENT_RGBA[hair_pigment])
+    iris_rgba = list(IRIS_PIGMENT_RGBA[iris_pigment])
+    sclera_rgba = [0.94, 0.95, 0.96, 1.0]
+    pupil_rgba = [0.04, 0.05, 0.06, 1.0]
+    arterial_rgba = [0.76, 0.14, 0.16, 0.72]
+    venous_rgba = [0.16, 0.34, 0.74, 0.72]
+
+    hair_mat = spec.add_material(
+        name="anthro_anagen_hair",
+        rgba=hair_rgba,
+        metallic=0.04,
+        roughness=0.58,
+        specular=0.25,
     )
-    trim_mat = spec.add_material(
-        name="anthro_polymer_trim",
-        rgba=list(POLYMER_TRIM_RGBA),
-        metallic=0.05,
-        roughness=0.42,
-        specular=0.40,
+    sclera_mat = spec.add_material(
+        name="anthro_eye_sclera",
+        rgba=sclera_rgba,
+        metallic=0.0,
+        roughness=0.18,
+        specular=0.70,
+    )
+    iris_mat = spec.add_material(
+        name="anthro_eye_iris",
+        rgba=iris_rgba,
+        metallic=0.12,
+        roughness=0.16,
+        specular=0.80,
+    )
+    pupil_mat = spec.add_material(
+        name="anthro_eye_pupil",
+        rgba=pupil_rgba,
+        metallic=0.0,
+        roughness=0.10,
+        specular=0.85,
+    )
+    art_mat = spec.add_material(
+        name="anthro_vessel_arterial",
+        rgba=arterial_rgba,
+        metallic=0.0,
+        roughness=0.45,
+        specular=0.30,
+    )
+    ven_mat = spec.add_material(
+        name="anthro_vessel_venous",
+        rgba=venous_rgba,
+        metallic=0.0,
+        roughness=0.45,
+        specular=0.30,
     )
 
     body_meta_map = {str(b["name"]): b for b in rig_manifest["bodies"]}
-    for bname, shape, pad in POLYMER_FAIRING_BODIES:
+
+    # Head local frame: +X = face forward (world -Y), +Y = scalp up (world +Z),
+    # +Z = right side (world -X), -Z = left side (world +X).
+    head_el = spec.body("head")
+    if head_el is not None:
+        # Anagen scalp cap & rear occipital hair volume
+        head_el.add_geom(
+            name="head_anagen_hair_crown",
+            type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
+            pos=[-0.014, 0.098, 0.0],
+            size=[0.090, 0.072, 0.082],
+            material=hair_mat.name,
+            rgba=hair_rgba,
+            group=2,
+            contype=0,
+            conaffinity=0,
+            density=0.0,
+            mass=0.0,
+        )
+        head_el.add_geom(
+            name="head_anagen_hair_back",
+            type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
+            pos=[-0.044, 0.056, 0.0],
+            size=[0.066, 0.076, 0.076],
+            material=hair_mat.name,
+            rgba=hair_rgba,
+            group=2,
+            contype=0,
+            conaffinity=0,
+            density=0.0,
+            mass=0.0,
+        )
+
+        # Bilateral eyes: sclera, reversible iris pigment ring, and pupil
+        for side, z_sign in (("r", 1.0), ("l", -1.0)):
+            z_eye = 0.030 * z_sign
+            head_el.add_geom(
+                name=f"head_sclera_{side}",
+                type=mujoco.mjtGeom.mjGEOM_SPHERE,
+                pos=[0.077, 0.058, z_eye],
+                size=[0.0102],
+                material=sclera_mat.name,
+                rgba=sclera_rgba,
+                group=2,
+                contype=0,
+                conaffinity=0,
+                density=0.0,
+                mass=0.0,
+            )
+            head_el.add_geom(
+                name=f"head_iris_{side}",
+                type=mujoco.mjtGeom.mjGEOM_SPHERE,
+                pos=[0.084, 0.058, z_eye],
+                size=[0.0056],
+                material=iris_mat.name,
+                rgba=iris_rgba,
+                group=2,
+                contype=0,
+                conaffinity=0,
+                density=0.0,
+                mass=0.0,
+            )
+            head_el.add_geom(
+                name=f"head_pupil_{side}",
+                type=mujoco.mjtGeom.mjGEOM_SPHERE,
+                pos=[0.0875, 0.058, z_eye],
+                size=[0.0028],
+                material=pupil_mat.name,
+                rgba=pupil_rgba,
+                group=2,
+                contype=0,
+                conaffinity=0,
+                density=0.0,
+                mass=0.0,
+            )
+
+    # 10 arterial + 10 venous subcutaneous vessel pairs strictly inside the dermal envelope
+    for bname, region_tag, v_rad in VASCULAR_VESSEL_BODIES:
+        bmeta = body_meta_map.get(bname)
+        body_el = spec.body(bname)
+        if bmeta is None or body_el is None or not bmeta.get("mesh_refs"):
+            continue
+        aabb = bmeta["mesh_refs"][0]["orig_aabb"]
+        lo = np.asarray(aabb["min"], dtype=np.float64)
+        hi = np.asarray(aabb["max"], dtype=np.float64)
+        center = 0.5 * (lo + hi)
+        half = 0.5 * (hi - lo)
+        y_span = float(hi[1] - lo[1])
+        inset = min(0.035, 0.20 * y_span)
+        y_lo = float(lo[1]) + inset
+        y_hi = float(hi[1]) - inset
+        if y_hi <= y_lo + 0.005:
+            y_lo, y_hi = float(lo[1]), float(hi[1])
+
+        # Embed vessels just beneath the outer dermal surface (strictly inside envelope).
+        x_surf = float(center[0]) + 0.55 * float(half[0])
+        z_offset = min(0.012, max(0.006, 0.18 * float(half[2])))
+
+        body_el.add_geom(
+            name=f"{bname}_arterial_{region_tag}",
+            type=mujoco.mjtGeom.mjGEOM_CAPSULE,
+            fromto=[x_surf, y_lo, float(center[2]) + z_offset, x_surf, y_hi, float(center[2]) + z_offset],
+            size=[v_rad],
+            material=art_mat.name,
+            rgba=arterial_rgba,
+            group=2,
+            contype=0,
+            conaffinity=0,
+            density=0.0,
+            mass=0.0,
+        )
+        body_el.add_geom(
+            name=f"{bname}_venous_{region_tag}",
+            type=mujoco.mjtGeom.mjGEOM_CAPSULE,
+            fromto=[x_surf, y_lo, float(center[2]) - z_offset, x_surf, y_hi, float(center[2]) - z_offset],
+            size=[v_rad],
+            material=ven_mat.name,
+            rgba=venous_rgba,
+            group=2,
+            contype=0,
+            conaffinity=0,
+            density=0.0,
+            mass=0.0,
+        )
+
+
+def _add_covering_geoms(
+    spec: mujoco.MjSpec,
+    rig_manifest: dict[str, Any],
+    *,
+    covering: str,
+    hair_pigment: str = "obsidian_black",
+    iris_pigment: str = "cyan_sensor",
+) -> None:
+    """Attach strictly non-colliding, massless visual covering geoms for ``covering``."""
+    if covering == "none":
+        return
+
+    style = COVERING_STYLE[covering]
+    shell_rgba = list(style["shell_rgba"])
+    trim_rgba = list(style["trim_rgba"])
+    shell_mat = spec.add_material(
+        name=str(style["shell_mat"]),
+        rgba=shell_rgba,
+        metallic=float(style["shell_metallic"]),
+        roughness=float(style["shell_roughness"]),
+        specular=float(style["shell_specular"]),
+    )
+    trim_mat = spec.add_material(
+        name=str(style["trim_mat"]),
+        rgba=trim_rgba,
+        metallic=float(style["trim_metallic"]),
+        roughness=float(style["trim_roughness"]),
+        specular=float(style["trim_specular"]),
+    )
+
+    shell_suffix = str(style["shell_suffix"])
+    collar_suffix = str(style["collar_suffix"])
+    pad_scale = float(style["pad_scale"])
+
+    fairing_bodies: list[tuple[str, str, float]] = list(POLYMER_FAIRING_BODIES)
+    if bool(style["include_neck"]):
+        fairing_bodies.append(("neck", "capsule", 0.014))
+
+    body_meta_map = {str(b["name"]): b for b in rig_manifest["bodies"]}
+    for bname, shape, base_pad in fairing_bodies:
         bmeta = body_meta_map.get(bname)
         body_el = spec.body(bname)
         if bmeta is None or body_el is None or not bmeta.get("mesh_refs"):
@@ -221,16 +591,22 @@ def _add_printed_polymer_coverings(
         hi = np.asarray(aabb["max"], dtype=np.float64)
         center = 0.5 * (lo + hi)
         half = 0.5 * (hi - lo)
+        pad = base_pad * pad_scale
 
         if shape == "ellipsoid":
-            radii = (half + pad).tolist()
+            if covering == "bioprinted_skin" and bname == "head":
+                radii = (half + np.array([0.014, 0.012, 0.012])).tolist()
+                ellip_pos = (center + np.array([0.004, -0.002, 0.0])).tolist()
+            else:
+                radii = (half + pad).tolist()
+                ellip_pos = center.tolist()
             body_el.add_geom(
-                name=f"{bname}_polymer_shell",
+                name=f"{bname}{shell_suffix}",
                 type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
-                pos=center.tolist(),
+                pos=ellip_pos,
                 size=radii,
                 material=shell_mat.name,
-                rgba=list(POLYMER_SHELL_RGBA),
+                rgba=shell_rgba,
                 group=2,
                 contype=0,
                 conaffinity=0,
@@ -245,7 +621,7 @@ def _add_printed_polymer_coverings(
             if y_hi <= y_lo:
                 y_lo, y_hi = float(lo[1]), float(hi[1])
             body_el.add_geom(
-                name=f"{bname}_polymer_shell",
+                name=f"{bname}{shell_suffix}",
                 type=mujoco.mjtGeom.mjGEOM_CAPSULE,
                 fromto=[
                     float(center[0]),
@@ -257,29 +633,55 @@ def _add_printed_polymer_coverings(
                 ],
                 size=[radius],
                 material=shell_mat.name,
-                rgba=list(POLYMER_SHELL_RGBA),
+                rgba=shell_rgba,
                 group=2,
                 contype=0,
                 conaffinity=0,
                 density=0.0,
                 mass=0.0,
             )
-            # Small proximal trim collar band
-            collar_y = float(hi[1]) - 0.045
-            body_el.add_geom(
-                name=f"{bname}_polymer_collar",
-                type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                pos=[float(center[0]), collar_y, float(center[2])],
-                quat=[0.70710678, 0.70710678, 0.0, 0.0],
-                size=[radius + 0.002, 0.012],
-                material=trim_mat.name,
-                rgba=list(POLYMER_TRIM_RGBA),
-                group=2,
-                contype=0,
-                conaffinity=0,
-                density=0.0,
-                mass=0.0,
-            )
+            # Proximal trim collar band (or distal wrist cuff stop on ulna_r/ulna_l)
+            if covering == "bioprinted_skin":
+                if bname in WRIST_CUFF_STOP_BODIES:
+                    cuff_y = float(lo[1]) + 0.025
+                    body_el.add_geom(
+                        name=f"{bname}{collar_suffix}",
+                        type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                        pos=[float(center[0]), cuff_y, float(center[2])],
+                        quat=[0.70710678, 0.70710678, 0.0, 0.0],
+                        size=[radius + 0.002, 0.010],
+                        material=trim_mat.name,
+                        rgba=trim_rgba,
+                        group=2,
+                        contype=0,
+                        conaffinity=0,
+                        density=0.0,
+                        mass=0.0,
+                    )
+            elif bname != "neck":
+                collar_y = float(hi[1]) - 0.045
+                body_el.add_geom(
+                    name=f"{bname}{collar_suffix}",
+                    type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                    pos=[float(center[0]), collar_y, float(center[2])],
+                    quat=[0.70710678, 0.70710678, 0.0, 0.0],
+                    size=[radius + 0.002, 0.012],
+                    material=trim_mat.name,
+                    rgba=trim_rgba,
+                    group=2,
+                    contype=0,
+                    conaffinity=0,
+                    density=0.0,
+                    mass=0.0,
+                )
+
+    if covering == "bioprinted_skin":
+        _add_bioprinted_skin_details(
+            spec,
+            rig_manifest,
+            hair_pigment=hair_pigment,
+            iris_pigment=iris_pigment,
+        )
 
 
 def _add_pelvis_weld_stand(
@@ -312,15 +714,75 @@ def _add_pelvis_weld_stand(
     eq.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
 
 
+def _add_stand_neutral_keyframe(
+    spec: mujoco.MjSpec,
+    rig_manifest: dict[str, Any],
+    *,
+    strip_freejoint: bool,
+) -> None:
+    """Add a grounded ``stand_neutral`` keyframe matching ``build_standing_qpos``."""
+    q_stand = _build_standing_qpos_from_manifest(rig_manifest)
+    qpos_key = q_stand[7:].tolist() if strip_freejoint else q_stand.tolist()
+    nv = int(rig_manifest["model_summary"]["nv"]) - (6 if strip_freejoint else 0)
+    nu = int(rig_manifest["model_summary"]["nu"])
+    spec.add_key(
+        name="stand_neutral",
+        time=0.0,
+        qpos=qpos_key,
+        qvel=[0.0] * nv,
+        act=[0.05] * nu,
+        ctrl=[0.05] * nu,
+    )
+
+
+def resolve_default_prop_positions(
+    *,
+    include_workbench: bool,
+    include_tote: bool,
+    include_prop: bool,
+    workbench_pos: tuple[float, float, float] = DEFAULT_WORKBENCH_POS,
+    tote_pos: tuple[float, float, float] | None = None,
+    prop_pos: tuple[float, float, float] | None = None,
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Compute default tote and grasp prop poses (waist-height when workbench enabled)."""
+    if tote_pos is not None:
+        resolved_tote = (float(tote_pos[0]), float(tote_pos[1]), float(tote_pos[2]))
+    elif include_workbench:
+        wx, wy, wz = (float(workbench_pos[0]), float(workbench_pos[1]), float(workbench_pos[2]))
+        tote_x = wx - 0.16 if include_prop else wx
+        resolved_tote = (tote_x, wy + 0.04, wz + WORKBENCH_SURFACE_Z)
+    else:
+        resolved_tote = DEFAULT_FLOOR_TOTE_POS
+
+    if prop_pos is not None:
+        resolved_prop = (float(prop_pos[0]), float(prop_pos[1]), float(prop_pos[2]))
+    elif include_workbench:
+        wx, wy, wz = (float(workbench_pos[0]), float(workbench_pos[1]), float(workbench_pos[2]))
+        prop_x = wx + 0.20 if include_tote else wx
+        resolved_prop = (prop_x, wy + 0.12, wz + WORKBENCH_SURFACE_Z)
+    else:
+        resolved_prop = DEFAULT_FLOOR_PROP_POS
+
+    return resolved_tote, resolved_prop
+
+
 def build_anthro_visual_spec(
     *,
     lod: str = "lod1",
     covering: str = "none",
+    hair_pigment: str = "obsidian_black",
+    iris_pigment: str = "cyan_sensor",
     include_tote: bool = False,
-    tote_pos: tuple[float, float, float] = (0.0, -0.48, 0.0),
+    tote_pos: tuple[float, float, float] | None = None,
+    include_workbench: bool = False,
+    workbench_pos: tuple[float, float, float] = DEFAULT_WORKBENCH_POS,
+    include_prop: bool = False,
+    prop_pos: tuple[float, float, float] | None = None,
     pelvis_weld_stand: bool = False,
     strip_freejoint: bool = False,
     include_floor: bool = True,
+    clamp_tendon_alpha: bool = True,
+    add_stand_keyframe: bool = True,
 ) -> mujoco.MjSpec:
     """Build an in-memory ``mujoco.MjSpec`` for Anthro-01 with visual meshes and optional props."""
     if lod not in VALID_LODS:
@@ -329,10 +791,21 @@ def build_anthro_visual_spec(
         raise ValueError(
             f"Unsupported covering {covering!r}; expected one of: {COVERING_MODES}"
         )
+    if hair_pigment not in HAIR_PIGMENT_RGBA:
+        raise ValueError(
+            f"Unsupported hair_pigment {hair_pigment!r}; expected one of: {HAIR_PIGMENTS}"
+        )
+    if iris_pigment not in IRIS_PIGMENT_RGBA:
+        raise ValueError(
+            f"Unsupported iris_pigment {iris_pigment!r}; expected one of: {IRIS_PIGMENTS}"
+        )
 
     rig_manifest = _load_rig_manifest(DEFAULT_RIG_MANIFEST)
     spec = mujoco.MjSpec.from_file(str(DEFAULT_PHYSICS_XML))
     spec.modelname = "anthro01_visual"
+
+    if clamp_tendon_alpha:
+        _clamp_tendon_rgba(spec, DEFAULT_PHYSICS_XML)
 
     if not include_floor:
         floor_geom = spec.geom("floor")
@@ -345,9 +818,35 @@ def build_anthro_visual_spec(
             spec.delete(root_joint)
 
     _add_visual_bone_meshes(spec, rig_manifest, lod, DEFAULT_PHYSICS_XML.parent)
+    _add_covering_geoms(
+        spec,
+        rig_manifest,
+        covering=covering,
+        hair_pigment=hair_pigment,
+        iris_pigment=iris_pigment,
+    )
 
-    if covering == "printed_polymer":
-        _add_printed_polymer_coverings(spec, rig_manifest)
+    resolved_tote_pos, resolved_prop_pos = resolve_default_prop_positions(
+        include_workbench=include_workbench,
+        include_tote=include_tote,
+        include_prop=include_prop,
+        workbench_pos=workbench_pos,
+        tote_pos=tote_pos,
+        prop_pos=prop_pos,
+    )
+
+    if include_workbench:
+        if not DEFAULT_WORKBENCH_XML.is_file():
+            raise FileNotFoundError(
+                f"Missing workbench_table XML: {DEFAULT_WORKBENCH_XML}"
+            )
+        wb_spec = mujoco.MjSpec.from_file(str(DEFAULT_WORKBENCH_XML))
+        wb_frame = spec.worldbody.add_frame(
+            name="workbench_mount",
+            pos=[float(workbench_pos[0]), float(workbench_pos[1]), float(workbench_pos[2])],
+            quat=list(DEFAULT_WORKBENCH_QUAT),
+        )
+        spec.attach(wb_spec, frame=wb_frame, prefix="workbench_")
 
     if include_tote:
         if not DEFAULT_TOTE_XML.is_file():
@@ -355,13 +854,27 @@ def build_anthro_visual_spec(
         tote_spec = mujoco.MjSpec.from_file(str(DEFAULT_TOTE_XML))
         mount_frame = spec.worldbody.add_frame(
             name="tote_mount",
-            pos=[float(tote_pos[0]), float(tote_pos[1]), float(tote_pos[2])],
+            pos=[resolved_tote_pos[0], resolved_tote_pos[1], resolved_tote_pos[2]],
             quat=[1.0, 0.0, 0.0, 0.0],
         )
         spec.attach(tote_spec, frame=mount_frame, prefix="tote_")
 
+    if include_prop:
+        if not DEFAULT_PROP_XML.is_file():
+            raise FileNotFoundError(f"Missing calibration_vial XML: {DEFAULT_PROP_XML}")
+        prop_spec = mujoco.MjSpec.from_file(str(DEFAULT_PROP_XML))
+        prop_frame = spec.worldbody.add_frame(
+            name="prop_mount",
+            pos=[resolved_prop_pos[0], resolved_prop_pos[1], resolved_prop_pos[2]],
+            quat=[1.0, 0.0, 0.0, 0.0],
+        )
+        spec.attach(prop_spec, frame=prop_frame, prefix="prop_")
+
     if pelvis_weld_stand and not strip_freejoint:
         _add_pelvis_weld_stand(spec, rig_manifest)
+
+    if add_stand_keyframe:
+        _add_stand_neutral_keyframe(spec, rig_manifest, strip_freejoint=strip_freejoint)
 
     return spec
 
@@ -394,10 +907,18 @@ def write_composed_xml(out_xml: Path, **kwargs: Any) -> Path:
         DEFAULT_PHYSICS_XML.parent,
         DEFAULT_TOTE_XML.parent / "meshes",
         DEFAULT_TOTE_XML.parent,
+        DEFAULT_WORKBENCH_XML.parent / "meshes",
+        DEFAULT_WORKBENCH_XML.parent,
+        DEFAULT_PROP_XML.parent / "meshes",
+        DEFAULT_PROP_XML.parent,
     ]
     tex_search_dirs = [
         DEFAULT_TOTE_XML.parent / "textures",
         DEFAULT_TOTE_XML.parent,
+        DEFAULT_WORKBENCH_XML.parent / "textures",
+        DEFAULT_WORKBENCH_XML.parent,
+        DEFAULT_PROP_XML.parent / "textures",
+        DEFAULT_PROP_XML.parent,
         DEFAULT_PHYSICS_XML.parent,
     ]
 
@@ -406,7 +927,11 @@ def write_composed_xml(out_xml: Path, **kwargs: Any) -> Path:
             continue
         src = _resolve_asset_source(mesh.file, mesh_search_dirs)
         dst = assets_dir / src.name
-        if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+        if (
+            not dst.exists()
+            or dst.stat().st_size != src.stat().st_size
+            or dst.stat().st_mtime_ns != src.stat().st_mtime_ns
+        ):
             shutil.copy2(src, dst)
 
     for tex in spec.textures:
@@ -414,7 +939,11 @@ def write_composed_xml(out_xml: Path, **kwargs: Any) -> Path:
             continue
         src = _resolve_asset_source(tex.file, tex_search_dirs)
         dst = assets_dir / src.name
-        if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+        if (
+            not dst.exists()
+            or dst.stat().st_size != src.stat().st_size
+            or dst.stat().st_mtime_ns != src.stat().st_mtime_ns
+        ):
             shutil.copy2(src, dst)
 
     raw_xml = spec.to_xml()
@@ -453,12 +982,30 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out-xml", type=Path, required=True, help="Output MJCF XML path.")
     parser.add_argument("--lod", choices=VALID_LODS, default="lod1")
     parser.add_argument("--covering", choices=COVERING_MODES, default="none")
+    parser.add_argument("--hair-pigment", choices=HAIR_PIGMENTS, default="obsidian_black")
+    parser.add_argument("--iris-pigment", choices=IRIS_PIGMENTS, default="cyan_sensor")
+    parser.add_argument("--include-workbench", action="store_true")
+    parser.add_argument(
+        "--workbench-pos",
+        type=float,
+        nargs=3,
+        default=DEFAULT_WORKBENCH_POS,
+        metavar=("X", "Y", "Z"),
+    )
     parser.add_argument("--include-tote", action="store_true")
     parser.add_argument(
         "--tote-pos",
         type=float,
         nargs=3,
-        default=(0.0, -0.48, 0.0),
+        default=None,
+        metavar=("X", "Y", "Z"),
+    )
+    parser.add_argument("--include-prop", action="store_true")
+    parser.add_argument(
+        "--prop-pos",
+        type=float,
+        nargs=3,
+        default=None,
         metavar=("X", "Y", "Z"),
     )
     parser.add_argument("--pelvis-weld-stand", action="store_true")
@@ -473,8 +1020,14 @@ def main(argv: list[str] | None = None) -> int:
         args.out_xml,
         lod=args.lod,
         covering=args.covering,
+        hair_pigment=args.hair_pigment,
+        iris_pigment=args.iris_pigment,
+        include_workbench=args.include_workbench,
+        workbench_pos=tuple(args.workbench_pos),
         include_tote=args.include_tote,
-        tote_pos=tuple(args.tote_pos),
+        tote_pos=tuple(args.tote_pos) if args.tote_pos is not None else None,
+        include_prop=args.include_prop,
+        prop_pos=tuple(args.prop_pos) if args.prop_pos is not None else None,
         pelvis_weld_stand=args.pelvis_weld_stand,
         strip_freejoint=args.strip_freejoint,
         include_floor=not args.no_floor,

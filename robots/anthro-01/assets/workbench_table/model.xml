@@ -1,0 +1,73 @@
+<mujoco model="workbench_table">
+  <compiler angle="radian" meshdir="meshes" texturedir="textures" autolimits="true"/>
+
+  <default>
+    <default class="workbench_table">
+      <default class="visual">
+        <geom group="2" type="mesh" contype="0" conaffinity="0" density="0" mass="0"/>
+      </default>
+      <default class="collision">
+        <geom group="3" type="mesh" contype="1" conaffinity="1" condim="4" friction="0.75 0.02 0.005" solref="0.005 1" solimp="0.95 0.99 0.001" margin="0" rgba="0.25 0.55 0.90 0.45"/>
+      </default>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="workbench_top_basecolor" type="2d" file="workbench_top_basecolor.png" colorspace="sRGB"/>
+    <texture name="workbench_top_roughness" type="2d" file="workbench_top_roughness.png" colorspace="linear"/>
+    <texture name="workbench_top_normal" type="2d" file="workbench_top_normal.png" colorspace="linear"/>
+    <material name="workbench_top_mat" rgba="1 1 1 1" metallic="0.0" roughness="1.0">
+      <layer texture="workbench_top_basecolor" role="rgb"/>
+      <layer texture="workbench_top_roughness" role="roughness"/>
+      <layer texture="workbench_top_normal" role="normal"/>
+    </material>
+    <texture name="workbench_frame_basecolor" type="2d" file="workbench_frame_basecolor.png" colorspace="sRGB"/>
+    <texture name="workbench_frame_roughness" type="2d" file="workbench_frame_roughness.png" colorspace="linear"/>
+    <texture name="workbench_frame_normal" type="2d" file="workbench_frame_normal.png" colorspace="linear"/>
+    <material name="workbench_frame_mat" rgba="1 1 1 1" metallic="0.65" roughness="1.0">
+      <layer texture="workbench_frame_basecolor" role="rgb"/>
+      <layer texture="workbench_frame_roughness" role="roughness"/>
+      <layer texture="workbench_frame_normal" role="normal"/>
+    </material>
+    <mesh name="workbench_top_vis" file="workbench_top_vis.obj" inertia="shell"/>
+    <mesh name="workbench_frame_vis" file="workbench_frame_vis.obj" inertia="shell"/>
+    <mesh name="workbench_top_col" file="workbench_top_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_leg_fl_col" file="workbench_leg_fl_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_leg_fr_col" file="workbench_leg_fr_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_leg_bl_col" file="workbench_leg_bl_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_leg_br_col" file="workbench_leg_br_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_apron_front_col" file="workbench_apron_front_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_apron_back_col" file="workbench_apron_back_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_apron_left_col" file="workbench_apron_left_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_apron_right_col" file="workbench_apron_right_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_stretcher_left_col" file="workbench_stretcher_left_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_stretcher_right_col" file="workbench_stretcher_right_col.obj" maxhullvert="64"/>
+    <mesh name="workbench_stretcher_back_col" file="workbench_stretcher_back_col.obj" maxhullvert="64"/>
+  </asset>
+
+  <worldbody>
+    <body name="workbench_table" childclass="workbench_table" pos="0 0 0" quat="1 0 0 0">
+      <geom name="workbench_top_visual" class="visual" mesh="workbench_top_vis" material="workbench_top_mat"/>
+      <geom name="workbench_frame_visual" class="visual" mesh="workbench_frame_vis" material="workbench_frame_mat"/>
+      <geom name="workbench_top_col" class="collision" mesh="workbench_top_col" mass="15.329874" rgba="0.20 0.75 0.35 0.50"/>
+      <geom name="workbench_leg_fl_col" class="collision" mesh="workbench_leg_fl_col" mass="1.202063" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="workbench_leg_fr_col" class="collision" mesh="workbench_leg_fr_col" mass="1.202063" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="workbench_leg_bl_col" class="collision" mesh="workbench_leg_bl_col" mass="1.202063" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="workbench_leg_br_col" class="collision" mesh="workbench_leg_br_col" mass="1.202063" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="workbench_apron_front_col" class="collision" mesh="workbench_apron_front_col" mass="0.788138" rgba="0.95 0.55 0.15 0.50"/>
+      <geom name="workbench_apron_back_col" class="collision" mesh="workbench_apron_back_col" mass="0.788138" rgba="0.95 0.55 0.15 0.50"/>
+      <geom name="workbench_apron_left_col" class="collision" mesh="workbench_apron_left_col" mass="0.441566" rgba="0.95 0.55 0.15 0.50"/>
+      <geom name="workbench_apron_right_col" class="collision" mesh="workbench_apron_right_col" mass="0.441566" rgba="0.95 0.55 0.15 0.50"/>
+      <geom name="workbench_stretcher_left_col" class="collision" mesh="workbench_stretcher_left_col" mass="0.370545" rgba="0.90 0.80 0.15 0.55"/>
+      <geom name="workbench_stretcher_right_col" class="collision" mesh="workbench_stretcher_right_col" mass="0.370545" rgba="0.90 0.80 0.15 0.55"/>
+      <geom name="workbench_stretcher_back_col" class="collision" mesh="workbench_stretcher_back_col" mass="0.661375" rgba="0.90 0.80 0.15 0.55"/>
+      <site name="tabletop_surface_site" group="4" type="box" pos="0.000000 0.000000 0.802000" size="0.260000 0.430000 0.002000" rgba="0.15 0.80 0.85 0.30"/>
+      <site name="tote_zone_site" group="4" type="box" pos="0.000000 0.160000 0.803000" size="0.180000 0.130000 0.002000" rgba="0.15 0.80 0.85 0.30"/>
+      <site name="prop_zone_site" group="4" type="box" pos="0.060000 -0.180000 0.803000" size="0.060000 0.060000 0.002000" rgba="0.95 0.25 0.25 0.35"/>
+    </body>
+  </worldbody>
+
+  <sensor>
+    <subtreecom name="workbench_table_com" body="workbench_table"/>
+  </sensor>
+</mujoco>

@@ -22,8 +22,15 @@ try:
     import mujoco  # type: ignore[import-not-found]
     import numpy as np  # type: ignore[import-not-found]
     from tools.anthro.compose_anthro_scene import (
+        COVERING_MODES,
+        DEFAULT_COVERINGS_JSON,
         DEFAULT_PHYSICS_XML,
+        DEFAULT_PROP_XML,
         DEFAULT_TOTE_XML,
+        DEFAULT_WORKBENCH_XML,
+        HAIR_PIGMENTS,
+        IRIS_PIGMENTS,
+        WORKBENCH_SURFACE_Z,
         build_anthro_visual_spec,
         write_composed_xml,
     )
@@ -32,11 +39,28 @@ try:
 except ImportError:
     mujoco = None
     np = None
+    COVERING_MODES = (
+        "none",
+        "legacy_printed_shell",
+        "printed_polymer",
+        "printed_metal",
+        "bioprinted_skin",
+    )
+    HAIR_PIGMENTS = ()
+    IRIS_PIGMENTS = ()
+    WORKBENCH_SURFACE_Z = 0.800
+    DEFAULT_COVERINGS_JSON = REPO_ROOT / "robots" / "anthro-01" / "coverings.json"
     DEFAULT_PHYSICS_XML = (
         REPO_ROOT / "robots" / "anthro-01" / "model" / "anthro01_physics.xml"
     )
     DEFAULT_TOTE_XML = (
         REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_tote" / "model.xml"
+    )
+    DEFAULT_WORKBENCH_XML = (
+        REPO_ROOT / "robots" / "anthro-01" / "assets" / "workbench_table" / "model.xml"
+    )
+    DEFAULT_PROP_XML = (
+        REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_vial" / "model.xml"
     )
     build_anthro_visual_spec = None
     write_composed_xml = None
@@ -44,11 +68,24 @@ except ImportError:
 
 AUDIT_DOC_PATH = REPO_ROOT / "docs" / "anthro-01-model-audit.md"
 WORKBENCH_BUILDER_PATH = REPO_ROOT / "tools" / "anthro" / "build_anthro_workbench_asset.py"
+WORKBENCH_PROP_BUILDER_PATH = (
+    REPO_ROOT / "tools" / "anthro" / "build_workbench_and_prop_assets.py"
+)
 COMPOSER_PATH = REPO_ROOT / "tools" / "anthro" / "compose_anthro_scene.py"
 TOTE_DIR = REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_tote"
 TOTE_XML_PATH = TOTE_DIR / "model.xml"
 TOTE_MESHES_DIR = TOTE_DIR / "meshes"
 TOTE_TEXTURES_DIR = TOTE_DIR / "textures"
+
+WORKBENCH_DIR = REPO_ROOT / "robots" / "anthro-01" / "assets" / "workbench_table"
+WORKBENCH_XML_PATH = WORKBENCH_DIR / "model.xml"
+WORKBENCH_MESHES_DIR = WORKBENCH_DIR / "meshes"
+WORKBENCH_TEXTURES_DIR = WORKBENCH_DIR / "textures"
+
+VIAL_DIR = REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_vial"
+VIAL_XML_PATH = VIAL_DIR / "model.xml"
+VIAL_MESHES_DIR = VIAL_DIR / "meshes"
+VIAL_TEXTURES_DIR = VIAL_DIR / "textures"
 
 FORBIDDEN_PATH_RE = re.compile(
     "|".join(
@@ -155,6 +192,76 @@ class AnthroAssetsStdlibTests(unittest.TestCase):
             )
             self.assertGreater(vertex_count, 0, col_obj.name)
             self.assertLessEqual(vertex_count, 64, col_obj.name)
+
+    def test_workbench_table_and_calibration_vial_assets_structure_and_hygiene(self) -> None:
+        required_files = [
+            WORKBENCH_PROP_BUILDER_PATH,
+            WORKBENCH_XML_PATH,
+            WORKBENCH_TEXTURES_DIR / "workbench_top_basecolor.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_top_roughness.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_top_normal.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_frame_basecolor.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_frame_roughness.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_frame_normal.png",
+            VIAL_XML_PATH,
+            VIAL_TEXTURES_DIR / "vial_body_basecolor.png",
+            VIAL_TEXTURES_DIR / "vial_body_roughness.png",
+            VIAL_TEXTURES_DIR / "vial_body_normal.png",
+            VIAL_TEXTURES_DIR / "vial_cap_basecolor.png",
+            VIAL_TEXTURES_DIR / "vial_cap_roughness.png",
+            VIAL_TEXTURES_DIR / "vial_cap_normal.png",
+        ]
+        for path in required_files:
+            self.assertTrue(path.is_file(), f"Missing expected M12 asset file: {path}")
+
+        wb_objs = sorted(WORKBENCH_MESHES_DIR.glob("*.obj"))
+        vial_objs = sorted(VIAL_MESHES_DIR.glob("*.obj"))
+        self.assertGreaterEqual(len(wb_objs), 14)
+        self.assertGreaterEqual(len(vial_objs), 5)
+
+        for path in (
+            WORKBENCH_PROP_BUILDER_PATH,
+            WORKBENCH_XML_PATH,
+            VIAL_XML_PATH,
+            *wb_objs,
+            *vial_objs,
+        ):
+            raw = path.read_text(encoding="utf-8")
+            self.assertTrue(raw.isascii(), f"Non-ASCII character in {path.name}")
+            self.assertIsNone(
+                FORBIDDEN_PATH_RE.search(raw),
+                f"Forbidden host path substring in {path.name}",
+            )
+
+        # Verify workbench_table XML structure & <=64-vert collision hulls
+        wb_root = ET.fromstring(WORKBENCH_XML_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(wb_root.get("model"), "workbench_table")
+        self.assertEqual(wb_root.findall(".//freejoint"), [])
+        wb_body = wb_root.findall("./worldbody/body")[0]
+        self.assertEqual(wb_body.get("name"), "workbench_table")
+        self.assertEqual(len([g for g in wb_body.findall("geom") if g.get("class") == "visual"]), 2)
+        self.assertEqual(len([g for g in wb_body.findall("geom") if g.get("class") == "collision"]), 12)
+        for col_obj in sorted(WORKBENCH_MESHES_DIR.glob("*_col.obj")):
+            vcount = sum(
+                1 for line in col_obj.read_text(encoding="utf-8").splitlines() if line.startswith("v ")
+            )
+            self.assertGreater(vcount, 0, col_obj.name)
+            self.assertLessEqual(vcount, 64, col_obj.name)
+
+        # Verify calibration_vial XML structure & <=64-vert collision hulls
+        vial_root = ET.fromstring(VIAL_XML_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(vial_root.get("model"), "calibration_vial")
+        self.assertEqual(vial_root.findall(".//freejoint"), [])
+        vial_body = vial_root.findall("./worldbody/body")[0]
+        self.assertEqual(vial_body.get("name"), "calibration_vial")
+        self.assertEqual(len([g for g in vial_body.findall("geom") if g.get("class") == "visual"]), 2)
+        self.assertEqual(len([g for g in vial_body.findall("geom") if g.get("class") == "collision"]), 3)
+        for col_obj in sorted(VIAL_MESHES_DIR.glob("*_col.obj")):
+            vcount = sum(
+                1 for line in col_obj.read_text(encoding="utf-8").splitlines() if line.startswith("v ")
+            )
+            self.assertGreater(vcount, 0, col_obj.name)
+            self.assertLessEqual(vcount, 64, col_obj.name)
 
 
 @unittest.skipUnless(HAS_MUJOCO, "mujoco and numpy are required")
@@ -311,6 +418,191 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
                 mujoco.mj_step(loaded_m, loaded_d)
             self.assertTrue(np.all(np.isfinite(loaded_d.qpos)))
             self.assertTrue(np.all(np.isfinite(loaded_d.qvel)))
+
+    def test_workbench_table_and_calibration_vial_compile_and_step(self) -> None:
+        wb_m = mujoco.MjModel.from_xml_path(str(WORKBENCH_XML_PATH))
+        wb_d = mujoco.MjData(wb_m)
+        self.assertEqual(wb_m.nbody, 2)
+        self.assertEqual(wb_m.njnt, 0)
+        self.assertAlmostEqual(float(np.sum(wb_m.body_mass)), 24.0, places=2)
+        for sname in ("tabletop_surface_site", "tote_zone_site", "prop_zone_site"):
+            self.assertEqual(int(wb_m.site_group[wb_m.site(sname).id]), 4)
+        mujoco.mj_forward(wb_m, wb_d)
+        for _ in range(5):
+            mujoco.mj_step(wb_m, wb_d)
+        self.assertTrue(np.all(np.isfinite(wb_d.xpos)))
+
+        vial_m = mujoco.MjModel.from_xml_path(str(VIAL_XML_PATH))
+        vial_d = mujoco.MjData(vial_m)
+        self.assertEqual(vial_m.nbody, 2)
+        self.assertEqual(vial_m.njnt, 0)
+        self.assertAlmostEqual(float(np.sum(vial_m.body_mass)), 0.220, places=3)
+        for sname in ("grasp_grip_site", "cap_top_site"):
+            self.assertEqual(int(vial_m.site_group[vial_m.site(sname).id]), 4)
+        mujoco.mj_forward(vial_m, vial_d)
+        for _ in range(5):
+            mujoco.mj_step(vial_m, vial_d)
+        self.assertTrue(np.all(np.isfinite(vial_d.xpos)))
+
+    def test_compose_all_five_coverings_hands_unobscured_keyframe_and_clamped_tendons(
+        self,
+    ) -> None:
+        import json
+
+        coverings_spec = json.loads(DEFAULT_COVERINGS_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(set(COVERING_MODES), set(coverings_spec["coverings"].keys()))
+
+        canon_m = mujoco.MjModel.from_xml_path(str(DEFAULT_PHYSICS_XML))
+        canon_d = mujoco.MjData(canon_m)
+        mujoco.mj_fwdPosition(canon_m, canon_d)
+        canon_names = {
+            mujoco.mj_id2name(canon_m, mujoco.mjtObj.mjOBJ_GEOM, gid)
+            for gid in range(canon_m.ngeom)
+        }
+
+        hand_body_prefixes = (
+            "lunate_",
+            "scaphoid_",
+            "pisiform_",
+            "triquetrum_",
+            "capitate_",
+            "trapezium_",
+            "trapezoid_",
+            "hamate_",
+            "firstmc_",
+            "secondmc_",
+            "thirdmc_",
+            "fourthmc_",
+            "fifthmc_",
+            "proximal_thumb_",
+            "distal_thumb_",
+            "2proxph_",
+            "3proxph_",
+            "4proxph_",
+            "5proxph_",
+            "midph",
+            "distph",
+        )
+
+        for covering in COVERING_MODES:
+            spec = build_anthro_visual_spec(
+                lod="lod1",
+                covering=covering,
+                hair_pigment="auburn_copper",
+                iris_pigment="emerald_green",
+            )
+            m = spec.compile()
+            d = mujoco.MjData(m)
+
+            # Canonical physics, mass, actuators, and tendon count remain identical.
+            self.assertEqual(m.nbody, 104, covering)
+            self.assertEqual(m.nu, 416, covering)
+            self.assertEqual(m.nq, canon_m.nq, covering)
+            self.assertEqual(m.nv, canon_m.nv, covering)
+            self.assertEqual(m.ntendon, canon_m.ntendon, covering)
+            np.testing.assert_allclose(m.body_mass, canon_m.body_mass, atol=1e-9, rtol=0.0)
+
+            # Upstream myoarm tendon alpha (41.0) is clamped <= 1.0 in composed spec.
+            self.assertLessEqual(float(np.max(m.tendon_rgba[:, 3])), 1.0, covering)
+            self.assertGreaterEqual(float(np.min(m.tendon_rgba)), 0.0, covering)
+
+            # Grounded stand_neutral keyframe exists and places pelvis at standing height.
+            self.assertGreaterEqual(m.nkey, 1, covering)
+            self.assertEqual(
+                mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_KEY, 0),
+                "stand_neutral",
+                covering,
+            )
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_fwdPosition(m, d)
+            self.assertAlmostEqual(float(d.body("pelvis").xpos[2]), 0.9455, delta=0.002)
+
+            # Every added geom is strictly non-colliding group="2", and no covering
+            # geom attaches to any hand/wrist/finger body (hands_unobscured: true).
+            extra_covering = 0
+            for gid in range(m.ngeom):
+                gname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gid)
+                if gname in canon_names:
+                    continue
+                self.assertEqual(int(m.geom_group[gid]), 2, gname)
+                self.assertEqual(int(m.geom_contype[gid]), 0, gname)
+                self.assertEqual(int(m.geom_conaffinity[gid]), 0, gname)
+                if gname and not gname.endswith("_visual"):
+                    extra_covering += 1
+                    bname = mujoco.mj_id2name(
+                        m, mujoco.mjtObj.mjOBJ_BODY, int(m.geom_bodyid[gid])
+                    )
+                    self.assertFalse(
+                        bname.startswith(hand_body_prefixes),
+                        f"Covering geom {gname} attached to hand body {bname} ({covering})",
+                    )
+
+            if covering == "none":
+                self.assertEqual(extra_covering, 0)
+            else:
+                self.assertGreater(extra_covering, 0, covering)
+
+            if covering == "bioprinted_skin":
+                for expected_geom in (
+                    "ulna_r_skin_cuff",
+                    "ulna_l_skin_cuff",
+                    "head_anagen_hair_crown",
+                    "head_iris_r",
+                    "head_iris_l",
+                    "torso_arterial_thoracic",
+                    "torso_venous_thoracic",
+                ):
+                    self.assertGreaterEqual(m.geom(expected_geom).id, 0)
+
+        with self.assertRaises(ValueError):
+            build_anthro_visual_spec(covering="invalid_covering")
+        with self.assertRaises(ValueError):
+            build_anthro_visual_spec(covering="bioprinted_skin", hair_pigment="neon_pink")
+        with self.assertRaises(ValueError):
+            build_anthro_visual_spec(covering="bioprinted_skin", iris_pigment="ultraviolet")
+
+    def test_compose_workbench_waist_height_tote_and_grasp_prop_portability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_xml = Path(tmpdir) / "workbench_scene.xml"
+            written = write_composed_xml(
+                out_xml,
+                lod="lod1",
+                covering="bioprinted_skin",
+                hair_pigment=HAIR_PIGMENTS[0],
+                iris_pigment=IRIS_PIGMENTS[0],
+                include_workbench=True,
+                include_tote=True,
+                include_prop=True,
+            )
+            xml_text = written.read_text(encoding="utf-8")
+            self.assertTrue(xml_text.isascii())
+            self.assertIsNone(FORBIDDEN_PATH_RE.search(xml_text))
+            self.assertNotIn(' 41"', xml_text)
+            self.assertIn('name="stand_neutral"', xml_text)
+
+            m = mujoco.MjModel.from_xml_path(str(written))
+            d = mujoco.MjData(m)
+            self.assertEqual(m.nbody, 107)
+            self.assertEqual(m.nu, 416)
+            self.assertLessEqual(float(np.max(m.tendon_rgba[:, 3])), 1.0)
+
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_fwdPosition(m, d)
+            self.assertAlmostEqual(
+                float(d.body("tote_calibration_tote").xpos[2]),
+                WORKBENCH_SURFACE_Z,
+                places=4,
+            )
+            self.assertAlmostEqual(
+                float(d.body("prop_calibration_vial").xpos[2]),
+                WORKBENCH_SURFACE_Z,
+                places=4,
+            )
+            self.assertAlmostEqual(
+                float(d.body("workbench_workbench_table").xpos[2]),
+                0.0,
+                places=4,
+            )
 
 
 if __name__ == "__main__":
