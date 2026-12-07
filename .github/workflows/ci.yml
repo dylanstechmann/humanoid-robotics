@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,15 +26,27 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
 
-      - name: Run standalone stdlib unit tests (17 modules)
+      - name: Install OSMesa for headless MuJoCo rendering
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libosmesa6
+
+      - name: Lint with Ruff
+        run: uv run --no-project --with ruff==0.17.6 ruff check .
+
+      - name: Run standalone stdlib unit tests (21 modules)
         run: |
           PYTHONPATH=src python3 -B -m unittest \
+            tests.test_anthro_assets \
             tests.test_anthro_model \
             tests.test_anthro_rl \
+            tests.test_anthro_rl_tools \
             tests.test_anthro_specs \
+            tests.test_anthro_studio_and_render \
             tests.test_benchmarks \
-            tests.test_settlement_intake \
             tests.test_course_fixture_export \
             tests.test_custody \
             tests.test_custody_wave4 \
@@ -43,10 +55,12 @@ jobs:
             tests.test_multisite \
             tests.test_readiness \
             tests.test_reserve_margin \
+            tests.test_settlement_intake \
             tests.test_strict_json \
             tests.test_sweep \
             tests.test_task \
-            tests.test_variants -v
+            tests.test_variants \
+            tests.test_workflow_docs -v
 
       - name: Verify deterministic Anthro-01 model build
         run: uv run --no-project tools/anthro/build_anthro_model.py check
@@ -56,10 +70,19 @@ jobs:
           PYTHONPATH=src python3 -B -m humanoid_robotics audit-anthro-specs robots/anthro-01/profile.json
           PYTHONPATH=src python3 -B -m humanoid_robotics audit-settlement-run experiments/settlement_runs/
 
-      - name: Run MuJoCo 4.1.0 model, benchmark, and RL tests
+      - name: Run MuJoCo 4.1.0 model, asset, benchmark, Studio, and RL tests
+        env:
+          MUJOCO_GL: osmesa
+          ANTHRO_REQUIRE_RENDER: "1"
         run: |
-          uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m unittest tests.test_anthro_model tests.test_benchmarks -v
-          uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy python3 -B -m unittest tests.test_anthro_rl -v
+          uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m unittest \
+            tests.test_anthro_model \
+            tests.test_anthro_assets \
+            tests.test_benchmarks \
+            tests.test_anthro_studio_and_render -v
+          uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy python3 -B -m unittest \
+            tests.test_anthro_rl \
+            tests.test_anthro_rl_tools -v
 
       - name: Run reproducible 4-benchmark harness suite
         run: uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m benchmarks.run_all --seed 42 --steps 100
@@ -68,3 +91,32 @@ jobs:
         run: |
           python3 -B tools/export_course_fixture.py --out "$RUNNER_TEMP/course-fixture.json" --force
           cmp -s "$RUNNER_TEMP/course-fixture.json" examples/course-scheduling-fixture.json
+
+  mjwarp-parity:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Cache Warp CPU kernels
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/warp
+          key: warp-cpu-${{ runner.os }}-py312-${{ hashFiles('rl/parity_mjwarp.py', 'robots/anthro-01/model/anthro01_physics.xml') }}
+          restore-keys: |
+            warp-cpu-${{ runner.os }}-py312-
+
+      - name: Run MJWarp CPU parity tests
+        run: |
+          uv run --no-project --with mujoco==4.1.0 --with "mujoco-warp>=4.1.0" --with "warp-lang>=1.20.0" --with numpy \
+            python3 -B -m unittest tests.test_anthro_rl_tools.AnthroRLMJWarpParityTests -v

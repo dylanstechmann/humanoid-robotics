@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -316,6 +317,8 @@ class AnthroRLBatchAndRenderTests(unittest.TestCase):
             try:
                 frame = env.render()
             except Exception as exc:  # pragma: no cover - headless GL fallback guard
+                if os.environ.get("ANTHRO_REQUIRE_RENDER") == "1":
+                    raise
                 self.skipTest(f"Offscreen GL renderer unavailable: {exc}")
                 return
             self.assertIsNotNone(env._renderer)
@@ -328,6 +331,29 @@ class AnthroRLBatchAndRenderTests(unittest.TestCase):
             env.close()
         self.assertIsNone(env._renderer)
         self.assertEqual(os.environ.get("MUJOCO_GL"), gl_before)
+
+    @unittest.skipUnless(HAS_RL_RENDER_DEPS, "gymnasium, mujoco, and numpy are required")
+    def test_anthro_require_render_env_raises_instead_of_skipping(self) -> None:
+        def _fake_render(env_self: object) -> None:
+            if getattr(env_self, "render_mode", None) is None:
+                return None
+            raise RuntimeError("simulated GL failure")
+
+        with (
+            mock.patch.dict(os.environ, {"ANTHRO_REQUIRE_RENDER": "1"}, clear=False),
+            mock.patch.object(AnthroEnv, "render", autospec=True, side_effect=_fake_render),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "simulated GL failure"):
+                self.test_anthro_env_lazy_rgb_array_render_and_cleanup()
+
+        env_without_require = dict(os.environ)
+        env_without_require.pop("ANTHRO_REQUIRE_RENDER", None)
+        with (
+            mock.patch.dict(os.environ, env_without_require, clear=True),
+            mock.patch.object(AnthroEnv, "render", autospec=True, side_effect=_fake_render),
+        ):
+            with self.assertRaises(unittest.SkipTest):
+                self.test_anthro_env_lazy_rgb_array_render_and_cleanup()
 
 
 @unittest.skipUnless(HAS_MJWARP, "mujoco, mujoco_warp, warp, and numpy are required")
