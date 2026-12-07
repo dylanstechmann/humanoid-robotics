@@ -1,0 +1,181 @@
+{
+  "boundaries": {
+    "gates_unresolved": true,
+    "human_review_required": true,
+    "manufacturing_release": false,
+    "physical_operation_authorized": false,
+    "simulation_only": true,
+    "unresolved_gate_ids": [
+      "BG-001",
+      "BG-002",
+      "BG-003",
+      "BG-004",
+      "BG-005",
+      "BG-006",
+      "BG-007",
+      "BG-008",
+      "BG-009",
+      "BG-010",
+      "BG-011",
+      "BG-012",
+      "BG-013",
+      "BG-014",
+      "BG-015"
+    ]
+  },
+  "ledger_id": "pocket-pal-stage2-seed-v1",
+  "notes": "Honest Stage 2 seed subsystem evidence ledger for Pocket Pal digital concept. All subsystem candidates and protective functions are unmeasured pending physical bench testing and owner review.",
+  "protective_functions_and_stopping": {
+    "functions": {
+      "e_stop_latency": {
+        "evidence_source_type": "none",
+        "failures": [],
+        "measurements": [],
+        "notes": "Unmeasured: requires physical e-stop cut-off latency measurement on a hardware prototype.",
+        "references": [],
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "status": "unmeasured"
+      },
+      "safe_torque_off_passive_limp": {
+        "evidence_source_type": "none",
+        "failures": [],
+        "measurements": [],
+        "notes": "Unmeasured: requires physical verification of safe-torque-off and passive limp behavior under power removal.",
+        "references": [],
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "status": "unmeasured"
+      },
+      "stopping_distance_and_time": {
+        "evidence_source_type": "none",
+        "failures": [],
+        "measurements": [],
+        "notes": "Unmeasured: requires physical stopping distance and time measurements separate from inert-transfer rehearsal audits.",
+        "references": [],
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "status": "unmeasured"
+      },
+      "thermal_current_cutoffs": {
+        "evidence_source_type": "none",
+        "failures": [],
+        "measurements": [],
+        "notes": "Unmeasured: requires physical bench verification of motor driver over-current and thermal shutoff thresholds.",
+        "references": [],
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "status": "unmeasured"
+      }
+    },
+    "ordinary_task_benchmarks_accepted_as_proof": false,
+    "separate_from_task_benchmarks": true
+  },
+  "robot_id": "pocket-pal",
+  "schema": "humanoid-robotics/subsystem-evidence/1",
+  "stage": "stage2_subsystem_evidence",
+  "subsystems": {
+    "actuator": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "pocketpal-act-compact-servo-01",
+        "failures": [],
+        "name": "Compact geared rotary servo candidate for Pocket Pal arms and gripper",
+        "notes": "Unmeasured candidate. Requires bench stall torque, continuous torque, backlash, thermal rise, and gear wear measurements.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "robots/pocket-pal/profile.json",
+        "status": "unmeasured_candidate"
+      }
+    ],
+    "communications": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "pocketpal-comms-link-01",
+        "failures": [],
+        "name": "Operator supervision and barcode-custody telemetry communications link candidate",
+        "notes": "Unmeasured communications candidate. Requires bench latency, dropout recovery, and link-loss fail-safe tests.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "robots/pocket-pal/profile.json",
+        "status": "unmeasured_candidate"
+      }
+    ],
+    "compute": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "pocketpal-compute-embedded-01",
+        "failures": [],
+        "name": "Embedded controller and safety watchdog compute module candidate",
+        "notes": "Unmeasured compute candidate. Requires deterministic loop-jitter, thermal, and brownout recovery bench records.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "robots/pocket-pal/profile.json",
+        "status": "unmeasured_candidate"
+      }
+    ],
+    "power": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "pocketpal-power-battery-01",
+        "failures": [],
+        "name": "Portable battery pack and regulated power distribution candidate",
+        "notes": "Unmeasured power candidate. Requires bench discharge curve, fuse/cutoff trip, and thermal stability measurements.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "robots/pocket-pal/profile.json",
+        "status": "unmeasured_candidate"
+      }
+    ],
+    "sensor": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "pocketpal-sensor-encoder-barcode-01",
+        "failures": [],
+        "name": "Joint encoders, gripper force/limit sensors, and inert barcode reader candidate",
+        "notes": "Unmeasured sensor candidate. Requires physical repeatability, accuracy, and lighting/contact calibration records.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "robots/pocket-pal/profile.json",
+        "status": "unmeasured_candidate"
+      }
+    ]
+  },
+  "updated_at": "2026-12-07T00:00:00Z"
+}

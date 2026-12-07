@@ -2,8 +2,8 @@
 
 This playbook maps Antigravity's built-in IDE slash commands and installed local plugin skills onto the two halves of `humanoid-robotics`:
 
-1. **Portfolio & contract layer** (`src/humanoid_robotics/`, `14` stdlib CLI commands, `interfaces/` `55/55` SHA-256 pins, `experiments/settlement_runs/`, `docs/architecture.md`, `docs/roadmap.md`, `robots/pocket-pal/`).
-2. **Anthro-01 MuJoCo 4.1.0 endoskeleton, benchmarks, & RL layer** (`robots/anthro-01/`, `robots/anthro-01/coverings.json`, `robots/anthro-01/archetypes.json`, `tools/anthro/build_anthro_model.py`, `benchmarks/`, `rl/`, Windows RTX 3080 launcher `rl/train_rtx3080.ps1`, `.github/workflows/ci.yml`).
+1. **Portfolio & contract layer** (`src/humanoid_robotics/`, `15` stdlib CLI commands, `interfaces/` `55/55` SHA-256 pins, `experiments/settlement_runs/`, `docs/architecture.md`, `docs/roadmap.md`, `robots/pocket-pal/`, `robots/anthro-01/subsystem-evidence.json`, `robots/pocket-pal/subsystem-evidence.json`).
+2. **Anthro-01 MuJoCo 4.1.0 endoskeleton, benchmarks, & RL layer** (`robots/anthro-01/`, `robots/anthro-01/coverings.json`, `robots/anthro-01/archetypes.json`, `tools/anthro/build_anthro_model.py`, `tools/anthro/workbench_reach_qp.py`, `benchmarks/`, `rl/`, Windows RTX 3080 launcher `rl/train_rtx3080.ps1`, `.github/workflows/ci.yml`).
 
 Consistent with `../AGENTS.md` and `AGENTS.md`, `humanoid-robotics` is a personal hobby and learning project. Development is AI-assisted; agent-run checks, renders, and smoke runs are tracked separately from owner-reviewed milestones (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`, `BG-001..015` UNRESOLVED).
 
@@ -111,7 +111,7 @@ These installed skills target other hardware or platforms and are normally noise
 
 ### A. Anthro-01 Model & Asset Changes
 1. `/plan` the change, review the baseline findings in [the Anthro-01 model audit](docs/anthro-01-model-audit.md), and verify whether canonical `robots/anthro-01/model/*` should stay untouched or be rebuilt.
-2. Use `mujoco-spec-editing` via `tools/anthro/compose_anthro_scene.py` for composed visual/prop scenes, or `blender-creation` via `tools/anthro/build_anthro_workbench_asset.py` for non-MyoSim props.
+2. Use `mujoco-spec-editing` via `tools/anthro/compose_anthro_scene.py` for composed visual/prop scenes (all 5 coverings, `workbench_table`, aligned `calibration_tote`, `calibration_vial`, opt-in `dynamic_props`, and `pelvis_weld_stand`), `tools/anthro/workbench_reach_qp.py` for coupling-aware IK and 71-DOF FISTA 416-muscle QP reach checks, or `blender-creation` via `tools/anthro/build_anthro_workbench_asset.py` and `tools/anthro/build_workbench_and_prop_assets.py` for non-MyoSim props.
 3. If `tools/anthro/build_anthro_model.py` changed:
    - `uv run --no-project tools/anthro/build_anthro_model.py emit`
    - `uv run --no-project tools/anthro/build_anthro_model.py check`
@@ -137,4 +137,5 @@ These installed skills target other hardware or platforms and are normally noise
    - `PYTHONPATH=src python3 -B -m humanoid_robotics audit-links interfaces/wave4-portfolio-links.json --workspace ..`
    - `PYTHONPATH=src python3 -B -m humanoid_robotics audit-anthro-specs robots/anthro-01/profile.json`
    - `PYTHONPATH=src python3 -B -m humanoid_robotics audit-settlement-run experiments/settlement_runs/`
+   - `PYTHONPATH=src python3 -B -m humanoid_robotics audit-subsystem-evidence robots/anthro-01/subsystem-evidence.json robots/pocket-pal/subsystem-evidence.json`
 3. Run `egm-drift-report` and `review-team`, remove any stray `MUJOCO_LOG.TXT`, and confirm `git status -sb` is clean before checkpointing.

@@ -1,0 +1,181 @@
+{
+  "boundaries": {
+    "gates_unresolved": true,
+    "human_review_required": true,
+    "manufacturing_release": false,
+    "physical_operation_authorized": false,
+    "simulation_only": true,
+    "unresolved_gate_ids": [
+      "BG-001",
+      "BG-002",
+      "BG-003",
+      "BG-004",
+      "BG-005",
+      "BG-006",
+      "BG-007",
+      "BG-008",
+      "BG-009",
+      "BG-010",
+      "BG-011",
+      "BG-012",
+      "BG-013",
+      "BG-014",
+      "BG-015"
+    ]
+  },
+  "ledger_id": "anthro-01-stage2-seed-v1",
+  "notes": "Honest Stage 2 seed subsystem evidence ledger for Anthro-01 digital concept. All subsystem candidates and protective functions are unmeasured pending physical bench hardware and owner review. Simulation rollouts in MuJoCo do not substitute for bench or safety stopping evidence.",
+  "protective_functions_and_stopping": {
+    "functions": {
+      "e_stop_latency": {
+        "evidence_source_type": "none",
+        "failures": [],
+        "measurements": [],
+        "notes": "Unmeasured: requires dedicated hardware e-stop relay and actuator de-energization latency test bench.",
+        "references": [],
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "status": "unmeasured"
+      },
+      "safe_torque_off_passive_limp": {
+        "evidence_source_type": "none",
+        "failures": [],
+        "measurements": [],
+        "notes": "Unmeasured: requires physical power-loss safe-torque-off and passive limp collapse characterization.",
+        "references": [],
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "status": "unmeasured"
+      },
+      "stopping_distance_and_time": {
+        "evidence_source_type": "none",
+        "failures": [],
+        "measurements": [],
+        "notes": "Unmeasured: requires dedicated physical stopping distance and stopping time instrumentation separate from task rollouts.",
+        "references": [],
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "status": "unmeasured"
+      },
+      "thermal_current_cutoffs": {
+        "evidence_source_type": "none",
+        "failures": [],
+        "measurements": [],
+        "notes": "Unmeasured: requires bench over-current and over-temperature hardware trip verification.",
+        "references": [],
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "status": "unmeasured"
+      }
+    },
+    "ordinary_task_benchmarks_accepted_as_proof": false,
+    "separate_from_task_benchmarks": true
+  },
+  "robot_id": "anthro-01",
+  "schema": "humanoid-robotics/subsystem-evidence/1",
+  "stage": "stage2_subsystem_evidence",
+  "subsystems": {
+    "actuator": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "anthro01-act-artificial-muscle-01",
+        "failures": [],
+        "name": "Artificial muscle fiber bundle actuator class (electrohydraulic/TCP conceptual candidate)",
+        "notes": "Digital concept placeholder mapped to 416 simulated Hill-type musculotendon channels. Zero physical force, bandwidth, fatigue, thermal, or hysteresis bench tests recorded.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "robots/anthro-01/profile.json#materials.muscles",
+        "status": "unmeasured_candidate"
+      }
+    ],
+    "communications": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "anthro01-comms-fieldbus-01",
+        "failures": [],
+        "name": "Deterministic real-time control bus and operator telemetry link candidate",
+        "notes": "Unmeasured conceptual communications architecture. Requires bench jitter, packet-loss, and watchdog timeout characterization.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "docs/roadmap.md#stage-2-subsystem-evidence",
+        "status": "unmeasured_candidate"
+      }
+    ],
+    "compute": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "anthro01-compute-rt-ctrl-01",
+        "failures": [],
+        "name": "Onboard real-time whole-body policy and safety supervisor compute candidate",
+        "notes": "Unmeasured candidate for running 1515-dim observation / 416-action inference alongside a separate hardware safety supervisor. Zero worst-case latency or thermal-throttling bench runs recorded.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "robots/anthro-01/profile.json",
+        "status": "unmeasured_candidate"
+      }
+    ],
+    "power": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "anthro01-power-pack-bms-01",
+        "failures": [],
+        "name": "Torso battery pack, BMS, and peak-current bus distribution candidate",
+        "notes": "Unmeasured power subsystem candidate. Requires bench load-step, thermal rise, short-circuit isolation, and cell balancing verification.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "robots/anthro-01/archetypes.json",
+        "status": "unmeasured_candidate"
+      }
+    ],
+    "sensor": [
+      {
+        "bench_measurements": [],
+        "candidate_id": "anthro01-sensor-imu-foot-joint-01",
+        "failures": [],
+        "name": "Bilateral foot touch, joint position/tendon length, and torso IMU sensor suite candidate",
+        "notes": "Unmeasured sensor suite candidate corresponding to simulated r_foot/r_toes/l_foot/l_toes touch channels and joint state feedback. Requires physical noise floor, drift, and calibration bench logs.",
+        "reviewer": {
+          "identity": "unassigned_owner_review_pending",
+          "reviewed_at": null,
+          "role": "pending_owner",
+          "status": "pending_owner_review"
+        },
+        "specification_reference": "docs/anthro-01-model-audit.md",
+        "status": "unmeasured_candidate"
+      }
+    ]
+  },
+  "updated_at": "2026-12-07T00:00:00Z"
+}

@@ -30,7 +30,7 @@ These repo-scoped rules are additive to the parent workspace `AGENTS.md` (`../AG
 
 - **Pure ASCII and zero host paths:** New or modified docs, scripts, manifests, XML/OBJ assets, and tests must satisfy `raw.isascii() == True` and contain zero host-specific absolute paths (no root workspace, home, user, or Windows drive-letter paths). Use repo-relative paths or placeholders (`<repo_root>`, `<workspace_root>`, `<skill_dir>`, `<artifact_dir>`).
 - **No binary render clutter:** Keep `.mp4`/`.png` verification renders in `<artifact_dir>` or temporary directories outside git. `MUJOCO_LOG.TXT` is gitignored; delete any stray `MUJOCO_LOG.TXT` before finishing.
-- **Documentation sync:** Preserve existing CLI counts (`"fourteen"` in `README.md`), SHA-256 pin totals (`55/55` across the three manifests), and Anthro-01 spec / intake checks. See `docs/antigravity-workflow-playbook.md` for slash-command and skill workflows.
+- **Documentation sync:** Preserve existing CLI counts (`"fifteen"` in `README.md`), SHA-256 pin totals (`55/55` across the three manifests), Stage 2 subsystem evidence ledgers (`audit-subsystem-evidence`), and Anthro-01 spec / intake checks. See `docs/antigravity-workflow-playbook.md` for slash-command and skill workflows.
 
 ## 5. Mandatory Pre-Completion Verification
 
@@ -45,10 +45,11 @@ PYTHONPATH=src python3 -B -m humanoid_robotics audit-links interfaces/portfolio-
 PYTHONPATH=src python3 -B -m humanoid_robotics audit-links interfaces/wave2-portfolio-links.json --workspace ..
 PYTHONPATH=src python3 -B -m humanoid_robotics audit-links interfaces/wave4-portfolio-links.json --workspace ..
 
-# 3. Canonical Anthro-01 byte-for-byte determinism & M8/M9 spec/intake audits
+# 3. Canonical Anthro-01 byte-for-byte determinism & spec/intake/Stage-2 audits
 uv run --no-project tools/anthro/build_anthro_model.py check
 PYTHONPATH=src python3 -B -m humanoid_robotics audit-anthro-specs robots/anthro-01/profile.json
 PYTHONPATH=src python3 -B -m humanoid_robotics audit-settlement-run experiments/settlement_runs/
+PYTHONPATH=src python3 -B -m humanoid_robotics audit-subsystem-evidence robots/anthro-01/subsystem-evidence.json robots/pocket-pal/subsystem-evidence.json
 
 # 4. Anthro-01 MuJoCo 4.1.0 model, benchmark, & RL suites (when touching robots/anthro-01/, tools/anthro/, benchmarks/, or rl/)
 uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m unittest tests.test_anthro_model tests.test_benchmarks -v

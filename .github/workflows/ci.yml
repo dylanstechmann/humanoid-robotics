@@ -37,7 +37,7 @@ jobs:
       - name: Lint with Ruff
         run: uv run --no-project --with ruff==0.17.6 ruff check .
 
-      - name: Run standalone stdlib unit tests (21 modules)
+      - name: Run standalone stdlib unit tests (22 modules)
         run: |
           PYTHONPATH=src python3 -B -m unittest \
             tests.test_anthro_assets \
@@ -57,6 +57,7 @@ jobs:
             tests.test_reserve_margin \
             tests.test_settlement_intake \
             tests.test_strict_json \
+            tests.test_subsystem_evidence \
             tests.test_sweep \
             tests.test_task \
             tests.test_variants \
@@ -65,10 +66,11 @@ jobs:
       - name: Verify deterministic Anthro-01 model build
         run: uv run --no-project tools/anthro/build_anthro_model.py check
 
-      - name: Validate M8/M9 Anthro-01 specs and settlement intake
+      - name: Validate Anthro-01 specs, settlement intake, and Stage 2 subsystem evidence
         run: |
           PYTHONPATH=src python3 -B -m humanoid_robotics audit-anthro-specs robots/anthro-01/profile.json
           PYTHONPATH=src python3 -B -m humanoid_robotics audit-settlement-run experiments/settlement_runs/
+          PYTHONPATH=src python3 -B -m humanoid_robotics audit-subsystem-evidence robots/anthro-01/subsystem-evidence.json robots/pocket-pal/subsystem-evidence.json
 
       - name: Run MuJoCo 4.1.0 model, asset, benchmark, Studio, and RL tests
         env:
@@ -86,6 +88,15 @@ jobs:
 
       - name: Run reproducible 4-benchmark harness suite
         run: uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m benchmarks.run_all --seed 42 --steps 100
+
+      - name: Export and audit multi-covering settlement contribution
+        run: |
+          uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m benchmarks.run_all \
+            --coverings all --seed 42 --steps 25 \
+            --sim-sha bbb4c88000000000000000000000000000000001 \
+            --notes "CI synthetic multi-covering benchmark export check (simulation only)." \
+            --export-contribution "$RUNNER_TEMP/m13-contribution.json"
+          PYTHONPATH=src python3 -B -m humanoid_robotics audit-settlement-run "$RUNNER_TEMP/m13-contribution.json"
 
       - name: Verify course fixture determinism
         run: |

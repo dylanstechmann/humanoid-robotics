@@ -164,7 +164,7 @@ class WorkflowDocsTests(unittest.TestCase):
         self.assertIn("AGENTS.md", playbook_text)
 
         # Preserve existing documented counts and smoke policy label in README.md.
-        for token in ("fourteen", "55/55", "smoke_untrained"):
+        for token in ("fifteen", "55/55", "smoke_untrained"):
             self.assertIn(token, readme_text)
 
     def test_gitignore_lists_mujoco_log(self) -> None:
@@ -232,6 +232,7 @@ class WorkflowDocsTests(unittest.TestCase):
             "interfaces/wave4-portfolio-links.json",
             "audit-anthro-specs",
             "audit-settlement-run",
+            "audit-subsystem-evidence",
             ".github/workflows/ci.yml",
             "benchmarks/run_all.py",
             "PYTHONPATH=src python3 -B -m unittest discover -s tests",

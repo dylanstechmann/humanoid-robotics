@@ -11,6 +11,7 @@ from .reserve_margin import audit_reserve_margin
 from .robot_operations import audit_robot_operations
 from .settlement_intake import audit_settlement_run, validate_contribution_doc
 from .storm_receipt import audit_storm_receipt
+from .subsystem_evidence import audit_subsystem_evidence, validate_subsystem_evidence_doc
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
 from .variants import audit_variants
@@ -28,9 +29,11 @@ __all__ = [
     "audit_robot_operations",
     "audit_settlement_run",
     "audit_storm_receipt",
+    "audit_subsystem_evidence",
     "audit_sweep",
     "audit_task",
     "audit_variants",
     "validate_contribution_doc",
+    "validate_subsystem_evidence_doc",
 ]
 __version__ = "0.1.0"
