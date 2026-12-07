@@ -52,7 +52,156 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_tonic",
     "physics_smoke_untrained",
     "physics_policy",
+    "physics_workbench_qp",
 )
+
+MUSCLE_GROUPS: tuple[str, ...] = (
+    "All",
+    "Hand",
+    "Arm",
+    "Trunk",
+    "Leg",
+)
+
+_HAND_MUSCLE_BASES: frozenset[str] = frozenset((
+    "ECRL",
+    "ECRB",
+    "ECU",
+    "FCR",
+    "FCU",
+    "PL",
+    "FDS5",
+    "FDS4",
+    "FDS3",
+    "FDS2",
+    "FDP5",
+    "FDP4",
+    "FDP3",
+    "FDP2",
+    "EDC5",
+    "EDC4",
+    "EDC3",
+    "EDC2",
+    "EDM",
+    "EIP",
+    "EPL",
+    "EPB",
+    "FPL",
+    "APL",
+    "OP",
+    "RI2",
+    "LU_RB2",
+    "UI_UB2",
+    "RI3",
+    "LU_RB3",
+    "UI_UB3",
+    "RI4",
+    "LU_RB4",
+    "UI_UB4",
+    "RI5",
+    "LU_RB5",
+    "UI_UB5",
+))
+
+_ARM_MUSCLE_BASES: frozenset[str] = frozenset((
+    "DELT1",
+    "DELT2",
+    "DELT3",
+    "SUPSP",
+    "INFSP",
+    "SUBSC",
+    "TMIN",
+    "TMAJ",
+    "PECM1",
+    "PECM2",
+    "PECM3",
+    "LAT1",
+    "LAT2",
+    "LAT3",
+    "CORB",
+    "TRIlong",
+    "TRIlat",
+    "TRImed",
+    "ANC",
+    "SUP",
+    "BIClong",
+    "BICshort",
+    "BRA",
+    "BRD",
+    "PT",
+    "PQ",
+))
+
+_LEG_MUSCLE_BASES: frozenset[str] = frozenset((
+    "addbrev",
+    "addlong",
+    "addmagDist",
+    "addmagIsch",
+    "addmagMid",
+    "addmagProx",
+    "bflh",
+    "bfsh",
+    "edl",
+    "ehl",
+    "fdl",
+    "fhl",
+    "gaslat",
+    "gasmed",
+    "glmax1",
+    "glmax2",
+    "glmax3",
+    "glmed1",
+    "glmed2",
+    "glmed3",
+    "glmin1",
+    "glmin2",
+    "glmin3",
+    "grac",
+    "iliacus",
+    "perbrev",
+    "perlong",
+    "piri",
+    "psoas",
+    "recfem",
+    "sart",
+    "semimem",
+    "semiten",
+    "soleus",
+    "tfl",
+    "tibant",
+    "tibpost",
+    "vasint",
+    "vaslat",
+    "vasmed",
+))
+
+_TRUNK_MUSCLE_PREFIXES: tuple[str, ...] = (
+    "Ps_",
+    "rect_abd",
+    "IL_",
+    "LTpT_",
+    "LTpL_",
+    "QL_",
+    "MF_",
+    "EO",
+    "IO",
+)
+
+
+def classify_muscle_group(actuator_name: str) -> str:
+    """Map an Anthro-01 actuator name into ``Hand``, ``Arm``, ``Trunk``, or ``Leg``."""
+    base = actuator_name
+    if base.endswith("_l") or base.endswith("_r"):
+        base = base[:-2]
+    if base in _HAND_MUSCLE_BASES:
+        return "Hand"
+    if base in _ARM_MUSCLE_BASES:
+        return "Arm"
+    if base in _LEG_MUSCLE_BASES:
+        return "Leg"
+    if actuator_name.startswith(_TRUNK_MUSCLE_PREFIXES):
+        return "Trunk"
+    return "Other"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -66,6 +215,8 @@ class PlaybackStateSnapshot(messages.Snapshot):
     include_tote: bool = True
     include_workbench: bool = False
     include_prop: bool = False
+    pelvis_weld_stand: bool = False
+    dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
     iris_pigment: str = "cyan_sensor"
     play_mode: str = "kinematic_play"
@@ -77,6 +228,7 @@ class PlaybackStateSnapshot(messages.Snapshot):
     l_foot_force_n: float = 0.0
     peak_act: float = 0.0
     sim_time: float = 0.0
+    qp_wrist_error_mm: float = 0.0
     muscle_preview_rows: tuple[tuple[str, float, float], ...] = ()
 
 
@@ -103,19 +255,21 @@ class SetHandPostureEvent(messages.Event):
 
 @dataclasses.dataclass(frozen=True)
 class SetSceneOptionsEvent(messages.Event):
-    """UI -> Sim: update MjSpec scene options (covering, workbench, tote, prop) and reload."""
+    """UI -> Sim: update MjSpec scene options (covering, workbench, tote, prop, weld, dynamics)."""
 
     covering: str = "none"
     include_tote: bool = True
     include_workbench: bool = False
     include_prop: bool = False
+    pelvis_weld_stand: bool = False
+    dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
     iris_pigment: str = "cyan_sensor"
 
 
 @dataclasses.dataclass(frozen=True)
 class SetPlayModeEvent(messages.Event):
-    """UI -> Sim: switch between kinematic playback/scrub and physics policy modes."""
+    """UI -> Sim: switch between kinematic playback/scrub and physics/QP modes."""
 
     play_mode: str = "kinematic_play"
 

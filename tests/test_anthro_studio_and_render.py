@@ -195,11 +195,19 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
             "SIMULATION ONLY / smoke_untrained",
             "Workbench Table:",
             "Calibration Vial:",
+            "Pelvis Weld Stand:",
+            "Dynamic Props:",
+            "Muscle Group:",
+            "Search:",
             "Policy:",
             "0.0, 0.999",
         ):
             self.assertIn(token, viewer_src, f"viewer_plugin.py missing {token}")
         self.assertNotIn("###MuscleCountLabel", viewer_src)
+
+        msg_src = MESSAGES_PATH.read_text(encoding="utf-8")
+        for token in ("physics_workbench_qp", "MUSCLE_GROUPS", "classify_muscle_group"):
+            self.assertIn(token, msg_src, f"messages.py missing {token}")
 
         readme_src = STUDIO_README_PATH.read_text(encoding="utf-8")
         for token in (
@@ -1319,6 +1327,397 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             imgui.EndFrame()
         finally:
             ui.close()
+
+    def test_m13_studio_dynamic_props_slicing_qp_mode_and_muscle_filters(self) -> None:
+        from rl import export_policy
+        from tools.anthro import compose_anthro_scene
+
+        msg_mod, sim_mod, viewer_mod = self._load_studio_modules()
+        imgui = studio_app_plugins.imgui
+
+        # 1. Verify muscle group classifier covers all 416 real Anthro-01 actuators cleanly.
+        spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        model = spec.compile()
+        data = mujoco.MjData(model)
+        self.assertEqual(model.nq, 143)
+        self.assertEqual(model.nv, 140)
+        self.assertEqual(model.nu, 416)
+
+        counts: dict[str, int] = {}
+        real_rows: list[tuple[str, float, float]] = []
+        for idx in range(model.nu):
+            aname = mujoco.mj_id2name(model, int(mujoco.mjtObj.mjOBJ_ACTUATOR), idx)
+            grp = msg_mod.classify_muscle_group(aname)
+            counts[grp] = counts.get(grp, 0) + 1
+            real_rows.append((aname, 0.05, 0.15))
+        self.assertEqual(counts, {"Trunk": 210, "Arm": 52, "Hand": 74, "Leg": 80})
+
+        # 2. Dynamic-props DOF slicing preserves kinematic posing & OBS_DIM=1515 invariant.
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.sent_snapshots: list[object] = []
+                self.reloaded = 0
+                self.model = m
+                self.data = d
+
+            def send_to_viewer(self, msg: object) -> None:
+                self.sent_snapshots.append(msg)
+
+            def reload(self) -> None:
+                self.reloaded += 1
+
+        plugin_inst = sim_mod.AnthroSimPlugin()
+        plugin_inst.kinematic_step_sleep_s = 0.0
+        dummy_handle = _DummyHandle(model, data)
+        plugin_inst.handle = dummy_handle
+
+        plugin_inst.on_set_scene_options(
+            msg_mod.SetSceneOptionsEvent(
+                covering="none",
+                include_tote=True,
+                include_workbench=True,
+                include_prop=True,
+                pelvis_weld_stand=True,
+                dynamic_props=True,
+            )
+        )
+        self.assertTrue(plugin_inst.pelvis_weld_stand)
+        self.assertTrue(plugin_inst.dynamic_props)
+        self.assertEqual(dummy_handle.reloaded, 1)
+
+        plugin_inst.on_post_model(studio_messages.PostModelEvent(model=model, data=data))
+        self.assertAlmostEqual(float(data.body("pelvis").xpos[2]), 0.9455, delta=0.002)
+        self.assertAlmostEqual(
+            float(data.body("prop_calibration_vial").xpos[2]),
+            compose_anthro_scene.WORKBENCH_SURFACE_Z,
+            places=4,
+        )
+
+        obs = plugin_inst._compute_obs_for_policy(model, data)
+        self.assertEqual(obs.shape, (export_policy.OBS_DIM,))
+        self.assertTrue(np.all(np.isfinite(obs)))
+
+        # 3. physics_workbench_qp mode runs cleanly through lifted transit ramp,
+        #    keeps dynamic calibration_vial upright with 0 substep hand-vial contacts,
+        #    and converges wrist tracking tightly.
+        from tools.anthro import workbench_reach_qp as wqp
+
+        vial_init_pos = data.body("prop_calibration_vial").xpos.copy()
+        tote_init_pos = data.body("tote_calibration_tote").xpos.copy()
+        all_hand_ids = {
+            int(model.body(b).id)
+            for b in (wqp.HAND_COLLISION_BODIES_L + wqp.HAND_COLLISION_BODIES_R)
+        }
+        vial_ids = {int(model.body("prop_calibration_vial").id)}
+        tote_ids = {int(model.body("tote_calibration_tote").id)}
+        wb_ids = {int(model.body("workbench_workbench_table").id)}
+        all_robot_ids = set(range(1, model.nbody)) - vial_ids - tote_ids - wb_ids
+        vial_contacts = 0
+        wb_contacts = 0
+        scrub_saved: dict[str, object] = {}
+
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_workbench_qp")
+        )
+        for step_idx in range(1300):
+            if step_idx == 1000:
+                scrub_saved["qpos"] = data.qpos.copy()
+                scrub_saved["qvel"] = data.qvel.copy()
+                scrub_saved["act"] = data.act.copy()
+                scrub_saved["time"] = float(data.time)
+            plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+            self.assertFalse(
+                plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            )
+            mujoco.mj_step(model, data)
+            vial_contacts += wqp._count_body_contacts(model, data, all_hand_ids, vial_ids)
+            wb_contacts += wqp._count_body_contacts(model, data, all_hand_ids, wb_ids)
+            plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        self.assertIsNotNone(plugin_inst._qp_q_via)
+        self.assertTrue(np.all(np.isfinite(data.ctrl)))
+        self.assertGreaterEqual(float(np.min(data.ctrl)), 0.0)
+        self.assertLessEqual(float(np.max(data.ctrl)), 1.0)
+        self.assertEqual(vial_contacts, 0)
+        self.assertEqual(wb_contacts, 0)
+        self.assertGreater(float(data.body("prop_calibration_vial").xmat[8]), 0.8)
+        vial_disp_mm = (
+            float(np.linalg.norm(data.body("prop_calibration_vial").xpos - vial_init_pos))
+            * 1000.0
+        )
+        self.assertLess(vial_disp_mm, 1.0)
+        qp_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(qp_snap.play_mode, "physics_workbench_qp")
+        self.assertTrue(qp_snap.pelvis_weld_stand)
+        self.assertTrue(qp_snap.dynamic_props)
+        self.assertGreater(qp_snap.qp_wrist_error_mm, 0.0)
+        self.assertLessEqual(qp_snap.qp_wrist_error_mm, 10.0)
+
+        # 3b. SimHistory scrub backward at hover (2.6s -> 2.0s) and resume must NOT
+        #     snap back to q_stand or knock calibration_vial over.
+        qp_start_before_scrub = plugin_inst._qp_start_time
+        data.qpos[:] = scrub_saved["qpos"]
+        data.qvel[:] = scrub_saved["qvel"]
+        data.act[:] = scrub_saved["act"]
+        data.time = float(scrub_saved["time"])
+        mujoco.mj_forward(model, data)
+        plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-300))
+        plugin_inst.on_step_control(
+            studio_messages.StepControlSnapshot(
+                pause_state=studio_sim.PauseState.UNPAUSED, speed=100.0
+            )
+        )
+        scrub_vial_contacts = 0
+        scrub_wb_contacts = 0
+        for _ in range(300):
+            plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            mujoco.mj_step(model, data)
+            scrub_vial_contacts += wqp._count_body_contacts(
+                model, data, all_hand_ids, vial_ids
+            )
+            scrub_wb_contacts += wqp._count_body_contacts(
+                model, data, all_hand_ids, wb_ids
+            )
+            plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        self.assertEqual(scrub_vial_contacts, 0)
+        self.assertEqual(scrub_wb_contacts, 0)
+        self.assertAlmostEqual(
+            float(plugin_inst._qp_start_time), float(qp_start_before_scrub), places=9
+        )
+        self.assertGreater(float(data.body("prop_calibration_vial").xmat[8]), 0.8)
+        self.assertLess(
+            float(np.linalg.norm(data.body("prop_calibration_vial").xpos - vial_init_pos))
+            * 1000.0,
+            1.0,
+        )
+        self.assertLessEqual(plugin_inst._qp_wrist_error_mm, 10.0)
+
+        # 3c. Transition from kinematic work_reach@0.5 directly into physics_workbench_qp
+        #     anchors from actual pose and keeps both dynamic props upright with 0 contacts.
+        wr_data = mujoco.MjData(model)
+        wr_plugin = sim_mod.AnthroSimPlugin()
+        wr_plugin.kinematic_step_sleep_s = 0.0
+        wr_plugin.include_workbench = True
+        wr_plugin.include_tote = True
+        wr_plugin.include_prop = True
+        wr_plugin.pelvis_weld_stand = True
+        wr_plugin.dynamic_props = True
+        wr_plugin.handle = _DummyHandle(model, wr_data)
+        wr_plugin.on_post_model(studio_messages.PostModelEvent(model=model, data=wr_data))
+        wr_plugin.on_set_clip(msg_mod.SetClipEvent(clip="work_reach"))
+        wr_plugin.on_set_phase(msg_mod.SetPhaseEvent(phase=0.5))
+        wr_plugin.on_set_play_mode(msg_mod.SetPlayModeEvent(play_mode="kinematic_scrub"))
+        wr_plugin.on_pre_step(studio_messages.PreStepEvent(model=model, data=wr_data))
+        wr_plugin.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_workbench_qp")
+        )
+        wr_vial_c = 0
+        wr_tote_c = 0
+        wr_wb_c = 0
+        for _ in range(1300):
+            wr_plugin.on_pre_step(studio_messages.PreStepEvent(model=model, data=wr_data))
+            wr_plugin.on_step(studio_messages.StepEvent(model=model, data=wr_data))
+            mujoco.mj_step(model, wr_data)
+            wr_vial_c += wqp._count_body_contacts(model, wr_data, all_robot_ids, vial_ids)
+            wr_tote_c += wqp._count_body_contacts(model, wr_data, all_robot_ids, tote_ids)
+            wr_wb_c += wqp._count_body_contacts(model, wr_data, all_robot_ids, wb_ids)
+            wr_plugin.on_post_step(studio_messages.PostStepEvent(model=model, data=wr_data))
+        self.assertEqual(wr_vial_c, 0)
+        self.assertEqual(wr_tote_c, 0)
+        self.assertEqual(wr_wb_c, 0)
+        self.assertGreater(float(wr_data.body("prop_calibration_vial").xmat[8]), 0.8)
+        self.assertGreater(float(wr_data.body("tote_calibration_tote").xmat[8]), 0.8)
+        self.assertLess(
+            float(np.linalg.norm(wr_data.body("prop_calibration_vial").xpos - vial_init_pos))
+            * 1000.0,
+            1.0,
+        )
+        self.assertLess(
+            float(np.linalg.norm(wr_data.body("tote_calibration_tote").xpos - tote_init_pos))
+            * 1000.0,
+            1.0,
+        )
+        self.assertLessEqual(wr_plugin._qp_wrist_error_mm, 10.0)
+
+        # 4. Viewer plugin muscle group & search filters + headless ImGui render pass.
+        class _DummyViewer:
+            def __init__(self) -> None:
+                self.sent_events: list[object] = []
+
+            def send_to_sim(self, event: object) -> None:
+                self.sent_events.append(event)
+
+        viewer_inst = viewer_mod.AnthroViewerPlugin()
+        viewer_inst.viewer = _DummyViewer()
+        viewer_inst.on_state_snapshot(
+            msg_mod.PlaybackStateSnapshot(
+                play_mode="physics_workbench_qp",
+                include_workbench=True,
+                include_tote=True,
+                include_prop=True,
+                pelvis_weld_stand=True,
+                dynamic_props=True,
+                qp_wrist_error_mm=11.5,
+                com_z=0.94,
+                sim_time=0.05,
+                muscle_preview_rows=tuple(real_rows),
+            )
+        )
+        self.assertTrue(viewer_inst.pelvis_weld_stand)
+        self.assertTrue(viewer_inst.dynamic_props)
+
+        for grp_idx, expected_n in ((0, 416), (1, 74), (2, 52), (3, 210), (4, 80)):
+            viewer_inst.muscle_group_idx = grp_idx
+            viewer_inst.muscle_search = ""
+            self.assertEqual(len(viewer_inst._filtered_muscle_rows()), expected_n)
+
+        viewer_inst.muscle_group_idx = msg_mod.MUSCLE_GROUPS.index("Arm")
+        viewer_inst.muscle_search = "delt"
+        self.assertEqual(len(viewer_inst._filtered_muscle_rows()), 6)
+
+        ui = studio_headless_ui.HeadlessUi(
+            "AnthroViewerM13", studio_web_viewer._find_assets_dir()
+        )
+        try:
+            ctx = ui.get_context()
+            imgui.SetCurrentContext(ctx)
+            studio_ux.set_imgui_context(ctx)
+            studio_ux.set_implot_context(ui.get_implot_context())
+            studio_implot.set_imgui_context(ctx)
+            studio_implot.set_implot_context(ui.get_implot_context())
+            imgui.NewFrame()
+            viewer_inst.build_gui()
+            imgui.EndFrame()
+
+            # Zero matching rows in virtualized ListClipper must render cleanly.
+            viewer_inst.muscle_search = "zzzz_no_match"
+            self.assertEqual(len(viewer_inst._filtered_muscle_rows()), 0)
+            imgui.NewFrame()
+            viewer_inst.build_gui()
+            imgui.EndFrame()
+        finally:
+            ui.close()
+
+        # 5. Floor-prop (include_workbench=False, include_prop=True) QP mode must not
+        #    target a floor prop under a contradictory workbench-height clearance barrier.
+        floor_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=False,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=False,
+            pelvis_weld_stand=True,
+        )
+        floor_m = floor_spec.compile()
+        floor_d = mujoco.MjData(floor_m)
+        floor_plugin = sim_mod.AnthroSimPlugin()
+        floor_plugin.include_workbench = False
+        floor_plugin.include_prop = True
+        floor_plugin.pelvis_weld_stand = True
+        floor_plugin.handle = _DummyHandle(floor_m, floor_d)
+        floor_plugin.on_post_model(studio_messages.PostModelEvent(model=floor_m, data=floor_d))
+        floor_plugin.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_workbench_qp")
+        )
+        _, _, _, _, q_t_floor, tgt_floor = floor_plugin._ensure_workbench_qp(floor_m, floor_d)
+        check_d = mujoco.MjData(floor_m)
+        check_d.qpos[:129] = q_t_floor
+        mujoco.mj_fwdPosition(floor_m, check_d)
+        floor_ik_err_mm = float(np.linalg.norm(tgt_floor - check_d.body("lunate_l").xpos)) * 1000.0
+        self.assertLess(floor_ik_err_mm, 1.0)
+
+        # 6. Real ViewerHandle + StepControl + SimHistory integration for physics_workbench_qp:
+        #    0 QP solves / 0 snapshot rebuilds while paused, clean scrub/single-step, and
+        #    mid-reach SetHandPostureEvent preserves _qp_start_time without snap-back.
+        viewer_ep, sim_ep = studio_launch_thread.make_thread_endpoints()
+        sc = studio_step_control.StepControl()
+        sh = studio_sim_history.SimHistory()
+        qp_anthro = sim_mod.AnthroSimPlugin()
+        qp_anthro.kinematic_step_sleep_s = 0.0
+        qp_anthro.include_workbench = True
+        qp_anthro.include_tote = True
+        qp_anthro.include_prop = True
+        qp_anthro.pelvis_weld_stand = True
+        qp_anthro.dynamic_props = True
+        qp_handle = studio_viewer_handle.ViewerHandle(
+            sim_ep, sim_plugins=[qp_anthro, sc, sh]
+        )
+        try:
+            qp_handle.dispatch(studio_messages.LoadModelEvent(path=""))
+            qp_handle.sync()
+            viewer_ep.send_to_sim(
+                msg_mod.SetPlayModeEvent(play_mode="physics_workbench_qp")
+            )
+            for _ in range(10):
+                time.sleep(0.005)
+                qp_handle.sync()
+            self.assertGreater(float(qp_handle.data.time), 0.0)
+            self.assertGreater(sh.sim_history.size(), 1)
+
+            # Mid-reach SetHandPostureEvent keeps _qp_start_time unchanged (no snap-back)
+            # and updates _qp_q_via cleanly.
+            start_before = qp_anthro._qp_start_time
+            self.assertIsNotNone(start_before)
+            self.assertIsNotNone(qp_anthro._qp_q_via)
+            via_before = qp_anthro._qp_q_via.copy()
+            viewer_ep.send_to_sim(msg_mod.SetHandPostureEvent(hand_posture="pinch"))
+            for _ in range(4):
+                time.sleep(0.005)
+                qp_handle.sync()
+            self.assertAlmostEqual(float(qp_anthro._qp_start_time), float(start_before), places=9)
+            self.assertIsNotNone(qp_anthro._qp_q_via)
+            self.assertFalse(np.allclose(qp_anthro._qp_q_via, via_before))
+
+            # Pause: 10 idle ticks do zero QP solves and zero snapshot rebuilds.
+            viewer_ep.send_to_sim(
+                studio_messages.StepControlSnapshot(
+                    pause_state=studio_sim.PauseState.NORMAL_PAUSED,
+                    speed=100.0,
+                )
+            )
+            qp_handle.sync()
+            _ = viewer_ep.get_sim_snapshots()
+            with (
+                mock.patch.object(
+                    qp_anthro,
+                    "_compute_workbench_qp_ctrl",
+                    wraps=qp_anthro._compute_workbench_qp_ctrl,
+                ) as qp_spy,
+                mock.patch.object(
+                    qp_anthro, "_build_snapshot", wraps=qp_anthro._build_snapshot
+                ) as snap_spy,
+            ):
+                for _ in range(10):
+                    qp_handle.sync()
+                self.assertEqual(qp_spy.call_count, 0)
+                self.assertEqual(snap_spy.call_count, 0)
+
+            # Scrub backward and single-step cleanly in QP mode without wiping _qp_q_via.
+            t_pre_scrub = float(qp_handle.data.time)
+            start_pre_scrub = qp_anthro._qp_start_time
+            viewer_ep.send_to_sim(studio_sim_history.SimHistorySnapshot(index=-2))
+            qp_handle.sync()
+            t_post_scrub = float(qp_handle.data.time)
+            self.assertLess(t_post_scrub, t_pre_scrub)
+            self.assertIsNotNone(qp_anthro._qp_q_via)
+            self.assertAlmostEqual(
+                float(qp_anthro._qp_start_time), float(start_pre_scrub), places=9
+            )
+            viewer_ep.send_to_sim(studio_messages.SingleStepEvent())
+            qp_handle.sync()
+            self.assertGreater(float(qp_handle.data.time), t_post_scrub)
+        finally:
+            qp_handle.close()
+            viewer_ep.close()
 
 
 if __name__ == "__main__":

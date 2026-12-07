@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import json
 import math
 from pathlib import Path
@@ -31,9 +32,21 @@ from rl import reference_gait  # noqa: E402
 from tools.anthro import compose_anthro_scene  # noqa: E402
 
 _COMPOSER_PATH = Path(compose_anthro_scene.__file__).resolve()
-if not hasattr(compose_anthro_scene, "DEFAULT_WORKBENCH_XML"):
+if (
+    not hasattr(compose_anthro_scene, "DEFAULT_WORKBENCH_XML")
+    or "dynamic_props"
+    not in inspect.signature(compose_anthro_scene.build_anthro_visual_spec).parameters
+):
     compose_anthro_scene = importlib.reload(compose_anthro_scene)
 _COMPOSER_MTIME: float = _COMPOSER_PATH.stat().st_mtime
+
+_QP_MOD: Any = None
+_QP_MTIME: float = 0.0
+_QP_GEN: int = 0
+
+ANTHRO_NQ = 129
+ANTHRO_NV = 128
+ANTHRO_NU = 416
 
 
 def _get_fresh_composer() -> Any:
@@ -42,12 +55,51 @@ def _get_fresh_composer() -> Any:
         current_mtime = _COMPOSER_PATH.stat().st_mtime
     except OSError:
         return compose_anthro_scene
-    if current_mtime != _COMPOSER_MTIME or not hasattr(
-        compose_anthro_scene, "DEFAULT_WORKBENCH_XML"
+    if (
+        current_mtime != _COMPOSER_MTIME
+        or not hasattr(compose_anthro_scene, "DEFAULT_WORKBENCH_XML")
+        or "dynamic_props"
+        not in inspect.signature(compose_anthro_scene.build_anthro_visual_spec).parameters
     ):
         compose_anthro_scene = importlib.reload(compose_anthro_scene)
         _COMPOSER_MTIME = current_mtime
     return compose_anthro_scene
+
+
+def _get_fresh_qp() -> tuple[Any, int]:
+    global _QP_MOD, _QP_MTIME, _QP_GEN
+    if _QP_MOD is None:
+        from tools.anthro import workbench_reach_qp as mod
+
+        if (
+            not hasattr(mod, "build_lifted_transit_waypoint")
+            or "q_err_clip"
+            not in inspect.signature(mod.HillMuscleQPController.__init__).parameters
+        ):
+            mod = importlib.reload(mod)
+        _QP_MOD = mod
+        _QP_GEN += 1
+        qp_path = Path(mod.__file__).resolve()
+        try:
+            _QP_MTIME = qp_path.stat().st_mtime
+        except OSError:
+            _QP_MTIME = 0.0
+        return _QP_MOD, _QP_GEN
+    qp_path = Path(_QP_MOD.__file__).resolve()
+    try:
+        cur_mtime = qp_path.stat().st_mtime
+    except OSError:
+        return _QP_MOD, _QP_GEN
+    if (
+        cur_mtime != _QP_MTIME
+        or not hasattr(_QP_MOD, "build_lifted_transit_waypoint")
+        or "q_err_clip"
+        not in inspect.signature(_QP_MOD.HillMuscleQPController.__init__).parameters
+    ):
+        _QP_MOD = importlib.reload(_QP_MOD)
+        _QP_MTIME = cur_mtime
+        _QP_GEN += 1
+    return _QP_MOD, _QP_GEN
 
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
@@ -141,6 +193,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
     include_tote: bool = True
     include_workbench: bool = False
     include_prop: bool = False
+    pelvis_weld_stand: bool = False
+    dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
     iris_pigment: str = "cyan_sensor"
     play_mode: str = "kinematic_play"
@@ -173,6 +227,17 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _stepped_this_tick: bool = False
     _last_policy_ctrl: np.ndarray | None = None
     _last_policy_ctrl_time: float | None = None
+    _qp_topology: Any = None
+    _qp_controller: Any = None
+    _qp_mod_gen: int = -1
+    _qp_q_stand: np.ndarray | None = None
+    _qp_q_via: np.ndarray | None = None
+    _qp_q_target: np.ndarray | None = None
+    _qp_target_pos: np.ndarray | None = None
+    _qp_wrist_error_mm: float = 0.0
+    _qp_start_time: float | None = None
+    _qp_hand_posture_dirty: bool = False
+    _qp_resync_controller: bool = False
 
     @staticmethod
     def _is_kinematic_mode(mode: str) -> bool:
@@ -184,7 +249,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
     @staticmethod
     def _is_physics_mode(mode: str) -> bool:
-        return mode in ("physics_tonic", "physics_smoke_untrained", "physics_policy")
+        return mode in (
+            "physics_tonic",
+            "physics_smoke_untrained",
+            "physics_policy",
+            "physics_workbench_qp",
+        )
 
     def _ensure_rig_manifest(self) -> dict[str, Any]:
         if self._rig_manifest is None:
@@ -265,10 +335,156 @@ class AnthroSimPlugin(plugin.SimPlugin):
             include_workbench=self.include_workbench,
             include_tote=self.include_tote,
             include_prop=self.include_prop,
-            pelvis_weld_stand=False,
+            dynamic_props=self.dynamic_props,
+            pelvis_weld_stand=self.pelvis_weld_stand,
             strip_freejoint=False,
             include_floor=True,
         )
+
+    def _reset_qp_state(self) -> None:
+        self._qp_q_stand = None
+        self._qp_q_via = None
+        self._qp_q_target = None
+        self._qp_target_pos = None
+        self._qp_start_time = None
+        self._qp_wrist_error_mm = 0.0
+        self._qp_hand_posture_dirty = False
+        self._qp_resync_controller = False
+        if self._qp_controller is not None:
+            self._qp_controller.reset(self.tonic_level)
+
+    def _ensure_workbench_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any, Any, np.ndarray, np.ndarray, np.ndarray]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        composer = _get_fresh_composer()
+        if self._qp_mod_gen != qp_gen:
+            self._qp_topology = None
+            self._qp_controller = None
+            self._qp_mod_gen = qp_gen
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if self._qp_controller is None:
+            self._qp_controller = qp_mod.HillMuscleQPController(self._qp_topology)
+            self._qp_controller.reset(self.tonic_level)
+        if (
+            self._qp_start_time is not None
+            and float(data.time) < float(self._qp_start_time) - 1e-9
+        ):
+            # Scrubbed back earlier than when this QP reach began: re-anchor cleanly
+            # from the restored configuration instead of snapping to a stale pose.
+            self._reset_qp_state()
+        if (
+            self._qp_q_stand is None
+            or self._qp_q_via is None
+            or self._qp_q_target is None
+            or self._qp_target_pos is None
+        ):
+            q_stand_neutral = np.array(
+                reference_gait.build_standing_qpos(self._ensure_rig_manifest()),
+                dtype=np.float64,
+            )
+            q_start = self._qp_topology.apply_couplings(
+                data.qpos[:ANTHRO_NQ], clamp_limits=True
+            )
+            default_hover = np.array([0.175, -0.32, 1.10], dtype=np.float64)
+            target_pos = default_hover
+            if self.include_workbench:
+                try:
+                    anchor = data.site("prop_cap_top_site").xpos.copy()
+                    if float(anchor[2]) >= float(composer.WORKBENCH_SURFACE_Z) - 0.05:
+                        target_pos = anchor + np.asarray(
+                            qp_mod.DEFAULT_HOVER_OFFSET, dtype=np.float64
+                        )
+                except KeyError:
+                    target_pos = default_hover
+            ik_res = qp_mod.solve_coupling_aware_ik(
+                model,
+                self._qp_topology,
+                {"lunate_l": target_pos},
+                q_init=q_stand_neutral,
+                active_joint_names=(
+                    qp_mod.TRUNK_IND_JOINTS | qp_mod.ARM_IND_JOINTS_L
+                ),
+                hand_posture=self.hand_posture,
+                tabletop_z=(
+                    composer.WORKBENCH_SURFACE_Z if self.include_workbench else None
+                ),
+                clearance_margin_m=0.045,
+            )
+            self._qp_q_stand = q_start
+            self._qp_q_target = ik_res["qpos"]
+            self._qp_q_via = qp_mod.build_lifted_transit_waypoint(
+                self._qp_topology, q_start, self._qp_q_target
+            )
+            self._qp_target_pos = target_pos
+            self._qp_start_time = float(data.time)
+            self._qp_hand_posture_dirty = False
+            self._qp_resync_controller = True
+        elif self._qp_hand_posture_dirty:
+            # Update finger posture smoothly in place without resetting _qp_start_time
+            # or snapping the reaching arm back to q_stand.
+            updated = np.array(
+                reference_gait.apply_hand_posture(
+                    self._ensure_rig_manifest(),
+                    self._qp_q_target.tolist(),
+                    self.hand_posture,
+                ),
+                dtype=np.float64,
+            )
+            self._qp_q_target = self._qp_topology.apply_couplings(updated, clamp_limits=True)
+            self._qp_q_via = qp_mod.build_lifted_transit_waypoint(
+                self._qp_topology, self._qp_q_stand, self._qp_q_target
+            )
+            self._qp_hand_posture_dirty = False
+        if self._qp_resync_controller:
+            self._qp_controller.reset(self.tonic_level)
+            nu = min(int(model.nu), ANTHRO_NU)
+            self._qp_controller._a_prev[:nu] = np.clip(data.act[:nu], 0.0, 1.0)
+            self._qp_resync_controller = False
+        return (
+            qp_mod,
+            self._qp_topology,
+            self._qp_controller,
+            self._qp_q_stand,
+            self._qp_q_target,
+            self._qp_target_pos,
+        )
+
+    def _compute_workbench_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        qp_mod, topo, controller, q_stand, q_target, target_pos = self._ensure_workbench_qp(
+            model, data
+        )
+        t0 = 0.0 if self._qp_start_time is None else float(self._qp_start_time)
+        ramp_duration_s = 1.5
+        elapsed = max(0.0, float(data.time) - t0)
+        alpha = min(1.0, elapsed / ramp_duration_s)
+        s = alpha * alpha * (3.0 - 2.0 * alpha)
+        ds_dt = (
+            0.7 * (6.0 * alpha * (1.0 - alpha)) / ramp_duration_s
+            if alpha < 1.0
+            else 0.0
+        )
+        q_via = self._qp_q_via
+        if q_via is not None:
+            q_ref, qd_ref = qp_mod.interpolate_coupled_transit_pose_and_vel(
+                topo, q_stand, q_via, q_target, s, ds_dt
+            )
+        else:
+            q_ref, qd_ref = qp_mod.interpolate_coupled_pose_and_vel(
+                topo, q_stand, q_target, s, ds_dt
+            )
+        ctrl, _ = controller.compute_ctrl(
+            model, data, q_ref, qd_ref_anthro=qd_ref, dt_ctrl=dt_ctrl
+        )
+        self._qp_wrist_error_mm = (
+            float(np.linalg.norm(target_pos - data.body("lunate_l").xpos)) * 1000.0
+        )
+        return ctrl
 
     def _apply_kinematic_pose(
         self, model: mujoco.MjModel, data: mujoco.MjData
@@ -280,9 +496,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.phase,
             hand_posture=self.hand_posture,
         )
-        if len(qpos) != model.nq:
+        anthro_nq = len(qpos)
+        if model.nq < anthro_nq:
             return
-        data.qpos[:] = qpos
+        data.qpos[:anthro_nq] = qpos
+        if model.nq > anthro_nq and model.nkey > 0:
+            data.qpos[anthro_nq:] = model.key_qpos[0, anthro_nq:]
         data.qvel[:] = 0.0
         data.ctrl[:] = 0.0
         data.act[:] = 0.0
@@ -301,6 +520,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         data.ctrl[:] = self.tonic_level
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
+        self._reset_qp_state()
         mujoco.mj_forward(model, data)
         self._snapshot_dirty = True
 
@@ -336,13 +556,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
         phase_feats = np.array([math.sin(angle), math.cos(angle)], dtype=np.float64)
 
+        # Slice Anthro-01 DOFs explicitly so OBS_DIM=1515 stays invariant when
+        # dynamic_props=True adds freejoint DOFs to the scene.
         obs = np.concatenate(
             (
-                data.qpos[2:],
-                data.qvel,
-                data.actuator_length,
-                data.actuator_velocity,
-                data.act,
+                data.qpos[2:ANTHRO_NQ],
+                data.qvel[:ANTHRO_NV],
+                data.actuator_length[:ANTHRO_NU],
+                data.actuator_velocity[:ANTHRO_NU],
+                data.act[:ANTHRO_NU],
                 com_feats,
                 feet_feats,
                 phase_feats,
@@ -394,6 +616,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             include_tote=bool(self.include_tote),
             include_workbench=bool(self.include_workbench),
             include_prop=bool(self.include_prop),
+            pelvis_weld_stand=bool(self.pelvis_weld_stand),
+            dynamic_props=bool(self.dynamic_props),
             hair_pigment=self.hair_pigment,
             iris_pigment=self.iris_pigment,
             play_mode=self.play_mode,
@@ -405,6 +629,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             l_foot_force_n=round(l_force, 2),
             peak_act=round(peak_act, 4),
             sim_time=round(float(data.time), 4),
+            qp_wrist_error_mm=round(float(self._qp_wrist_error_mm), 2),
             muscle_preview_rows=rows,
         )
 
@@ -445,6 +670,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._last_snapshot_time = None
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
+        self._reset_qp_state()
         self._snapshot_dirty = True
         self._stepped_this_tick = False
 
@@ -463,6 +689,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
     @messages.handler
     def on_hot_reload(self, event: messages.HotReloadEvent) -> None:
         if self in event.plugins:
+            self._qp_topology = None
+            self._qp_controller = None
+            self._qp_mod_gen = -1
+            self._reset_qp_state()
             self.handle.reload()
 
     @messages.handler
@@ -513,6 +743,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._last_wall_time = None
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
+        # Preserve the active QP trajectory across scrub so resuming at a later
+        # timestamp continues smoothly without snapping back to q_stand; only
+        # resync controller warm-start/integral state on the next step.
+        self._qp_resync_controller = True
         self._snapshot_dirty = True
         return False
 
@@ -522,6 +756,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._snapshot_dirty = True
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
+        self._qp_resync_controller = True
         return False
 
     @messages.handler
@@ -550,6 +785,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.hand_posture = event.hand_posture
             self._history_scrubbed = False
             self._kinematic_dirty = True
+            self._qp_hand_posture_dirty = True
             self._snapshot_dirty = True
 
     @messages.handler
@@ -561,6 +797,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_tote = bool(getattr(event, "include_tote", self.include_tote))
         new_wb = bool(getattr(event, "include_workbench", self.include_workbench))
         new_prop = bool(getattr(event, "include_prop", self.include_prop))
+        new_weld = bool(getattr(event, "pelvis_weld_stand", self.pelvis_weld_stand))
+        new_dyn = bool(getattr(event, "dynamic_props", self.dynamic_props))
         new_hair = str(getattr(event, "hair_pigment", self.hair_pigment))
         new_iris = str(getattr(event, "iris_pigment", self.iris_pigment))
         if new_hair not in user_messages.HAIR_PIGMENTS:
@@ -573,6 +811,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or new_tote != self.include_tote
             or new_wb != self.include_workbench
             or new_prop != self.include_prop
+            or new_weld != self.pelvis_weld_stand
+            or new_dyn != self.dynamic_props
             or new_hair != self.hair_pigment
             or new_iris != self.iris_pigment
         )
@@ -581,6 +821,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.include_tote = new_tote
             self.include_workbench = new_wb
             self.include_prop = new_prop
+            self.pelvis_weld_stand = new_weld
+            self.dynamic_props = new_dyn
             self.hair_pigment = new_hair
             self.iris_pigment = new_iris
             self.handle.reload()
@@ -637,6 +879,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._last_wall_time = None
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
+        self._reset_qp_state()
         self._snapshot_dirty = True
 
         was_kinematic = self._is_kinematic_mode(prev_mode)
@@ -669,6 +912,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
         self._pending_physics_init = False
+        self._reset_qp_state()
         self._snapshot_dirty = True
         if self.handle.model is not None and self.handle.data is not None:
             self._apply_kinematic_pose(self.handle.model, self.handle.data)
@@ -689,6 +933,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
         self._pending_physics_init = False
+        self._reset_qp_state()
         self._snapshot_dirty = True
         if handle is not None and handle.model is not None and handle.data is not None:
             mujoco.mj_resetData(handle.model, handle.data)
@@ -761,7 +1006,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
         if self.play_mode == "physics_tonic":
             event.data.ctrl[:] = self.tonic_level
-        elif self._is_policy_mode(self.play_mode):
+        elif self._is_policy_mode(self.play_mode) or self.play_mode == "physics_workbench_qp":
             sim_time = float(event.data.time)
             dt_ctrl = float(event.model.opt.timestep) * max(
                 1, int(self.policy_frame_skip)
@@ -773,14 +1018,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 or (sim_time - self._last_policy_ctrl_time) >= (dt_ctrl - 1e-9)
             )
             if need_ctrl:
-                obs = self._compute_obs_for_policy(event.model, event.data)
-                ctrl = export_policy.infer_compiled_policy_numpy(
-                    self._ensure_compiled_policy(), obs
-                )
+                if self.play_mode == "physics_workbench_qp":
+                    ctrl = self._compute_workbench_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                else:
+                    obs = self._compute_obs_for_policy(event.model, event.data)
+                    ctrl = export_policy.infer_compiled_policy_numpy(
+                        self._ensure_compiled_policy(), obs
+                    )
                 self._last_policy_ctrl = ctrl
                 self._last_policy_ctrl_time = sim_time
             assert self._last_policy_ctrl is not None
-            event.data.ctrl[:] = self._last_policy_ctrl
+            event.data.ctrl[:ANTHRO_NU] = self._last_policy_ctrl[:ANTHRO_NU]
 
     @messages.handler(priority=messages.Priority.USER)
     def on_step(self, event: messages.StepEvent) -> bool:

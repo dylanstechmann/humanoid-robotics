@@ -72,6 +72,7 @@ WORKBENCH_PROP_BUILDER_PATH = (
     REPO_ROOT / "tools" / "anthro" / "build_workbench_and_prop_assets.py"
 )
 COMPOSER_PATH = REPO_ROOT / "tools" / "anthro" / "compose_anthro_scene.py"
+WORKBENCH_QP_PATH = REPO_ROOT / "tools" / "anthro" / "workbench_reach_qp.py"
 TOTE_DIR = REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_tote"
 TOTE_XML_PATH = TOTE_DIR / "model.xml"
 TOTE_MESHES_DIR = TOTE_DIR / "meshes"
@@ -105,6 +106,7 @@ class AnthroAssetsStdlibTests(unittest.TestCase):
             AUDIT_DOC_PATH,
             WORKBENCH_BUILDER_PATH,
             COMPOSER_PATH,
+            WORKBENCH_QP_PATH,
             TOTE_XML_PATH,
             TOTE_TEXTURES_DIR / "tote_basecolor.png",
             TOTE_TEXTURES_DIR / "tote_roughness.png",
@@ -121,6 +123,7 @@ class AnthroAssetsStdlibTests(unittest.TestCase):
             AUDIT_DOC_PATH,
             WORKBENCH_BUILDER_PATH,
             COMPOSER_PATH,
+            WORKBENCH_QP_PATH,
             TOTE_XML_PATH,
             *obj_files,
             Path(__file__).resolve(),
@@ -603,6 +606,252 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
                 0.0,
                 places=4,
             )
+            # Tote orientation aligns with workbench_table so handles run left-to-right along X.
+            np.testing.assert_allclose(
+                d.body("tote_calibration_tote").xquat,
+                d.body("workbench_workbench_table").xquat,
+                atol=1e-6,
+                rtol=0.0,
+            )
+            lh = d.site("tote_left_handle_site").xpos
+            rh = d.site("tote_right_handle_site").xpos
+            self.assertAlmostEqual(float(lh[1]), float(rh[1]), places=5)
+            self.assertAlmostEqual(abs(float(rh[0] - lh[0])), 0.248, places=3)
+
+    def test_dynamic_props_with_pelvis_weld_and_stand_keyframe(self) -> None:
+        spec = build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        m = spec.compile()
+        d = mujoco.MjData(m)
+        self.assertEqual(m.nq, 143)
+        self.assertEqual(m.nv, 140)
+        self.assertEqual(m.nu, 416)
+        self.assertEqual(m.neq, 52)
+        self.assertGreaterEqual(m.nkey, 1)
+
+        mujoco.mj_resetDataKeyframe(m, d, 0)
+        mujoco.mj_forward(m, d)
+        self.assertAlmostEqual(float(d.body("pelvis").xpos[2]), 0.9455, delta=0.002)
+        self.assertAlmostEqual(float(d.body("tote_calibration_tote").xpos[2]), WORKBENCH_SURFACE_Z, places=4)
+        self.assertAlmostEqual(float(d.body("prop_calibration_vial").xpos[2]), WORKBENCH_SURFACE_Z, places=4)
+        np.testing.assert_allclose(
+            d.body("tote_calibration_tote").xquat,
+            d.body("workbench_workbench_table").xquat,
+            atol=1e-6,
+            rtol=0.0,
+        )
+
+        d.ctrl[:] = 0.05
+        for _ in range(50):
+            mujoco.mj_step(m, d)
+        self.assertTrue(np.all(np.isfinite(d.qpos)))
+        self.assertTrue(np.all(np.isfinite(d.qvel)))
+        self.assertAlmostEqual(float(d.body("prop_calibration_vial").xpos[2]), WORKBENCH_SURFACE_Z, delta=0.005)
+        self.assertAlmostEqual(float(d.body("tote_calibration_tote").xpos[2]), WORKBENCH_SURFACE_Z, delta=0.005)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_xml = Path(tmpdir) / "dyn_workbench.xml"
+            written = write_composed_xml(
+                out_xml,
+                lod="lod1",
+                covering="none",
+                include_workbench=True,
+                include_tote=True,
+                include_prop=True,
+                dynamic_props=True,
+                pelvis_weld_stand=True,
+            )
+            loaded_m = mujoco.MjModel.from_xml_path(str(written))
+            self.assertEqual(loaded_m.nq, 143)
+            self.assertEqual(loaded_m.nv, 140)
+
+    def test_workbench_reach_ik_71dof_fista_qp_and_exploratory_harness(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        topo = wqp.build_coupling_topology()
+        self.assertEqual(topo.n_ind, 71)
+        self.assertEqual(len(topo.couplings), 51)
+
+        reach = wqp.run_workbench_reach_benchmark(steps=260, frame_skip=5)
+        self.assertTrue(reach["simulation_only"])
+        self.assertFalse(reach["physical_operation_authorized"])
+        self.assertFalse(reach["manufacturing_release"])
+        self.assertTrue(reach["nan_free"])
+        self.assertLess(reach["ik_target_error_mm"], 1.0)
+        self.assertLess(reach["ik_coupling_residual_rad"], 1e-12)
+        self.assertEqual(reach["ik_tabletop_penetrations"], 0)
+        self.assertEqual(reach["tabletop_penetrations"], 0)
+        self.assertLessEqual(reach["closed_loop_wrist_error_mm"], 10.0)
+        self.assertGreater(reach["min_hand_clearance_mm"], 0.0)
+        self.assertTrue(reach["vial_upright"])
+        self.assertEqual(reach["hand_vial_contact_samples"], 0)
+        self.assertLess(reach["vial_displacement_mm"], 1.0)
+        self.assertTrue(reach["tote_upright"])
+        self.assertEqual(reach["hand_tote_contact_samples"], 0)
+
+        # Right-hand reach toward aligned calibration_tote handle and short-step clearance.
+        reach_r = wqp.run_workbench_reach_benchmark(
+            steps=300, frame_skip=5, hand_side="r"
+        )
+        self.assertTrue(reach_r["nan_free"])
+        self.assertLess(reach_r["ik_target_error_mm"], 1.0)
+        self.assertEqual(reach_r["tabletop_penetrations"], 0)
+        self.assertLessEqual(reach_r["closed_loop_wrist_error_mm"], 10.0)
+        self.assertGreater(reach_r["min_hand_clearance_mm"], 0.0)
+        self.assertTrue(reach_r["vial_upright"])
+        self.assertEqual(reach_r["hand_vial_contact_samples"], 0)
+        self.assertTrue(reach_r["tote_upright"])
+        self.assertEqual(reach_r["hand_tote_contact_samples"], 0)
+        self.assertLess(reach_r["tote_displacement_mm"], 1.0)
+
+        reach_short = wqp.run_workbench_reach_benchmark(
+            steps=100, frame_skip=5, hand_side="l", min_ramp_s=0.5
+        )
+        self.assertTrue(reach_short["nan_free"])
+        self.assertEqual(reach_short["tabletop_penetrations"], 0)
+        self.assertGreater(reach_short["min_hand_clearance_mm"], 0.0)
+        self.assertTrue(reach_short["vial_upright"])
+        self.assertEqual(reach_short["hand_vial_contact_samples"], 0)
+        self.assertLess(reach_short["vial_displacement_mm"], 1.0)
+
+        # Bimanual coupling-aware IK reaches both vial and tote handle with 0 penetrations.
+        bi_spec = build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        bi_m = bi_spec.compile()
+        bi_d = mujoco.MjData(bi_m)
+        mujoco.mj_resetDataKeyframe(bi_m, bi_d, 0)
+        mujoco.mj_forward(bi_m, bi_d)
+        q_stand_bi = bi_d.qpos[: wqp.ANTHRO_NQ].copy()
+        bi_ik = wqp.solve_coupling_aware_ik(
+            bi_m,
+            topo,
+            {
+                "lunate_l": bi_d.site("prop_cap_top_site").xpos + np.array([0.0, 0.08, 0.11]),
+                "lunate_r": bi_d.site("tote_left_handle_site").xpos + np.array([0.0, 0.08, 0.11]),
+            },
+            tabletop_z=WORKBENCH_SURFACE_Z,
+            clearance_margin_m=0.045,
+        )
+        self.assertTrue(bi_ik["converged"])
+        self.assertLess(bi_ik["max_target_error_mm"], 1.0)
+        self.assertLess(bi_ik["coupling_residual_rad"], 1e-12)
+        self.assertEqual(bi_ik["tabletop_penetrations"], 0)
+
+        # Lifted transit waypoint and Bezier interpolation preserve couplings,
+        # endpoints, retraction lift symmetry, and full dynamic-props qpos slicing.
+        q_via_bi = wqp.build_lifted_transit_waypoint(topo, q_stand_bi, bi_ik["qpos"])
+        q_via_retract = wqp.build_lifted_transit_waypoint(topo, bi_ik["qpos"], q_stand_bi)
+        self.assertLess(topo.max_coupling_residual(q_via_bi), 1e-12)
+        self.assertLess(topo.max_coupling_residual(q_via_retract), 1e-12)
+        for lift_jnt in ("shoulder_elv_l", "shoulder_elv_r", "elbow_flexion_l", "elbow_flexion_r"):
+            qa = int(topo.ind_qposadr[topo.name_to_ind[lift_jnt]])
+            mid_val = 0.5 * (float(q_stand_bi[qa]) + float(bi_ik["qpos"][qa]))
+            self.assertGreaterEqual(float(q_via_bi[qa]), mid_val - 1e-12, lift_jnt)
+            self.assertGreaterEqual(float(q_via_retract[qa]), mid_val - 1e-12, lift_jnt)
+            self.assertAlmostEqual(float(q_via_bi[qa]), float(q_via_retract[qa]), places=12)
+        q0_check, qd0_check = wqp.interpolate_coupled_transit_pose_and_vel(
+            topo, q_stand_bi, q_via_bi, bi_ik["qpos"], 0.0, 0.0
+        )
+        qmid_check, _ = wqp.interpolate_coupled_transit_pose_and_vel(
+            topo, q_stand_bi, q_via_bi, bi_ik["qpos"], 0.5, 1.0
+        )
+        q1_check, qd1_check = wqp.interpolate_coupled_transit_pose_and_vel(
+            topo, q_stand_bi, q_via_bi, bi_ik["qpos"], 1.0, 0.0
+        )
+        self.assertLess(topo.max_coupling_residual(qmid_check), 1e-12)
+        np.testing.assert_allclose(q0_check, topo.apply_couplings(q_stand_bi), atol=1e-12)
+        np.testing.assert_allclose(q1_check, topo.apply_couplings(bi_ik["qpos"]), atol=1e-12)
+        np.testing.assert_allclose(qd0_check, 0.0, atol=1e-12)
+        np.testing.assert_allclose(qd1_check, 0.0, atol=1e-12)
+        # Full 143-DOF dynamic_props qpos slices cleanly without broadcast errors.
+        q_dyn_tr, qd_dyn_tr = wqp.interpolate_coupled_transit_pose_and_vel(
+            topo, bi_d.qpos, q_via_bi, bi_ik["qpos"], 0.5, 1.0
+        )
+        q_dyn_lin, qd_dyn_lin = wqp.interpolate_coupled_pose_and_vel(
+            topo, bi_d.qpos, bi_ik["qpos"], 0.5, 1.0
+        )
+        self.assertEqual(q_dyn_tr.shape, (wqp.ANTHRO_NQ,))
+        self.assertEqual(qd_dyn_tr.shape, (wqp.ANTHRO_NV,))
+        self.assertEqual(q_dyn_lin.shape, (wqp.ANTHRO_NQ,))
+        self.assertEqual(qd_dyn_lin.shape, (wqp.ANTHRO_NV,))
+        self.assertLess(topo.max_coupling_residual(q_dyn_tr), 1e-12)
+        self.assertLess(topo.max_coupling_residual(q_dyn_lin), 1e-12)
+        with self.assertRaises(ValueError):
+            wqp.build_lifted_transit_waypoint(topo, q_stand_bi, bi_ik["qpos"], lift_lead=1.5)
+        with self.assertRaises(ValueError):
+            wqp.build_lifted_transit_waypoint(topo, q_stand_bi, bi_ik["qpos"], trunk_lag=-0.1)
+        with self.assertRaises(ValueError):
+            wqp.run_workbench_manipulation_harness(hover_steps=0)
+
+        # Tabletop footprint check accounts for geom XY half-extents near table edge.
+        edge_geoms = wqp.collect_hand_collision_geoms(bi_m, ("distph4_l",))
+        self.assertGreater(len(edge_geoms), 0)
+        edge_gid = edge_geoms[0][0]
+        edge_pos = bi_d.geom_xpos[edge_gid].copy()
+        _, edge_dy, _ = wqp._geom_world_half_extents(bi_m, bi_d, edge_gid)
+        self.assertGreater(edge_dy, 0.0)
+        edge_clr = wqp.compute_hand_tabletop_clearance(
+            bi_m,
+            bi_d,
+            tabletop_z=WORKBENCH_SURFACE_Z,
+            hand_geoms=edge_geoms,
+            only_over_table=True,
+            table_x_bounds=(float(edge_pos[0]) - 0.5, float(edge_pos[0]) + 0.5),
+            table_y_bounds=(
+                float(edge_pos[1]) - 0.5,
+                float(edge_pos[1]) - 0.5 * edge_dy,
+            ),
+        )
+        self.assertEqual(edge_clr["evaluated_geom_count"], 1)
+
+        # Verify contact counter detects genuine hand-vial overlap (non-vacuous 0-contact gate).
+        bi_d.qpos[: wqp.ANTHRO_NQ] = bi_ik["qpos"]
+        mujoco.mj_forward(bi_m, bi_d)
+        all_hand_ids = {
+            int(bi_m.body(b).id)
+            for b in (wqp.HAND_COLLISION_BODIES_L + wqp.HAND_COLLISION_BODIES_R)
+        }
+        vial_ids = {int(bi_m.body("prop_calibration_vial").id)}
+        self.assertGreater(
+            wqp._count_body_contacts(bi_m, bi_d, all_hand_ids, vial_ids), 0
+        )
+
+        harness = wqp.run_workbench_manipulation_harness(
+            hover_steps=60, pregrasp_steps=70, pinch_steps=60, frame_skip=5
+        )
+        self.assertTrue(harness["simulation_only"])
+        self.assertFalse(harness["physical_operation_authorized"])
+        self.assertFalse(harness["manufacturing_release"])
+        self.assertTrue(harness["nan_free"])
+        self.assertTrue(harness["vial_upright"])
+        self.assertEqual(len(harness["phases"]), 3)
+        self.assertEqual(harness["phases"][0]["phase"], "hover")
+        self.assertTrue(harness["phases"][0]["vial_upright"])
+        self.assertEqual(harness["phases"][0]["hand_vial_contact_samples"], 0)
+        self.assertLess(harness["phases"][0]["vial_displacement_mm"], 1.0)
+        self.assertEqual(
+            sum(p["hand_vial_contact_samples"] for p in harness["phases"]),
+            harness["total_hand_vial_contact_samples"],
+        )
+        for phase in harness["phases"]:
+            self.assertLess(phase["ik_target_error_mm"], 1.0, phase["phase"])
+            self.assertLess(phase["ik_coupling_residual_rad"], 1e-12, phase["phase"])
+            self.assertEqual(phase["ik_tabletop_penetrations"], 0, phase["phase"])
+            self.assertEqual(phase["tabletop_penetrations"], 0, phase["phase"])
 
 
 if __name__ == "__main__":

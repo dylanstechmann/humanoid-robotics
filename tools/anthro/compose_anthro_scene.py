@@ -691,11 +691,12 @@ def _add_pelvis_weld_stand(
     base_model = spec.compile()
     base_data = mujoco.MjData(base_model)
     q_stand = _build_standing_qpos_from_manifest(rig_manifest)
-    if base_model.nq != len(q_stand):
+    anthro_nq = len(q_stand)
+    if base_model.nq < anthro_nq:
         raise ValueError(
-            f"Cannot weld pelvis: model nq={base_model.nq} != standing qpos len {len(q_stand)}"
+            f"Cannot weld pelvis: model nq={base_model.nq} < standing qpos len {anthro_nq}"
         )
-    base_data.qpos[:] = q_stand
+    base_data.qpos[:anthro_nq] = q_stand
     mujoco.mj_fwdPosition(base_model, base_data)
     pelvis_pos = base_data.body("pelvis").xpos.copy()
     pelvis_quat = base_data.body("pelvis").xquat.copy()
@@ -719,11 +720,17 @@ def _add_stand_neutral_keyframe(
     rig_manifest: dict[str, Any],
     *,
     strip_freejoint: bool,
+    extra_prop_qpos: tuple[float, ...] | list[float] = (),
+    extra_prop_nv: int = 0,
 ) -> None:
     """Add a grounded ``stand_neutral`` keyframe matching ``build_standing_qpos``."""
     q_stand = _build_standing_qpos_from_manifest(rig_manifest)
-    qpos_key = q_stand[7:].tolist() if strip_freejoint else q_stand.tolist()
-    nv = int(rig_manifest["model_summary"]["nv"]) - (6 if strip_freejoint else 0)
+    qpos_key = (q_stand[7:].tolist() if strip_freejoint else q_stand.tolist()) + [
+        float(v) for v in extra_prop_qpos
+    ]
+    nv = int(rig_manifest["model_summary"]["nv"]) - (6 if strip_freejoint else 0) + int(
+        extra_prop_nv
+    )
     nu = int(rig_manifest["model_summary"]["nu"])
     spec.add_key(
         name="stand_neutral",
@@ -778,6 +785,7 @@ def build_anthro_visual_spec(
     workbench_pos: tuple[float, float, float] = DEFAULT_WORKBENCH_POS,
     include_prop: bool = False,
     prop_pos: tuple[float, float, float] | None = None,
+    dynamic_props: bool = False,
     pelvis_weld_stand: bool = False,
     strip_freejoint: bool = False,
     include_floor: bool = True,
@@ -835,6 +843,9 @@ def build_anthro_visual_spec(
         prop_pos=prop_pos,
     )
 
+    extra_prop_qpos: list[float] = []
+    extra_prop_nv = 0
+
     if include_workbench:
         if not DEFAULT_WORKBENCH_XML.is_file():
             raise FileNotFoundError(
@@ -852,10 +863,23 @@ def build_anthro_visual_spec(
         if not DEFAULT_TOTE_XML.is_file():
             raise FileNotFoundError(f"Missing calibration_tote XML: {DEFAULT_TOTE_XML}")
         tote_spec = mujoco.MjSpec.from_file(str(DEFAULT_TOTE_XML))
+        tote_quat = list(DEFAULT_WORKBENCH_QUAT) if include_workbench else [1.0, 0.0, 0.0, 0.0]
+        if dynamic_props:
+            tote_root = tote_spec.worldbody.first_body()
+            tote_root.add_freejoint(name="freejoint")
+            extra_prop_qpos.extend(
+                [
+                    resolved_tote_pos[0],
+                    resolved_tote_pos[1],
+                    resolved_tote_pos[2],
+                    *tote_quat,
+                ]
+            )
+            extra_prop_nv += 6
         mount_frame = spec.worldbody.add_frame(
             name="tote_mount",
             pos=[resolved_tote_pos[0], resolved_tote_pos[1], resolved_tote_pos[2]],
-            quat=[1.0, 0.0, 0.0, 0.0],
+            quat=tote_quat,
         )
         spec.attach(tote_spec, frame=mount_frame, prefix="tote_")
 
@@ -863,10 +887,23 @@ def build_anthro_visual_spec(
         if not DEFAULT_PROP_XML.is_file():
             raise FileNotFoundError(f"Missing calibration_vial XML: {DEFAULT_PROP_XML}")
         prop_spec = mujoco.MjSpec.from_file(str(DEFAULT_PROP_XML))
+        prop_quat = [1.0, 0.0, 0.0, 0.0]
+        if dynamic_props:
+            prop_root = prop_spec.worldbody.first_body()
+            prop_root.add_freejoint(name="freejoint")
+            extra_prop_qpos.extend(
+                [
+                    resolved_prop_pos[0],
+                    resolved_prop_pos[1],
+                    resolved_prop_pos[2],
+                    *prop_quat,
+                ]
+            )
+            extra_prop_nv += 6
         prop_frame = spec.worldbody.add_frame(
             name="prop_mount",
             pos=[resolved_prop_pos[0], resolved_prop_pos[1], resolved_prop_pos[2]],
-            quat=[1.0, 0.0, 0.0, 0.0],
+            quat=prop_quat,
         )
         spec.attach(prop_spec, frame=prop_frame, prefix="prop_")
 
@@ -874,7 +911,13 @@ def build_anthro_visual_spec(
         _add_pelvis_weld_stand(spec, rig_manifest)
 
     if add_stand_keyframe:
-        _add_stand_neutral_keyframe(spec, rig_manifest, strip_freejoint=strip_freejoint)
+        _add_stand_neutral_keyframe(
+            spec,
+            rig_manifest,
+            strip_freejoint=strip_freejoint,
+            extra_prop_qpos=extra_prop_qpos,
+            extra_prop_nv=extra_prop_nv,
+        )
 
     return spec
 
@@ -1008,6 +1051,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar=("X", "Y", "Z"),
     )
+    parser.add_argument("--dynamic-props", action="store_true")
     parser.add_argument("--pelvis-weld-stand", action="store_true")
     parser.add_argument("--strip-freejoint", action="store_true")
     parser.add_argument("--no-floor", action="store_true")
@@ -1028,6 +1072,7 @@ def main(argv: list[str] | None = None) -> int:
         tote_pos=tuple(args.tote_pos) if args.tote_pos is not None else None,
         include_prop=args.include_prop,
         prop_pos=tuple(args.prop_pos) if args.prop_pos is not None else None,
+        dynamic_props=args.dynamic_props,
         pelvis_weld_stand=args.pelvis_weld_stand,
         strip_freejoint=args.strip_freejoint,
         include_floor=not args.no_floor,

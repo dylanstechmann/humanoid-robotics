@@ -43,8 +43,12 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
     include_tote: bool = True
     include_workbench: bool = False
     include_prop: bool = False
+    pelvis_weld_stand: bool = False
+    dynamic_props: bool = False
     play_mode_idx: int = 0
     policy_idx: int = 0
+    muscle_group_idx: int = 0
+    muscle_search: str = ""
     window_open: bool = True
     max_trace_samples: int = 240
     state: user_messages.PlaybackStateSnapshot = user_messages.PlaybackStateSnapshot()
@@ -85,7 +89,12 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
     def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
         xs, coms, rfs, lfs = self._ensure_trace_buffers()
         mode = snapshot.play_mode
-        is_physics = mode in ("physics_tonic", "physics_smoke_untrained", "physics_policy")
+        is_physics = mode in (
+            "physics_tonic",
+            "physics_smoke_untrained",
+            "physics_policy",
+            "physics_workbench_qp",
+        )
         if mode != self._trace_mode:
             self._clear_traces()
             self._trace_mode = mode
@@ -138,6 +147,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         self.include_tote = bool(snapshot.include_tote)
         self.include_workbench = bool(getattr(snapshot, "include_workbench", False))
         self.include_prop = bool(getattr(snapshot, "include_prop", False))
+        self.pelvis_weld_stand = bool(getattr(snapshot, "pelvis_weld_stand", False))
+        self.dynamic_props = bool(getattr(snapshot, "dynamic_props", False))
         self.phase = float(snapshot.phase)
 
         policies = getattr(
@@ -239,6 +250,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             play_mode=user_messages.PLAY_MODES[new_mode_idx]
                         )
                     )
+                imgui.SetItemTooltip(
+                    "Select kinematic replay, physics policy,\n"
+                    "or 71-DOF FISTA QP workbench reach.\n"
+                    "Enable Pelvis Weld Stand for QP reach."
+                )
 
                 imgui.TableNextRow()
                 imgui.TableNextColumn()
@@ -389,6 +405,34 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "##include_prop", self.include_prop
                 )
 
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Pelvis Weld Stand:")
+                imgui.TableNextColumn()
+                weld_changed, new_weld = imgui.Checkbox(
+                    "##pelvis_weld_stand", self.pelvis_weld_stand
+                )
+                imgui.SetItemTooltip(
+                    "Weld pelvis to standing height for\n"
+                    "upper-body / workbench QP inspection\n"
+                    "without balance collapse."
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Dynamic Props:")
+                imgui.TableNextColumn()
+                dyn_changed, new_dyn = imgui.Checkbox(
+                    "##dynamic_props", self.dynamic_props
+                )
+                imgui.SetItemTooltip(
+                    "Attach 6-DOF freejoints to Tote and\n"
+                    "Vial props while keeping Anthro-01\n"
+                    "policy OBS_DIM=1515 invariant."
+                )
+
                 if (
                     cov_changed
                     or hair_changed
@@ -396,6 +440,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     or wb_changed
                     or tote_changed
                     or prop_changed
+                    or weld_changed
+                    or dyn_changed
                 ):
                     self.covering_idx = new_cov_idx
                     self.hair_idx = new_hair_idx
@@ -403,12 +449,16 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     self.include_workbench = bool(new_wb)
                     self.include_tote = bool(new_tote)
                     self.include_prop = bool(new_prop)
+                    self.pelvis_weld_stand = bool(new_weld)
+                    self.dynamic_props = bool(new_dyn)
                     self.viewer.send_to_sim(
                         user_messages.SetSceneOptionsEvent(
                             covering=user_messages.COVERING_MODES[self.covering_idx],
                             include_tote=self.include_tote,
                             include_workbench=self.include_workbench,
                             include_prop=self.include_prop,
+                            pelvis_weld_stand=self.pelvis_weld_stand,
+                            dynamic_props=self.dynamic_props,
                             hair_pigment=user_messages.HAIR_PIGMENTS[self.hair_idx],
                             iris_pigment=user_messages.IRIS_PIGMENTS[self.iris_idx],
                         )
@@ -449,14 +499,22 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 imgui.TableSetupColumn(
                     "Value", int(imgui.TableColumnFlags.WidthStretch), 1.0
                 )
-                for label, val in (
+                telemetry_rows = [
                     ("COM Height (z)", f"{s.com_z:.4f} m"),
                     ("Right Foot Force", f"{s.r_foot_force_n:.2f} N"),
                     ("Left Foot Force", f"{s.l_foot_force_n:.2f} N"),
                     ("Peak Muscle Act", f"{s.peak_act:.4f}"),
                     ("Sim Time", f"{s.sim_time:.4f} s"),
                     ("Policy Quality", policy_quality),
-                ):
+                ]
+                if s.play_mode == "physics_workbench_qp":
+                    telemetry_rows.append(
+                        (
+                            "QP Wrist Error",
+                            f"{float(getattr(s, 'qp_wrist_error_mm', 0.0)):.2f} mm",
+                        )
+                    )
+                for label, val in telemetry_rows:
                     imgui.TableNextRow()
                     imgui.TableNextColumn()
                     imgui.TextUnformatted(label)
@@ -476,6 +534,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_tonic",
             "physics_smoke_untrained",
             "physics_policy",
+            "physics_workbench_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
@@ -501,9 +560,71 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             finally:
                 implot.EndPlot()
 
-    def build_muscle_table_gui(self) -> None:
+    def _filtered_muscle_rows(self) -> list[tuple[str, float, float]]:
         rows = self.state.muscle_preview_rows
-        imgui.TextUnformatted(f"Actuators ({len(rows)})")
+        groups = getattr(user_messages, "MUSCLE_GROUPS", ("All", "Hand", "Arm", "Trunk", "Leg"))
+        if self.muscle_group_idx < 0 or self.muscle_group_idx >= len(groups):
+            self.muscle_group_idx = 0
+        group_name = groups[self.muscle_group_idx]
+        query = str(self.muscle_search).strip().lower()
+        classifier = getattr(user_messages, "classify_muscle_group", None)
+
+        filtered: list[tuple[str, float, float]] = []
+        for row in rows:
+            name = row[0]
+            if group_name != "All" and classifier is not None:
+                if classifier(name) != group_name:
+                    continue
+            if query and query not in name.lower():
+                continue
+            filtered.append(row)
+        return filtered
+
+    def build_muscle_table_gui(self) -> None:
+        total_rows = self.state.muscle_preview_rows
+        groups = list(
+            getattr(user_messages, "MUSCLE_GROUPS", ("All", "Hand", "Arm", "Trunk", "Leg"))
+        )
+        filter_flags = int(imgui.TableFlags.SizingStretchProp) | int(
+            imgui.TableFlags.NoPadOuterX
+        )
+        if imgui.BeginTable("##anthro_muscle_filter_bar", 2, filter_flags):
+            try:
+                imgui.TableSetupColumn(
+                    "FilterLabel", int(imgui.TableColumnFlags.WidthFixed)
+                )
+                imgui.TableSetupColumn(
+                    "FilterControl", int(imgui.TableColumnFlags.WidthStretch), 1.0
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Muscle Group:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                grp_changed, new_grp_idx = imgui.Combo(
+                    "##muscle_group_filter", self.muscle_group_idx, groups
+                )
+                if grp_changed and 0 <= new_grp_idx < len(groups):
+                    self.muscle_group_idx = new_grp_idx
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Search:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                srch_changed, new_srch = imgui.InputText(
+                    "##muscle_search", str(self.muscle_search)
+                )
+                if srch_changed:
+                    self.muscle_search = str(new_srch)
+            finally:
+                imgui.EndTable()
+
+        rows = self._filtered_muscle_rows()
+        imgui.TextUnformatted(f"Actuators ({len(rows)} / {len(total_rows)})")
         table_flags = (
             int(imgui.TableFlags.Borders)
             | int(imgui.TableFlags.RowBg)
