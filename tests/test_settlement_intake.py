@@ -17,7 +17,10 @@ if _SRC_DIR not in sys.path:
 
 from humanoid_robotics.cli import main as cli_main
 from humanoid_robotics.settlement_intake import (
+    FORBIDDEN_TRUE_FLAGS,
     MAX_CONTRIBUTION_BYTES,
+    RAW_SAVE_BLOCK_KEYS,
+    RAW_SAVE_TOP_KEYS,
     audit_settlement_run,
     validate_contribution_doc,
 )
@@ -144,7 +147,7 @@ class SettlementIntakeTests(unittest.TestCase):
                     validate_contribution_doc(doc)
 
             # Host path token
-            for host_tok in ("/work" + "space/foo", "/ho" + "me/user/bar", "/Us" + "ers/dev/x", "C:\\temp\\x"):
+            for host_tok in ("/work" + "space/foo", "/ho" + "me/user/bar", "/Us" + "ers/dev/x", "C" + ":\\temp\\x"):
                 doc = copy.deepcopy(self.example)
                 doc["notes"] = f"origin: {host_tok}"
                 with self.assertRaises(TaskContractError):
@@ -247,6 +250,84 @@ class SettlementIntakeTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 cli_main(["audit-settlement-run", str(root)])
             self.assertEqual(ctx.exception.code, 2)
+
+    def test_m13_full_union_parity_flags_raw_save_robots_controls_and_reserved_ids(self) -> None:
+        # Exact union counts matching living-settlement-sim/hub/worktrees.py + commit 27a5288.
+        self.assertEqual(len(FORBIDDEN_TRUE_FLAGS), 34)
+        self.assertEqual(len(RAW_SAVE_BLOCK_KEYS), 19)
+        self.assertEqual(RAW_SAVE_TOP_KEYS, RAW_SAVE_BLOCK_KEYS | {"robots"})
+
+        # Every single forbidden true flag must fail closed when nested as boolean True.
+        for flag in sorted(FORBIDDEN_TRUE_FLAGS):
+            doc = copy.deepcopy(self.example)
+            doc["metrics"]["nested_flags"] = {flag: True}
+            with self.assertRaises(TaskContractError, msg=f"flag {flag!r}=True should fail"):
+                validate_contribution_doc(doc)
+
+        # Every single raw-save block key must fail closed both top-level and nested.
+        for block_key in sorted(RAW_SAVE_BLOCK_KEYS):
+            top_doc = copy.deepcopy(self.example)
+            top_doc[block_key] = {}
+            with self.assertRaises(TaskContractError, msg=f"top-level {block_key!r} should fail"):
+                validate_contribution_doc(top_doc)
+
+            nested_doc = copy.deepcopy(self.example)
+            nested_doc["metrics"]["nested"] = {block_key: []}
+            with self.assertRaises(TaskContractError, msg=f"nested {block_key!r} should fail"):
+                validate_contribution_doc(nested_doc)
+
+        # Top-level "robots" (any type) and nested "robots" dict must fail closed.
+        top_robots = copy.deepcopy(self.example)
+        top_robots["robots"] = 3
+        with self.assertRaises(TaskContractError):
+            validate_contribution_doc(top_robots)
+
+        nested_robots_dict = copy.deepcopy(self.example)
+        nested_robots_dict["metrics"]["robots"] = {"anthro_1": {"hp": 100}}
+        with self.assertRaises(TaskContractError):
+            validate_contribution_doc(nested_robots_dict)
+
+        # Nested raw living-settlement-sim/save/* schema must fail closed.
+        nested_save_schema = copy.deepcopy(self.example)
+        nested_save_schema["metrics"]["embedded"] = {"schema": "living-settlement-sim/save/7"}
+        with self.assertRaises(TaskContractError):
+            validate_contribution_doc(nested_save_schema)
+
+        # Strict control-char rejection: newline allowed ONLY in $.notes.
+        for bad_val in ("bad\x07bell", "line1\nline2", "tab\there", "del\x7fchar", "cr\rchar"):
+            ctrl_doc = copy.deepcopy(self.example)
+            ctrl_doc["metrics"]["label"] = bad_val
+            with self.assertRaises(TaskContractError, msg=f"metrics value {bad_val!r} should fail"):
+                validate_contribution_doc(ctrl_doc)
+
+        key_nl_doc = copy.deepcopy(self.example)
+        key_nl_doc["metrics"]["bad\nkey"] = 1
+        with self.assertRaises(TaskContractError):
+            validate_contribution_doc(key_nl_doc)
+
+        non_str_key_doc = copy.deepcopy(self.example)
+        non_str_key_doc["metrics"][123] = "bad"
+        with self.assertRaises(TaskContractError):
+            validate_contribution_doc(non_str_key_doc)
+
+        # Reserved and prototype-pollution contribution_id stems must fail closed.
+        for bad_id in (
+            "schema",
+            "schema.contribution-v1",
+            "schema_v1",
+            "example_valid_contribution",
+            "readme",
+            "readme.md",
+            "constructor",
+            "CONSTRUCTOR",
+            "prototype",
+            "PROTOTYPE",
+            "__proto__",
+        ):
+            bad_doc = copy.deepcopy(self.example)
+            bad_doc["contribution_id"] = bad_id
+            with self.assertRaises(TaskContractError, msg=f"contribution_id={bad_id!r} should fail"):
+                validate_contribution_doc(bad_doc)
 
 
 if __name__ == "__main__":

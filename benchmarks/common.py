@@ -29,6 +29,7 @@ from humanoid_robotics.task import TaskContractError  # noqa: E402
 
 RESULT_SCHEMA = "humanoid-robotics/benchmark-result/1"
 SUITE_SCHEMA = "humanoid-robotics/benchmark-suite/1"
+MATRIX_SCHEMA = "humanoid-robotics/benchmark-matrix/1"
 
 FRAME_SKIP = 5
 DEFAULT_SEED = 42
