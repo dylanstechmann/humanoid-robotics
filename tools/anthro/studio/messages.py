@@ -54,7 +54,62 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_policy",
     "physics_workbench_qp",
     "physics_pick_place_qp",
+    "physics_vial_to_tote_qp",
 )
+
+WORKBENCH_PRESETS: tuple[str, ...] = (
+    "kinematic_stand",
+    "workbench_reach_qp",
+    "pick_place_tabletop",
+    "pick_place_vial_to_tote",
+)
+
+WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
+    "kinematic_stand": {
+        "label": "Kinematic Stand",
+        "include_workbench": False,
+        "include_tote": True,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "play_mode": "kinematic_play",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "workbench_reach_qp": {
+        "label": "Workbench Reach QP",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": True,
+        "pelvis_weld_stand": True,
+        "dynamic_props": True,
+        "play_mode": "physics_workbench_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "pick_place_tabletop": {
+        "label": "Tabletop Pick & Place",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": True,
+        "pelvis_weld_stand": True,
+        "dynamic_props": True,
+        "play_mode": "physics_pick_place_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "pick_place_vial_to_tote": {
+        "label": "Vial-Into-Tote QP",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": True,
+        "pelvis_weld_stand": True,
+        "dynamic_props": True,
+        "play_mode": "physics_vial_to_tote_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+}
 
 MUSCLE_GROUPS: tuple[str, ...] = (
     "All",
@@ -233,6 +288,9 @@ class PlaybackStateSnapshot(messages.Snapshot):
     muscle_preview_rows: tuple[tuple[str, float, float], ...] = ()
     pick_place_phase: str = ""
     pick_place_grasp_retained: bool = False
+    active_preset: str = ""
+    pick_place_wrist_local_slip_mm: float | None = None
+    pick_place_peak_wrist_local_slip_mm: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -292,3 +350,15 @@ class RefreshPoliciesEvent(messages.Event):
 @dataclasses.dataclass(frozen=True)
 class ResetPoseEvent(messages.Event):
     """UI -> Sim: reset phase, simulation state, and pose."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ApplyPresetEvent(messages.Event):
+    """UI -> Sim: apply a one-click workbench scene and play-mode preset."""
+
+    preset: str = "kinematic_stand"
+
+
+@dataclasses.dataclass(frozen=True)
+class ReplayPickPlaceEvent(messages.Event):
+    """UI -> Sim: reset and replay the active pick-and-place rollout from t = 0."""

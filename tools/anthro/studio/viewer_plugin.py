@@ -95,6 +95,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_policy",
             "physics_workbench_qp",
             "physics_pick_place_qp",
+            "physics_vial_to_tote_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
@@ -181,6 +182,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 return
             self.build_header_gui()
             imgui.Separator()
+            self.build_presets_gui()
+            imgui.Separator()
             self.build_controls_gui()
             imgui.Separator()
             self.build_telemetry_gui()
@@ -206,6 +209,58 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         imgui.SetItemTooltip(
             "Hot-reloaded files (workspace)\n"
             + "\n".join(f"  {name}" for name in EDITABLE_FILES)
+        )
+
+    def build_presets_gui(self) -> None:
+        active_preset = str(getattr(self.state, "active_preset", "") or "custom")
+        imgui.TextUnformatted(f"Workbench Presets (Active: {active_preset})")
+        preset_flags = int(imgui.TableFlags.SizingStretchSame) | int(
+            imgui.TableFlags.NoPadOuterX
+        )
+        preset_buttons = (
+            (
+                "kinematic_stand",
+                "Kinematic Stand###PresetKinematicStandBtn",
+                "Standing kinematic clip with tote.\nNo workbench or pelvis weld.",
+            ),
+            (
+                "workbench_reach_qp",
+                "Workbench Reach QP###PresetWorkbenchReachBtn",
+                "One-click workbench + dynamic props\n+ pelvis weld + 71-DOF QP reach.",
+            ),
+            (
+                "pick_place_tabletop",
+                "Tabletop Pick & Place###PresetPickPlaceTabletopBtn",
+                "One-click dynamic tabletop vial\npick-and-place rollout (M14/M15).",
+            ),
+            (
+                "pick_place_vial_to_tote",
+                "Vial-Into-Tote QP###PresetVialToToteBtn",
+                "One-click dynamic vial-into-tote\ninsertion rollout over tote rim.",
+            ),
+        )
+        if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
+            try:
+                for idx, (preset_key, label, tooltip) in enumerate(preset_buttons):
+                    if idx % 2 == 0:
+                        imgui.TableNextRow()
+                    imgui.TableNextColumn()
+                    if imgui.Button(label, imgui.Vec2(-1.0, 0.0)):
+                        self._clear_traces()
+                        self.viewer.send_to_sim(
+                            user_messages.ApplyPresetEvent(preset=preset_key)
+                        )
+                    imgui.SetItemTooltip(tooltip)
+            finally:
+                imgui.EndTable()
+
+        if imgui.Button(
+            "Replay Pick/Place###ReplayPickPlaceBtn", imgui.Vec2(-1.0, 0.0)
+        ):
+            self._clear_traces()
+            self.viewer.send_to_sim(user_messages.ReplayPickPlaceEvent())
+        imgui.SetItemTooltip(
+            "Reset to t = 0 and replay the active\npick-and-place mode from hover."
         )
 
     def build_controls_gui(self) -> None:
@@ -508,14 +563,21 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     ("Sim Time", f"{s.sim_time:.4f} s"),
                     ("Policy Quality", policy_quality),
                 ]
-                if s.play_mode in ("physics_workbench_qp", "physics_pick_place_qp"):
+                if s.play_mode in (
+                    "physics_workbench_qp",
+                    "physics_pick_place_qp",
+                    "physics_vial_to_tote_qp",
+                ):
                     telemetry_rows.append(
                         (
                             "QP Wrist Error",
                             f"{float(getattr(s, 'qp_wrist_error_mm', 0.0)):.2f} mm",
                         )
                     )
-                if s.play_mode == "physics_pick_place_qp":
+                if s.play_mode in (
+                    "physics_pick_place_qp",
+                    "physics_vial_to_tote_qp",
+                ):
                     telemetry_rows.append(
                         (
                             "Pick/Place Phase",
@@ -528,6 +590,24 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             "yes"
                             if bool(getattr(s, "pick_place_grasp_retained", False))
                             else "no",
+                        )
+                    )
+                    live_slip = getattr(s, "pick_place_wrist_local_slip_mm", None)
+                    peak_slip = getattr(s, "pick_place_peak_wrist_local_slip_mm", None)
+                    telemetry_rows.append(
+                        (
+                            "Wrist-Local Slip",
+                            f"{float(live_slip):.2f} mm"
+                            if live_slip is not None
+                            else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Peak Wrist Slip",
+                            f"{float(peak_slip):.2f} mm"
+                            if peak_slip is not None
+                            else "-",
                         )
                     )
                 for label, val in telemetry_rows:
@@ -552,6 +632,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_policy",
             "physics_workbench_qp",
             "physics_pick_place_qp",
+            "physics_vial_to_tote_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)

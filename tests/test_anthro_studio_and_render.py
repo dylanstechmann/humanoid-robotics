@@ -217,6 +217,51 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
         ):
             self.assertIn(token, readme_src)
 
+    def test_m15_studio_preset_and_vial_to_tote_tokens(self) -> None:
+        msg_src = MESSAGES_PATH.read_text(encoding="utf-8")
+        for token in (
+            "physics_vial_to_tote_qp",
+            "WORKBENCH_PRESETS",
+            "WORKBENCH_PRESET_SPECS",
+            "class ApplyPresetEvent",
+            "class ReplayPickPlaceEvent",
+            "active_preset",
+            "pick_place_wrist_local_slip_mm",
+            "pick_place_peak_wrist_local_slip_mm",
+        ):
+            self.assertIn(token, msg_src, f"messages.py missing {token}")
+
+        sim_src = SIM_PLUGIN_PATH.read_text(encoding="utf-8")
+        for token in (
+            "user_messages.ApplyPresetEvent",
+            "user_messages.ReplayPickPlaceEvent",
+            "physics_vial_to_tote_qp",
+            "for_vial_to_tote",
+        ):
+            self.assertIn(token, sim_src, f"sim_plugin.py missing {token}")
+
+        viewer_src = VIEWER_PLUGIN_PATH.read_text(encoding="utf-8")
+        for token in (
+            "def build_presets_gui",
+            "PresetKinematicStandBtn",
+            "PresetWorkbenchReachBtn",
+            "PresetPickPlaceTabletopBtn",
+            "PresetVialToToteBtn",
+            "ReplayPickPlaceBtn",
+            "Wrist-Local Slip",
+            "Peak Wrist Slip",
+        ):
+            self.assertIn(token, viewer_src, f"viewer_plugin.py missing {token}")
+
+        readme_src = STUDIO_README_PATH.read_text(encoding="utf-8")
+        for token in (
+            "ApplyPresetEvent",
+            "ReplayPickPlaceEvent",
+            "physics_vial_to_tote_qp",
+            "pick_place_vial_to_tote",
+        ):
+            self.assertIn(token, readme_src, f"studio README missing {token}")
+
     def test_render_script_pep723_and_default_out_dir(self) -> None:
         deps = _extract_pep723_deps(RENDER_SCRIPT_PATH)
         self.assertIn("mujoco==4.1.0", deps)
@@ -1884,6 +1929,272 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         )
         ui = studio_headless_ui.HeadlessUi(
             "AnthroViewerM14", studio_web_viewer._find_assets_dir()
+        )
+        try:
+            ctx = ui.get_context()
+            imgui.SetCurrentContext(ctx)
+            studio_ux.set_imgui_context(ctx)
+            studio_ux.set_implot_context(ui.get_implot_context())
+            studio_implot.set_imgui_context(ctx)
+            studio_implot.set_implot_context(ui.get_implot_context())
+            imgui.NewFrame()
+            viewer_inst.build_gui()
+            imgui.EndFrame()
+        finally:
+            ui.close()
+
+    def test_m15_studio_one_click_presets_replay_slip_and_vial_to_tote_mode(self) -> None:
+        from rl import export_policy
+        from tools.anthro import compose_anthro_scene
+
+        imgui = studio_app_plugins.imgui
+        msg_mod, sim_mod, viewer_mod = self._load_studio_modules()
+        self.assertIn("physics_vial_to_tote_qp", msg_mod.PLAY_MODES)
+        self.assertEqual(
+            msg_mod.WORKBENCH_PRESETS,
+            (
+                "kinematic_stand",
+                "workbench_reach_qp",
+                "pick_place_tabletop",
+                "pick_place_vial_to_tote",
+            ),
+        )
+
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.sent_snapshots: list[object] = []
+                self.reloaded = 0
+                self.model = m
+                self.data = d
+
+            def send_to_viewer(self, msg: object) -> None:
+                self.sent_snapshots.append(msg)
+
+            def reload(self) -> None:
+                self.reloaded += 1
+
+        spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        model = spec.compile()
+        data = mujoco.MjData(model)
+
+        # 1. One-click ApplyPresetEvent applies all 5 scene toggles + play mode +
+        #    stand_neutral clip reset in exactly ONE scene reload.
+        plugin_inst = sim_mod.AnthroSimPlugin()
+        plugin_inst.kinematic_step_sleep_s = 0.0
+        plugin_inst.clip = "walk"
+        plugin_inst.phase = 0.4
+        plugin_inst.hand_posture = "pinch"
+        dummy_handle = _DummyHandle(model, data)
+        plugin_inst.handle = dummy_handle
+        plugin_inst.on_apply_preset(
+            msg_mod.ApplyPresetEvent(preset="pick_place_tabletop")
+        )
+        self.assertEqual(dummy_handle.reloaded, 1)
+        self.assertTrue(plugin_inst.include_workbench)
+        self.assertTrue(plugin_inst.include_tote)
+        self.assertTrue(plugin_inst.include_prop)
+        self.assertTrue(plugin_inst.pelvis_weld_stand)
+        self.assertTrue(plugin_inst.dynamic_props)
+        self.assertEqual(plugin_inst.play_mode, "physics_pick_place_qp")
+        self.assertEqual(plugin_inst.clip, "stand_neutral")
+        self.assertEqual(plugin_inst.hand_posture, "open")
+        self.assertEqual(plugin_inst.phase, 0.0)
+
+        # Simulate reload completion via PostModelEvent.
+        plugin_inst.on_post_model(studio_messages.PostModelEvent(model=model, data=data))
+        self.assertEqual(
+            dummy_handle.sent_snapshots[-1].active_preset, "pick_place_tabletop"
+        )
+
+        # 2. Switching to pick_place_vial_to_tote uses identical 5 scene toggles ->
+        #    ZERO extra reloads, resets cleanly to t=0, and updates play_mode.
+        plugin_inst.on_apply_preset(
+            msg_mod.ApplyPresetEvent(preset="pick_place_vial_to_tote")
+        )
+        self.assertEqual(dummy_handle.reloaded, 1)
+        self.assertEqual(plugin_inst.play_mode, "physics_vial_to_tote_qp")
+        self.assertEqual(float(data.time), 0.0)
+        self.assertEqual(
+            dummy_handle.sent_snapshots[-1].active_preset, "pick_place_vial_to_tote"
+        )
+
+        # 3. Step into lift (> 460 ctrl steps * 5 substeps = 2300) and verify live
+        #    grasp retention, wrist-local slip telemetry, and OBS_DIM=1515 invariance.
+        scrub_hover: dict[str, object] | None = None
+        for step_idx in range(2360):
+            plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            mujoco.mj_step(model, data)
+            plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+            if step_idx == 100:
+                scrub_hover = {
+                    "qpos": data.qpos.copy(),
+                    "qvel": data.qvel.copy(),
+                    "act": data.act.copy(),
+                    "time": float(data.time),
+                }
+
+        self.assertTrue(np.all(np.isfinite(data.qpos)))
+        self.assertTrue(np.all(np.isfinite(data.ctrl[:416])))
+        obs = plugin_inst._compute_obs_for_policy(model, data)
+        self.assertEqual(obs.shape, (export_policy.OBS_DIM,))
+        self.assertTrue(np.all(np.isfinite(obs)))
+
+        lift_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(lift_snap.play_mode, "physics_vial_to_tote_qp")
+        self.assertEqual(lift_snap.active_preset, "pick_place_vial_to_tote")
+        self.assertEqual(lift_snap.pick_place_phase, "lift")
+        self.assertTrue(lift_snap.pick_place_grasp_retained)
+        self.assertIsNotNone(lift_snap.pick_place_wrist_local_slip_mm)
+        self.assertIsNotNone(lift_snap.pick_place_peak_wrist_local_slip_mm)
+        self.assertGreaterEqual(float(lift_snap.pick_place_wrist_local_slip_mm), 0.0)
+        self.assertLess(float(lift_snap.pick_place_peak_wrist_local_slip_mm), 35.0)
+
+        # 4. Backward SimHistory scrub before lift anchor clears slip cleanly and
+        #    single-step remains safe & finite.
+        assert scrub_hover is not None
+        data.qpos[:] = scrub_hover["qpos"]
+        data.qvel[:] = scrub_hover["qvel"]
+        data.act[:] = scrub_hover["act"]
+        data.time = float(scrub_hover["time"])
+        mujoco.mj_forward(model, data)
+        plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-10))
+        plugin_inst.on_single_step(studio_messages.SingleStepEvent())
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        mujoco.mj_step(model, data)
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        scrub_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(scrub_snap.pick_place_phase, "hover")
+        self.assertIsNone(scrub_snap.pick_place_wrist_local_slip_mm)
+        self.assertIsNone(scrub_snap.pick_place_peak_wrist_local_slip_mm)
+
+        # 5. ReplayPickPlaceEvent unpauses, resets t=0, clears stepper/slip, and
+        #    replays cleanly from hover.
+        self.assertTrue(plugin_inst._paused)
+        plugin_inst.on_replay_pick_place(msg_mod.ReplayPickPlaceEvent())
+        self.assertFalse(plugin_inst._paused)
+        self.assertEqual(float(data.time), 0.0)
+        self.assertIsNone(plugin_inst._pp_stepper)
+        self.assertEqual(plugin_inst.play_mode, "physics_vial_to_tote_qp")
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        mujoco.mj_step(model, data)
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        self.assertEqual(dummy_handle.sent_snapshots[-1].pick_place_phase, "hover")
+
+        # 6. Fallback scene without workbench/tote/prop must step without KeyError.
+        bare_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=False,
+            include_tote=False,
+            include_prop=False,
+            dynamic_props=False,
+            pelvis_weld_stand=True,
+        )
+        bare_m = bare_spec.compile()
+        bare_d = mujoco.MjData(bare_m)
+        bare_plugin = sim_mod.AnthroSimPlugin()
+        bare_plugin.include_workbench = False
+        bare_plugin.include_tote = False
+        bare_plugin.include_prop = False
+        bare_plugin.pelvis_weld_stand = True
+        bare_plugin.handle = _DummyHandle(bare_m, bare_d)
+        bare_plugin.on_post_model(
+            studio_messages.PostModelEvent(model=bare_m, data=bare_d)
+        )
+        bare_plugin.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_vial_to_tote_qp")
+        )
+        for _ in range(10):
+            bare_plugin.on_pre_step(
+                studio_messages.PreStepEvent(model=bare_m, data=bare_d)
+            )
+            mujoco.mj_step(bare_m, bare_d)
+            bare_plugin.on_post_step(
+                studio_messages.PostStepEvent(model=bare_m, data=bare_d)
+            )
+        self.assertEqual(bare_plugin._pp_phase, "hover")
+        self.assertIsNone(bare_plugin._pp_wrist_local_slip_mm)
+
+        # 7. Real ViewerHandle + StepControl + SimHistory integration for ApplyPresetEvent
+        #    and ReplayPickPlaceEvent.
+        viewer_ep, sim_ep = studio_launch_thread.make_thread_endpoints()
+        sc = studio_step_control.StepControl()
+        sh = studio_sim_history.SimHistory()
+        live_anthro = sim_mod.AnthroSimPlugin()
+        live_anthro.kinematic_step_sleep_s = 0.0
+        live_handle = studio_viewer_handle.ViewerHandle(
+            sim_ep, sim_plugins=[live_anthro, sc, sh]
+        )
+        try:
+            live_handle.dispatch(studio_messages.LoadModelEvent(path=""))
+            live_handle.sync()
+            viewer_ep.send_to_sim(
+                msg_mod.ApplyPresetEvent(preset="pick_place_vial_to_tote")
+            )
+            for _ in range(12):
+                time.sleep(0.005)
+                live_handle.sync()
+            self.assertTrue(live_anthro.include_workbench)
+            self.assertTrue(live_anthro.pelvis_weld_stand)
+            self.assertTrue(live_anthro.dynamic_props)
+            self.assertEqual(live_anthro.play_mode, "physics_vial_to_tote_qp")
+            self.assertGreater(float(live_handle.data.time), 0.0)
+
+            t_before_replay = float(live_handle.data.time)
+            viewer_ep.send_to_sim(msg_mod.ReplayPickPlaceEvent())
+            live_handle.sync()
+            time.sleep(0.005)
+            live_handle.sync()
+            self.assertLess(float(live_handle.data.time), t_before_replay)
+        finally:
+            live_handle.close()
+            viewer_ep.close()
+
+        # 8. Headless Dear ImGui render pass in physics_vial_to_tote_qp mode with
+        #    preset grid, replay button, and live/peak slip rows.
+        class _DummyViewer:
+            def __init__(self) -> None:
+                self.sent_events: list[object] = []
+
+            def send_to_sim(self, event: object) -> None:
+                self.sent_events.append(event)
+
+        viewer_inst = viewer_mod.AnthroViewerPlugin()
+        viewer_inst.viewer = _DummyViewer()
+        viewer_inst.on_state_snapshot(
+            msg_mod.PlaybackStateSnapshot(
+                play_mode="physics_vial_to_tote_qp",
+                active_preset="pick_place_vial_to_tote",
+                include_workbench=True,
+                include_tote=True,
+                include_prop=True,
+                pelvis_weld_stand=True,
+                dynamic_props=True,
+                qp_wrist_error_mm=3.8,
+                pick_place_phase="transport",
+                pick_place_grasp_retained=True,
+                pick_place_wrist_local_slip_mm=29.4,
+                pick_place_peak_wrist_local_slip_mm=31.2,
+                com_z=0.94,
+                sim_time=7.5,
+                muscle_preview_rows=lift_snap.muscle_preview_rows,
+            )
+        )
+        self.assertEqual(
+            viewer_inst.play_mode_idx,
+            msg_mod.PLAY_MODES.index("physics_vial_to_tote_qp"),
+        )
+        ui = studio_headless_ui.HeadlessUi(
+            "AnthroViewerM15", studio_web_viewer._find_assets_dir()
         )
         try:
             ctx = ui.get_context()

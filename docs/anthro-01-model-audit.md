@@ -143,3 +143,74 @@ Every phase-level threshold is enforced in `run_workbench_pick_place_harness` wi
 The tiny `1e-5` N value is a numerical positive-contact-presence threshold only. It is not a payload-qualified grip-force, actuator-capability, or safety threshold. Palm, wrist, non-required finger, other-hand, vial/tote, and non-penetrating hand/table contacts are retained as diagnostics rather than grasp evidence or automatic failures. Analytic hand/table penetration is a pass gate (`0` measured across all 7 phases), persistent vial/table support throughout lift is a failure, and unwanted tote displacement is gated. Final table support, hand release, upright pose, and settling dwell are required for placement success.
 
 MuJoCo Studio (`tools/anthro/studio/`) also exposes an additive opt-in `physics_pick_place_qp` mode wired to `WorkbenchPickPlaceStepper` with `pick_place_phase`, `pick_place_grasp_retained`, and `qp_wrist_error_mm` telemetry in `PlaybackStateSnapshot` while keeping `physics_workbench_qp`, `OBS_DIM=1515`, canonical assets, manifests, examples, settlement intake, benchmarks, and RL unchanged. All report serialization uses strict `allow_nan=False`, and nonfinite state fails closed. These agent-run simulation results remain exploratory hobby verification only (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`) and do not claim owner-reviewed sign-off, physical qualification, or standing/walking capability.
+
+---
+
+## 7. M15 Hardened Margins, Perturbation Gauntlet, Dynamic Vial-Into-Tote Insertion, and Studio Presets
+
+Milestone 15 builds on the merged M14 baseline without weakening any M14 gate or modifying canonical robot assets, interface manifests, `OBS_DIM=1515` / `ACTION_DIM=416` contracts, or legacy `--mode both` outputs.
+
+### 7.1 Hardened M14 Nominal Margins (`--mode pick_place`)
+
+Three physically grounded controller upgrades in `WorkbenchPickPlaceStepper` widen M14's tightest nominal margins using robot proprioception only (`data.qpos[ti_qadr]`, zero moving-object state feedback):
+
+1. **Proprioceptive thumb-index joint lock during `lift`/`hold`/`transport`** (`LOCK_BLEND=0.62`, `CALM_KP_TI=15.0`, `CALM_KD_TI=0.32`, `SQUEEZE_HOLD_N=20.0`) holds the seated grasp configuration captured at `lift` entry instead of letting open-loop thumb targets drag the vial inside the hand.
+2. **Higher calm wrist damping** (`CALM_KP_P=1850.0`, `CALM_KD_P=265.0`, `CALM_KI_P=550.0`) eliminates underdamped Z sag/overshoot during `hold`.
+3. **Vertical non-snagging release** (`place_segment_counts(160) -> (38, 28, 94)` with stationary XY finger opening `place_open_dz_m=0.012` m and vertical retract) removes cap-snagging flicks during `place`.
+
+Measured MuJoCo `4.1.0` comparison (`900` steps / `4,500` substeps = `9.0` s, `completed: true`, `passed: true`, `failure_reasons: []`, `0` penetrations):
+
+| Metric | M14 Gate | Pre-M15 Baseline | M15 Hardened | Margin Delta |
+| :--- | :--- | ---: | ---: | :--- |
+| Max wrist-local slip (`lift`/`hold`/`transport`) | `<= 35.0` mm | `28.28` / `32.00` / `33.53` mm | `27.65` / `29.08` / `30.51` mm | `-3.01` mm worst slip (`4.49` mm headroom) |
+| Hold max drift | `<= 20.0` mm | `18.479` mm | `11.3289` mm | `-7.15` mm (`8.67` mm headroom) |
+| Hold max / end speed | `<= 0.15` / `0.05` m/s | `0.0503` / `0.0102` m/s | `0.1437` / `0.0353` m/s | Within gate |
+| Lift end height gain | `>= 48.0` mm | `75.7397` mm | `77.0510` mm | `+1.31` mm |
+| Lift / hold / transport retention | `>= 0.70`, end `true` | `1.0` / `1.0` / `1.0` | `0.984` / `1.0` / `1.0` | All `true` |
+| Transport end 3D target error | `<= 45.0` mm | `40.9021` mm | `12.9084` mm | `-27.99` mm (`32.09` mm headroom) |
+| Place horizontal error | `<= 30.0` mm | `23.2863` mm | `17.8527` mm | `-5.43` mm (`12.15` mm headroom) |
+| Place base-height error / upright cosine | `<= 10.0` mm / `>= 0.95` | `0.0007` mm / `1.0` | `0.0007` mm / `1.0` | Unchanged (`0.0001` deg tilt) |
+| Place settled dwell | `>= 10` substeps | `120` substeps | `202` substeps | `+82` substeps |
+
+### 7.2 Deterministic Perturbation Gauntlet (`--mode gauntlet`)
+
+`run_workbench_pick_place_gauntlet` (schema `humanoid-robotics/workbench-pick-place-gauntlet/1`) evaluates `7` deterministic dynamic scenes (`_build_perturbed_pick_place_scene`, shifting initial vial XY, scaling vial collision geom masses, and scaling vial collision geom friction without mutating XML files) and fails closed if any trial fails (`allow_nan=False`):
+
+| Trial | Perturbation | Passed | Min Retention | Max Slip (mm) | Hold Drift (mm) | Place XY (mm) | Settle Dwell | Penetrations | Failure Reasons |
+| :--- | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `nominal` | `xy=(0,0), m=1.00x, mu=1.00x` | `true` | `0.9840` | `30.5143` | `11.3289` | `17.8527` | `202` | `0` | none |
+| `xy_plus_8_0` | `xy=(+8,0) mm` | `false` | `0.1833` | `19.8002` | `12.4617` | `16.5877` | `216` | `0` | `lift/hold` retention |
+| `xy_minus_5_4` | `xy=(-5,-4) mm` | `false` | `0.2300` | `34.9399` | `11.0087` | `19.0160` | `100` | `0` | `lift/hold` retention |
+| `mass_light_0p95` | `m=0.95x (0.209 kg)` | `false` | `0.6720` | `32.7459` | `12.7094` | `12.3771` | `234` | `0` | `lift_grasp_retention_below_threshold` |
+| `mass_heavy_1p15` | `m=1.15x (0.253 kg)` | `true` | `0.8180` | `29.8638` | `10.3283` | `14.5352` | `215` | `0` | none |
+| `friction_low_0p90` | `mu=0.90x (0.765)` | `false` | `0.9420` | `34.7693` | `13.4102` | `24.2646` | `4` | `0` | `place_settle_dwell_below_threshold` |
+| `friction_high_1p05` | `mu=1.05x (0.8925)` | `false` | `1.0000` | `41.8388` | `11.6719` | `9.6246` | `242` | `0` | slip (`lift/hold/transport`) + hold speed |
+
+Aggregate gauntlet result: `passed: false`, `passed_trials: 2`, `failed_trials: 5`, `pass_rate: 0.285714`, `total_hand_table_penetration_substeps: 0`, `min_place_upright_cosine: 0.999995`. All `7` trials acquired the grasp and placed the vial upright with `0` penetrations, while the `5` fail-closed trials honestly isolate open-loop pinch sensitivity to contact-timing/friction variations when tactile feedback is absent.
+
+### 7.3 Dynamic Vial-Into-Tote Insertion (`--mode vial_to_tote`)
+
+`WorkbenchPickPlaceStepper.for_vial_to_tote` and `run_workbench_vial_to_tote_harness` (schema `humanoid-robotics/workbench-vial-to-tote-harness/1`) execute a `1,120`-step (`5,600`-substep = `11.2` s) dynamic rollout from tabletop `[0.175, -0.400, 0.800]` m into the `calibration_tote` interior cavity centered at `[-0.185, -0.480, 0.813]` m (rim top `0.980` m, interior floor `0.813` m). Both `prop_calibration_vial` and `tote_calibration_tote` remain dynamic 6-DOF bodies under gravity (`attachment_or_object_qpos_rewrite_used: false`).
+
+Measured MuJoCo `4.1.0` outcome (`completed: true`, `passed: true`, `failure_reasons: []`, `nan_free: true`):
+
+| Phase | Steps / Substeps | End Wrist Err (mm) | Retention / End | Max Slip (mm) | Hand/Table Pen | Hand/Tote Contacts / Pen |
+| :--- | ---: | ---: | :---: | ---: | ---: | :---: |
+| `hover` | 160 / 800 | 42.3174 | 0.0 / false | n/a | 0 | 0 / 0 |
+| `pre_grasp` | 140 / 700 | 4.1120 | 0.0 / false | n/a | 0 | 0 / 0 |
+| `pinch_close` | 160 / 800 | 4.5560 | 0.1075 / true (dwell 39) | n/a | 0 | 0 / 0 |
+| `lift` | 160 / 800 | 3.9452 | 0.99375 / true | 28.7267 | 0 | 0 / 0 |
+| `hold` | 60 / 300 | 3.5123 | 1.0 / true | 29.6159 | 0 | 0 / 0 |
+| `transport` | 220 / 1100 | 4.2925 | 1.0 / true | 34.0141 | 0 | 0 / 0 |
+| `place` (`52/38/130`) | 220 / 1100 | 133.6128 (retracted) | 0.157273 / false (rel 675) | n/a | 0 | 0 / 0 |
+
+Key insertion gates:
+- `lift_end_height_gain_mm`: `218.7955` mm; `lift_end_rim_clearance_mm`: `42.8022` mm (`>= 15.0` mm).
+- `hold_max_drift_mm`: `8.4171` mm (`<= 20.0` mm); max / end speed `0.091389` / `0.046480` m/s (`<= 0.15` / `0.05` m/s).
+- `transport_min_rim_clearance_mm`: `28.5699` mm (`>= 5.0` mm); `transport_end_xy_error_mm`: `8.7131` mm (`<= 50.0` mm).
+- `place`: `inside_tote_cavity: true`, `place_radial_center_error_mm: 12.7168` mm, `place_min_wall_margin_mm: 79.4401` mm (`>= 25.0` mm), `place_base_height_error_mm: 0.0017` mm (`<= 10.0` mm to `0.813` m floor), `place_upright_cosine: 1.0` (`0.0002` deg tilt), `place_tote_supported: true`, `place_hand_released: true`, `place_settled_dwell_substeps: 562` (`>= 10`), `max_tote_displacement_mm: 0.0037` mm (`<= 10.0` mm), `min_tote_upright_cosine: 1.0` (`>= 0.98`), `total_hand_table_penetration_substeps: 0`, `total_hand_tote_contact_substeps: 0`, `total_hand_tote_penetration_substeps: 0`.
+- Truncated grasp acquisition (`hover_steps=5, pre_grasp_steps=5, pinch_close_steps=1`) fails closed (`completed: false`, `passed: false`, `failure_reasons: ["grasp_not_acquired"]`, downstream phases `skipped`).
+
+### 7.4 One-Click MuJoCo Studio Presets & Slip Telemetry
+
+`tools/anthro/studio/` adds `WORKBENCH_PRESETS` (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`, `pick_place_vial_to_tote`), `ApplyPresetEvent` (applying all five scene toggles, `stand_neutral` clip reset, and play mode in a single scene reload, or zero reloads when scene toggles already match), `ReplayPickPlaceEvent` (clean `t = 0` reset and unpause), opt-in `physics_vial_to_tote_qp` mode, and `pick_place_wrist_local_slip_mm` / `pick_place_peak_wrist_local_slip_mm` telemetry in `PlaybackStateSnapshot` (cleared cleanly on reset, replay, or backward `SimHistory` scrub before lift). All runs remain exploratory agent-run simulation-only hobby work (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`).
