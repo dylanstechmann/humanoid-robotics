@@ -2281,6 +2281,267 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         finally:
             ui.close()
 
+    def test_m16_studio_live_contact_and_reactive_grasp_telemetry(self) -> None:
+        from rl import export_policy
+        from tools.anthro import compose_anthro_scene
+
+        imgui = studio_app_plugins.imgui
+        msg_mod, sim_mod, viewer_mod = self._load_studio_modules()
+
+        # Defaults-preserving snapshot schema contract.
+        default_snap = msg_mod.PlaybackStateSnapshot()
+        self.assertIsNone(default_snap.pick_place_thumb_force_n)
+        self.assertIsNone(default_snap.pick_place_index_force_n)
+        self.assertIsNone(default_snap.pick_place_max_shear_ratio)
+        self.assertIsNone(default_snap.pick_place_reactive_squeeze_boost_n)
+        self.assertFalse(default_snap.pick_place_reactive_active)
+
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.sent_snapshots: list[object] = []
+                self.reloaded = 0
+                self.model = m
+                self.data = d
+
+            def send_to_viewer(self, msg: object) -> None:
+                self.sent_snapshots.append(msg)
+
+            def reload(self) -> None:
+                self.reloaded += 1
+
+        spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        model = spec.compile()
+        data = mujoco.MjData(model)
+
+        plugin_inst = sim_mod.AnthroSimPlugin()
+        plugin_inst.kinematic_step_sleep_s = 0.0
+        dummy_handle = _DummyHandle(model, data)
+        plugin_inst.handle = dummy_handle
+        plugin_inst.on_apply_preset(
+            msg_mod.ApplyPresetEvent(preset="pick_place_tabletop")
+        )
+        plugin_inst.on_post_model(studio_messages.PostModelEvent(model=model, data=data))
+
+        # Step through hover, pre_grasp, pinch_close, and into lift (2500 substeps = 5.0 s).
+        hover_frame: dict[str, object] | None = None
+        early_lift_frame: dict[str, object] | None = None
+        saw_reactive_active = False
+        peak_thumb_seen = 0.0
+        peak_index_seen = 0.0
+        peak_boost_seen = 0.0
+        for step_idx in range(2500):
+            plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            mujoco.mj_step(model, data)
+            plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+            snap = dummy_handle.sent_snapshots[-1]
+            if snap.pick_place_thumb_force_n is not None:
+                peak_thumb_seen = max(peak_thumb_seen, float(snap.pick_place_thumb_force_n))
+            if snap.pick_place_index_force_n is not None:
+                peak_index_seen = max(peak_index_seen, float(snap.pick_place_index_force_n))
+            if snap.pick_place_reactive_squeeze_boost_n is not None:
+                peak_boost_seen = max(
+                    peak_boost_seen, float(snap.pick_place_reactive_squeeze_boost_n)
+                )
+            if snap.pick_place_reactive_active:
+                saw_reactive_active = True
+            if step_idx == 100:
+                hover_frame = {
+                    "qpos": data.qpos.copy(),
+                    "qvel": data.qvel.copy(),
+                    "act": data.act.copy(),
+                    "time": float(data.time),
+                }
+            elif step_idx == 2315:
+                early_lift_frame = {
+                    "qpos": data.qpos.copy(),
+                    "qvel": data.qvel.copy(),
+                    "act": data.act.copy(),
+                    "time": float(data.time),
+                    "boost": snap.pick_place_reactive_squeeze_boost_n,
+                }
+
+        obs = plugin_inst._compute_obs_for_policy(model, data)
+        self.assertEqual(obs.shape, (export_policy.OBS_DIM,))
+        self.assertTrue(np.all(np.isfinite(obs)))
+        self.assertGreater(peak_thumb_seen, 0.5)
+        self.assertGreater(peak_index_seen, 1.0)
+        self.assertTrue(saw_reactive_active)
+        self.assertGreater(peak_boost_seen, 0.0)
+
+        lift_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(lift_snap.pick_place_phase, "lift")
+        self.assertIsNotNone(lift_snap.pick_place_thumb_force_n)
+        self.assertIsNotNone(lift_snap.pick_place_index_force_n)
+        self.assertIsNotNone(lift_snap.pick_place_max_shear_ratio)
+        self.assertIsNotNone(lift_snap.pick_place_reactive_squeeze_boost_n)
+        self.assertGreaterEqual(float(lift_snap.pick_place_max_shear_ratio), 0.0)
+
+        # Paused backward SimHistory scrub within lift restores earlier reactive
+        # sample and recomputes live contact forces immediately.
+        assert early_lift_frame is not None
+        data.qpos[:] = early_lift_frame["qpos"]
+        data.qvel[:] = early_lift_frame["qvel"]
+        data.act[:] = early_lift_frame["act"]
+        data.time = float(early_lift_frame["time"])
+        mujoco.mj_forward(model, data)
+        plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-185))
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        mid_scrub_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(mid_scrub_snap.pick_place_phase, "lift")
+        self.assertIsNotNone(mid_scrub_snap.pick_place_thumb_force_n)
+        self.assertIsNotNone(mid_scrub_snap.pick_place_index_force_n)
+        self.assertEqual(
+            mid_scrub_snap.pick_place_reactive_squeeze_boost_n,
+            early_lift_frame["boost"],
+        )
+
+        # Backward scrub to hover while paused immediately zeros tactile contact
+        # forces, clears reactive status, and resets stepper reactive boosts.
+        assert hover_frame is not None
+        data.qpos[:] = hover_frame["qpos"]
+        data.qvel[:] = hover_frame["qvel"]
+        data.act[:] = hover_frame["act"]
+        data.time = float(hover_frame["time"])
+        mujoco.mj_forward(model, data)
+        plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-10))
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        hover_scrub_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(hover_scrub_snap.pick_place_phase, "hover")
+        self.assertEqual(hover_scrub_snap.pick_place_thumb_force_n, 0.0)
+        self.assertEqual(hover_scrub_snap.pick_place_index_force_n, 0.0)
+        self.assertEqual(hover_scrub_snap.pick_place_max_shear_ratio, 0.0)
+        self.assertEqual(hover_scrub_snap.pick_place_reactive_squeeze_boost_n, 0.0)
+        self.assertFalse(hover_scrub_snap.pick_place_reactive_active)
+        self.assertEqual(plugin_inst._pp_stepper._epl_boost, 0.0)
+        self.assertEqual(plugin_inst._pp_stepper._sq_th_boost, 0.0)
+        self.assertEqual(plugin_inst._pp_stepper._sq_ix_boost, 0.0)
+
+        # ReplayPickPlaceEvent resets contact and reactive telemetry cleanly.
+        plugin_inst.on_replay_pick_place(msg_mod.ReplayPickPlaceEvent())
+        self.assertEqual(float(data.time), 0.0)
+        self.assertIsNone(plugin_inst._pp_thumb_force_n)
+        self.assertFalse(plugin_inst._pp_reactive_active)
+
+        # Bare scene without workbench/tote/prop steps safely without KeyError.
+        bare_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=False,
+            include_tote=False,
+            include_prop=False,
+            dynamic_props=False,
+            pelvis_weld_stand=True,
+        )
+        bare_m = bare_spec.compile()
+        bare_d = mujoco.MjData(bare_m)
+        bare_plugin = sim_mod.AnthroSimPlugin()
+        bare_plugin.include_workbench = False
+        bare_plugin.include_tote = False
+        bare_plugin.include_prop = False
+        bare_plugin.pelvis_weld_stand = True
+        bare_plugin.handle = _DummyHandle(bare_m, bare_d)
+        bare_plugin.on_post_model(
+            studio_messages.PostModelEvent(model=bare_m, data=bare_d)
+        )
+        bare_plugin.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_pick_place_qp")
+        )
+        for _ in range(10):
+            bare_plugin.on_pre_step(
+                studio_messages.PreStepEvent(model=bare_m, data=bare_d)
+            )
+            mujoco.mj_step(bare_m, bare_d)
+            bare_plugin.on_post_step(
+                studio_messages.PostStepEvent(model=bare_m, data=bare_d)
+            )
+        bare_snap = bare_plugin.handle.sent_snapshots[-1]
+        self.assertEqual(bare_snap.pick_place_thumb_force_n, 0.0)
+        self.assertEqual(bare_snap.pick_place_index_force_n, 0.0)
+        self.assertFalse(bare_snap.pick_place_reactive_active)
+
+        # Headless Dear ImGui render pass renders new contact & reactive rows in
+        # both active and standby states.
+        class _DummyViewer:
+            def __init__(self) -> None:
+                self.sent_events: list[object] = []
+
+            def send_to_sim(self, event: object) -> None:
+                self.sent_events.append(event)
+
+        viewer_inst = viewer_mod.AnthroViewerPlugin()
+        viewer_inst.viewer = _DummyViewer()
+        ui = studio_headless_ui.HeadlessUi(
+            "AnthroViewerM16", studio_web_viewer._find_assets_dir()
+        )
+        try:
+            ctx = ui.get_context()
+            imgui.SetCurrentContext(ctx)
+            studio_ux.set_imgui_context(ctx)
+            studio_ux.set_implot_context(ui.get_implot_context())
+            studio_implot.set_imgui_context(ctx)
+            studio_implot.set_implot_context(ui.get_implot_context())
+            for snap_case in (
+                msg_mod.PlaybackStateSnapshot(
+                    play_mode="physics_pick_place_qp",
+                    active_preset="pick_place_tabletop",
+                    include_workbench=True,
+                    include_tote=True,
+                    include_prop=True,
+                    pelvis_weld_stand=True,
+                    dynamic_props=True,
+                    qp_wrist_error_mm=4.1,
+                    pick_place_phase="lift",
+                    pick_place_grasp_retained=True,
+                    pick_place_wrist_local_slip_mm=14.2,
+                    pick_place_peak_wrist_local_slip_mm=18.5,
+                    pick_place_thumb_force_n=2.65,
+                    pick_place_index_force_n=12.40,
+                    pick_place_max_shear_ratio=0.312,
+                    pick_place_reactive_squeeze_boost_n=3.45,
+                    pick_place_reactive_active=True,
+                    com_z=0.94,
+                    sim_time=5.0,
+                    muscle_preview_rows=lift_snap.muscle_preview_rows,
+                ),
+                msg_mod.PlaybackStateSnapshot(
+                    play_mode="physics_vial_to_tote_qp",
+                    active_preset="pick_place_vial_to_tote",
+                    include_workbench=True,
+                    include_tote=True,
+                    include_prop=True,
+                    pelvis_weld_stand=True,
+                    dynamic_props=True,
+                    qp_wrist_error_mm=3.2,
+                    pick_place_phase="hover",
+                    pick_place_grasp_retained=False,
+                    pick_place_thumb_force_n=0.0,
+                    pick_place_index_force_n=0.0,
+                    pick_place_max_shear_ratio=0.0,
+                    pick_place_reactive_squeeze_boost_n=0.0,
+                    pick_place_reactive_active=False,
+                    com_z=0.94,
+                    sim_time=0.5,
+                    muscle_preview_rows=lift_snap.muscle_preview_rows,
+                ),
+            ):
+                viewer_inst.on_state_snapshot(snap_case)
+                imgui.NewFrame()
+                viewer_inst.build_gui()
+                imgui.EndFrame()
+        finally:
+            ui.close()
+
 
 if __name__ == "__main__":
     unittest.main()

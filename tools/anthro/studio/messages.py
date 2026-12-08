@@ -291,6 +291,11 @@ class PlaybackStateSnapshot(messages.Snapshot):
     active_preset: str = ""
     pick_place_wrist_local_slip_mm: float | None = None
     pick_place_peak_wrist_local_slip_mm: float | None = None
+    pick_place_thumb_force_n: float | None = None
+    pick_place_index_force_n: float | None = None
+    pick_place_max_shear_ratio: float | None = None
+    pick_place_reactive_squeeze_boost_n: float | None = None
+    pick_place_reactive_active: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
