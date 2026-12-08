@@ -12,19 +12,25 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
 - `messages.py` -- Shared `@dataclass(frozen=True)` `PlaybackStateSnapshot` and
   control events (`SetClipEvent`, `SetPhaseEvent`, `SetHandPostureEvent`,
   `SetSceneOptionsEvent`, `SetPlayModeEvent`, `SetPolicyEvent`,
-  `RefreshPoliciesEvent`, `ResetPoseEvent`), the five covering modes
+  `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
+  `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, `physics_workbench_qp` and
-  `physics_pick_place_qp` modes (with `pick_place_phase` and
-  `pick_place_grasp_retained` telemetry fields),
-  and the 416-muscle anatomical group classifier (`All`, `Hand`, `Arm`,
-  `Trunk`, `Leg`).
+  `bioprinted_skin`), hair/iris pigment tables, one-click `WORKBENCH_PRESETS`
+  (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
+  `pick_place_vial_to_tote`), `physics_workbench_qp`, `physics_pick_place_qp`,
+  and `physics_vial_to_tote_qp` modes (with `active_preset`,
+  `pick_place_phase`, `pick_place_grasp_retained`,
+  `pick_place_wrist_local_slip_mm`, and `pick_place_peak_wrist_local_slip_mm`
+  telemetry fields), and the 416-muscle anatomical group classifier (`All`,
+  `Hand`, `Arm`, `Trunk`, `Leg`).
 - `sim_plugin.py` -- `AnthroSimPlugin` running on the simulation thread. Builds
   the non-mutating visual `MjSpec` scene via `tools/anthro/compose_anthro_scene.py`
   (supporting all five coverings from `robots/anthro-01/coverings.json` with
   hands unobscured, optional `workbench_table`, handle-aligned
   `calibration_tote`, `calibration_vial`, `Pelvis Weld Stand`, and
   `Dynamic Props` with Anthro-01 DOF slicing keeping `OBS_DIM=1515` invariant),
+  applies one-click workbench presets in a single scene reload (`ApplyPresetEvent`)
+  and clean `t = 0` pick-and-place restarts (`ReplayPickPlaceEvent`),
   handles kinematic clip playback/scrubbing via `rl/reference_gait.py`
   (`StepEvent` at `Priority.USER` consumes stepping in kinematic modes and
   honors `StepControl.set_paused(...)` + `SimHistory`), runs tonic or compiled
@@ -32,17 +38,20 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   exposed as repo-relative POSIX labels with zero host path leaks), and drives
   live 71-DOF FISTA Hill-muscle QP workbench tracking via
   `tools/anthro/workbench_reach_qp.py` in `physics_workbench_qp` mode as well
-  as the 7-phase dynamic pick-and-place stepper (`WorkbenchPickPlaceStepper`)
-  in opt-in `physics_pick_place_qp` mode.
+  as the 7-phase dynamic tabletop and vial-into-tote steppers
+  (`WorkbenchPickPlaceStepper` / `WorkbenchPickPlaceStepper.for_vial_to_tote`)
+  in opt-in `physics_pick_place_qp` and `physics_vial_to_tote_qp` modes.
 - `viewer_plugin.py` -- `AnthroViewerPlugin` running on the viewer thread.
-  Renders the Dear ImGui control panel using the Tables API, `ListClipper`
-  with muscle-group (`All`, `Hand`, `Arm`, `Trunk`, `Leg`) and substring search
-  filtering for the 416-actuator telemetry view, policy selector
-  (`SetPolicyEvent` / `RefreshPoliciesEvent`), covering/pigment/workbench/weld/
-  dynamic-prop scene controls, QP wrist error and pick-and-place phase /
-  grasp-retention telemetry, and live ImPlot
-  telemetry traces for COM-Z height (`m`) and bilateral foot contact forces
-  (`N`), decoupled from physics execution.
+  Renders the Dear ImGui control panel using the Tables API, one-click
+  Workbench Presets (`Kinematic Stand`, `Workbench Reach QP`,
+  `Tabletop Pick & Place`, `Vial-Into-Tote QP`) plus a `Replay Pick/Place`
+  trigger, `ListClipper` with muscle-group (`All`, `Hand`, `Arm`, `Trunk`,
+  `Leg`) and substring search filtering for the 416-actuator telemetry view,
+  policy selector (`SetPolicyEvent` / `RefreshPoliciesEvent`),
+  covering/pigment/workbench/weld/dynamic-prop scene controls, QP wrist error,
+  pick-and-place phase, grasp-retention, and live/peak wrist-local slip
+  telemetry, and live ImPlot telemetry traces for COM-Z height (`m`) and
+  bilateral foot contact forces (`N`), decoupled from physics execution.
 
 ## Launch
 

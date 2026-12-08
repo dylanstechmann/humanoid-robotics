@@ -1310,6 +1310,311 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertIsNone(failed["summary"]["lift_end_height_gain_mm"])
         self.assertIsNone(failed["summary"]["place_horizontal_error_mm"])
 
+    def test_m15_hardened_margins_perturbation_validation_and_gauntlet_contract(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        # 0. CPU-deterministic MuJoCo C-BLAS helpers match dense linear algebra
+        #    and keep solve_fista_box_qp independent of OpenBLAS SIMD kernels.
+        rng = np.random.default_rng(15)
+        mat_a = rng.standard_normal((6, 9))
+        mat_b = rng.standard_normal((9, 4))
+        vec_x = rng.standard_normal(9)
+        vec_y = rng.standard_normal(6)
+        self.assertTrue(np.allclose(wqp._det_matmat(mat_a, mat_b), mat_a @ mat_b, atol=1e-12))
+        self.assertTrue(np.allclose(wqp._det_matmatt(mat_a, mat_a), mat_a @ mat_a.T, atol=1e-12))
+        self.assertTrue(np.allclose(wqp._det_mattmat(mat_a, mat_a), mat_a.T @ mat_a, atol=1e-12))
+        self.assertTrue(np.allclose(wqp._det_matvec(mat_a, vec_x), mat_a @ vec_x, atol=1e-12))
+        self.assertTrue(np.allclose(wqp._det_mattvec(mat_a, vec_y), mat_a.T @ vec_y, atol=1e-12))
+        self.assertAlmostEqual(wqp._det_dot(vec_x, vec_x), float(np.dot(vec_x, vec_x)), places=12)
+        self.assertAlmostEqual(wqp._det_norm(vec_x), float(np.linalg.norm(vec_x)), places=12)
+        self.assertTrue(
+            np.allclose(wqp._det_row_norms(mat_a), np.linalg.norm(mat_a, axis=1), atol=1e-12)
+        )
+        spd = mat_a @ mat_a.T + np.eye(6)
+        self.assertTrue(
+            np.allclose(wqp._det_chol_solve(spd, vec_y), np.linalg.solve(spd, vec_y), atol=1e-12)
+        )
+        sol_1, info_1 = wqp.solve_fista_box_qp(mat_a, vec_y, max_iters=40)
+        sol_2, info_2 = wqp.solve_fista_box_qp(mat_a, vec_y, max_iters=40)
+        self.assertTrue(np.array_equal(sol_1, sol_2))
+        self.assertEqual(info_1, info_2)
+
+        # 1. Invalid perturbation inputs must raise ValueError cleanly.
+        for bad_kwargs in (
+            {"vial_mass_scale": 0.0},
+            {"vial_mass_scale": -0.5},
+            {"vial_mass_scale": float("nan")},
+            {"vial_friction_scale": 0.0},
+            {"vial_friction_scale": -1.0},
+            {"vial_xy_offset_m": (float("nan"), 0.0)},
+            {"vial_xy_offset_m": (0.01, 0.02, 0.03)},
+        ):
+            with self.assertRaises(ValueError):
+                wqp._build_perturbed_pick_place_scene(**bad_kwargs)
+
+        for bad_trials in (
+            [{"name": "bad3", "vial_xy_offset_m": (0.01, 0.02, 0.03)}],
+            [{"name": "bad1", "vial_xy_offset_m": (0.01,)}],
+            ["not_a_dict"],
+        ):
+            with self.assertRaises(ValueError):
+                wqp.run_workbench_pick_place_gauntlet(trials=bad_trials)
+
+        # 2. Perturbed scene actually shifts vial XY, scales body mass, and scales friction.
+        m_nom, d_nom, meta_nom = wqp._build_perturbed_pick_place_scene()
+        m_pert, d_pert, meta_pert = wqp._build_perturbed_pick_place_scene(
+            vial_xy_offset_m=(0.006, -0.004),
+            vial_mass_scale=1.15,
+            vial_friction_scale=0.90,
+        )
+        vial_nom = d_nom.body("prop_calibration_vial").xpos
+        vial_pert = d_pert.body("prop_calibration_vial").xpos
+        self.assertAlmostEqual(float(vial_pert[0] - vial_nom[0]), 0.006, places=5)
+        self.assertAlmostEqual(float(vial_pert[1] - vial_nom[1]), -0.004, places=5)
+        self.assertAlmostEqual(float(vial_pert[2]), float(vial_nom[2]), places=5)
+        bid_nom = m_nom.body("prop_calibration_vial").id
+        bid_pert = m_pert.body("prop_calibration_vial").id
+        self.assertAlmostEqual(
+            float(m_pert.body_mass[bid_pert]) / float(m_nom.body_mass[bid_nom]),
+            1.15,
+            places=5,
+        )
+        self.assertAlmostEqual(
+            float(meta_pert["vial_slide_friction"]) / float(meta_nom["vial_slide_friction"]),
+            0.90,
+            places=5,
+        )
+
+        # 3. Passing deterministic perturbation subset (nominal + XY offset + high friction)
+        #    also verifies hardened M14 nominal margins without weakening any gate.
+        pass_trials = (
+            {"name": "nominal"},
+            {"name": "xy_plus_8_0", "vial_xy_offset_m": (0.008, 0.0)},
+            {"name": "friction_high_1p05", "vial_friction_scale": 1.05},
+        )
+        pass_report = wqp.run_workbench_pick_place_gauntlet(trials=pass_trials)
+        json.dumps(pass_report, allow_nan=False)
+        self.assertEqual(pass_report["schema"], wqp.PICK_PLACE_GAUNTLET_SCHEMA)
+        self.assertTrue(pass_report["simulation_only"])
+        self.assertFalse(pass_report["physical_operation_authorized"])
+        self.assertFalse(pass_report["manufacturing_release"])
+        self.assertTrue(pass_report["nan_free"])
+        self.assertTrue(pass_report["passed"])
+        self.assertEqual(pass_report["total_trials"], 3)
+        self.assertEqual(pass_report["passed_trials"], 3)
+        self.assertEqual(pass_report["failed_trials"], 0)
+        self.assertAlmostEqual(pass_report["pass_rate"], 1.0, places=6)
+        self.assertEqual(pass_report["failure_reasons"], [])
+        self.assertEqual(pass_report["worst_case"]["total_hand_table_penetration_substeps"], 0)
+
+        nom_trial = pass_report["trials"][0]
+        self.assertEqual(nom_trial["name"], "nominal")
+        self.assertLess(nom_trial["max_wrist_relative_slip_mm"], 25.0)
+        self.assertLess(nom_trial["summary"]["hold_max_drift_mm"], 15.0)
+        self.assertLess(nom_trial["summary"]["transport_end_target_error_mm"], 25.0)
+        self.assertLess(nom_trial["summary"]["place_horizontal_error_mm"], 25.0)
+
+        # 4. Fail-closed gauntlet contract: any failing perturbed trial forces
+        #    passed=False with explicit trial-prefixed failure reasons.
+        fail_report = wqp.run_workbench_pick_place_gauntlet(
+            trials=({"name": "mass_heavy_1p15", "vial_mass_scale": 1.15},)
+        )
+        json.dumps(fail_report, allow_nan=False)
+        self.assertEqual(fail_report["schema"], wqp.PICK_PLACE_GAUNTLET_SCHEMA)
+        self.assertFalse(fail_report["passed"])
+        self.assertEqual(fail_report["total_trials"], 1)
+        self.assertEqual(fail_report["passed_trials"], 0)
+        self.assertEqual(fail_report["failed_trials"], 1)
+        self.assertAlmostEqual(fail_report["pass_rate"], 0.0, places=6)
+        self.assertTrue(fail_report["failure_reasons"])
+        self.assertTrue(
+            all(
+                reason.startswith("mass_heavy_1p15:")
+                for reason in fail_report["failure_reasons"]
+            )
+        )
+
+        # 5. CLI dispatch supports opt-in --mode gauntlet & --mode vial_to_tote
+        #    while keeping --mode both backward-compatible.
+        with (
+            mock.patch.object(
+                wqp,
+                "run_workbench_pick_place_gauntlet",
+                return_value={"schema": wqp.PICK_PLACE_GAUNTLET_SCHEMA, "passed": True},
+            ) as gauntlet_spy,
+            mock.patch.object(
+                wqp,
+                "run_workbench_vial_to_tote_harness",
+                return_value={"schema": wqp.VIAL_TO_TOTE_SCHEMA, "passed": True},
+            ) as tote_spy,
+            mock.patch.object(
+                wqp, "run_workbench_reach_benchmark", return_value={"reach": True}
+            ) as reach_spy,
+            mock.patch.object(
+                wqp, "run_workbench_manipulation_harness", return_value={"harness": True}
+            ) as harness_spy,
+        ):
+            buf_g = io.StringIO()
+            with redirect_stdout(buf_g):
+                self.assertEqual(wqp.main(["--mode", "gauntlet"]), 0)
+            self.assertEqual(gauntlet_spy.call_count, 1)
+            self.assertEqual(
+                json.loads(buf_g.getvalue())["schema"], wqp.PICK_PLACE_GAUNTLET_SCHEMA
+            )
+
+            buf_t = io.StringIO()
+            with redirect_stdout(buf_t):
+                self.assertEqual(wqp.main(["--mode", "vial_to_tote"]), 0)
+            self.assertEqual(tote_spy.call_count, 1)
+            self.assertEqual(json.loads(buf_t.getvalue())["schema"], wqp.VIAL_TO_TOTE_SCHEMA)
+
+            buf_b = io.StringIO()
+            with redirect_stdout(buf_b):
+                self.assertEqual(wqp.main(["--mode", "both"]), 0)
+            self.assertEqual(reach_spy.call_count, 1)
+            self.assertEqual(harness_spy.call_count, 1)
+            self.assertEqual(
+                set(json.loads(buf_b.getvalue())),
+                {"reach_benchmark", "manipulation_harness"},
+            )
+
+    def test_m15_dynamic_vial_to_tote_insertion_and_fail_closed_contract(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        # 1. Tote cavity geometry and hand/tote penetration helpers.
+        model, data, _meta = wqp._build_perturbed_pick_place_scene()
+        tote_geom = wqp.inspect_tote_cavity_geometry(model, data)
+        self.assertAlmostEqual(float(tote_geom["rim_top_z_m"]), 0.98, places=3)
+        self.assertAlmostEqual(float(tote_geom["interior_floor_z_m"]), 0.813, places=3)
+        # Initial vial is on the tabletop outside the tote cavity.
+        outside_eval = wqp.evaluate_vial_in_tote_cavity(
+            data.body("prop_calibration_vial").xpos,
+            data.body("tote_calibration_tote").xpos,
+            data.body("tote_calibration_tote").xmat,
+            tote_geom,
+        )
+        self.assertFalse(outside_eval["inside_cavity"])
+        # Centered position at floor height is inside the cavity.
+        inside_eval = wqp.evaluate_vial_in_tote_cavity(
+            np.array(
+                [
+                    tote_geom["interior_center_world_m"][0],
+                    tote_geom["interior_center_world_m"][1],
+                    tote_geom["interior_floor_z_m"],
+                ],
+                dtype=np.float64,
+            ),
+            data.body("tote_calibration_tote").xpos,
+            data.body("tote_calibration_tote").xmat,
+            tote_geom,
+        )
+        self.assertTrue(inside_eval["inside_cavity"])
+        self.assertAlmostEqual(float(inside_eval["min_wall_margin_mm"]), 114.0, places=2)
+        self.assertAlmostEqual(
+            float(inside_eval["min_vial_edge_wall_clearance_mm"]), 84.0, places=2
+        )
+        # Wall margin consistency & tote-local Z invariance under vertical translation.
+        tote_p = data.body("tote_calibration_tote").xpos.copy()
+        tote_r = data.body("tote_calibration_tote").xmat.reshape(3, 3).copy()
+        near_wall_in = wqp.evaluate_vial_in_tote_cavity(
+            tote_p + tote_r @ np.array([0.0, 0.080, 0.013]),
+            tote_p,
+            tote_r,
+            tote_geom,
+            wall_margin_m=0.025,
+        )
+        self.assertTrue(near_wall_in["inside_cavity"])
+        self.assertAlmostEqual(float(near_wall_in["min_wall_margin_mm"]), 34.0, places=2)
+        near_wall_out = wqp.evaluate_vial_in_tote_cavity(
+            tote_p + tote_r @ np.array([0.0, 0.095, 0.013]),
+            tote_p,
+            tote_r,
+            tote_geom,
+            wall_margin_m=0.025,
+        )
+        self.assertFalse(near_wall_out["inside_cavity"])
+        self.assertAlmostEqual(float(near_wall_out["min_wall_margin_mm"]), 19.0, places=2)
+        shifted_eval = wqp.evaluate_vial_in_tote_cavity(
+            tote_p + np.array([0.0, 0.0, 0.113]),
+            tote_p + np.array([0.0, 0.0, 0.100]),
+            tote_r,
+            tote_geom,
+        )
+        self.assertTrue(shifted_eval["inside_cavity"])
+        ht_check = wqp.compute_hand_tote_penetrations(model, data)
+        self.assertEqual(ht_check["penetration_count"], 0)
+
+        # 2. Full dynamic vial-into-tote insertion rollout.
+        report = wqp.run_workbench_vial_to_tote_harness()
+        json.dumps(report, allow_nan=False)
+        self.assertEqual(report["schema"], wqp.VIAL_TO_TOTE_SCHEMA)
+        self.assertTrue(report["simulation_only"])
+        self.assertFalse(report["physical_operation_authorized"])
+        self.assertFalse(report["manufacturing_release"])
+        self.assertTrue(report["nan_free"])
+        self.assertTrue(report["scene"]["vial_dynamic_under_gravity"])
+        self.assertTrue(report["scene"]["tote_dynamic_under_gravity"])
+        self.assertFalse(report["scene"]["attachment_or_object_qpos_rewrite_used"])
+
+        self.assertTrue(report["completed"])
+        self.assertTrue(report["passed"])
+        self.assertIsNone(report["failure_reason"])
+        self.assertEqual(report["failure_reasons"], [])
+        self.assertEqual(report["actual_steps"], 1120)
+        self.assertEqual(report["actual_substeps"], 5600)
+        self.assertEqual(
+            [phase["status"] for phase in report["phases"]],
+            ["completed"] * 7,
+        )
+
+        summary = report["summary"]
+        self.assertTrue(summary["grasp_acquired"])
+        self.assertGreaterEqual(summary["pinch_max_dwell_substeps"], 5)
+        self.assertGreaterEqual(summary["lift_end_rim_clearance_mm"], 15.0)
+        self.assertGreaterEqual(summary["transport_min_rim_clearance_mm"], 5.0)
+        self.assertLessEqual(summary["transport_end_xy_error_mm"], 50.0)
+        self.assertLessEqual(summary["hold_max_drift_mm"], 20.0)
+        for idx in (3, 4, 5):
+            pm = report["phases"][idx]["metrics"]
+            self.assertGreaterEqual(pm["grasp_retention_ratio"], 0.70)
+            self.assertTrue(pm["end_grasp_retained"])
+            self.assertLessEqual(pm["max_wrist_relative_slip_mm"], 35.0)
+        self.assertTrue(summary["place_inside_tote_cavity"])
+        self.assertGreaterEqual(summary["place_min_wall_margin_mm"], 25.0)
+        self.assertTrue(summary["place_tote_supported"])
+        self.assertFalse(report["phases"][6]["metrics"]["table_supported"])
+        self.assertLess(report["phases"][4]["metrics"]["end_object_speed_mps"], 0.03)
+        self.assertTrue(summary["place_hand_released"])
+        self.assertGreaterEqual(summary["place_upright_cosine"], 0.95)
+        self.assertLessEqual(summary["place_base_height_error_mm"], 10.0)
+        self.assertGreaterEqual(summary["place_settled_dwell_substeps"], 10)
+        self.assertLessEqual(summary["max_tote_displacement_mm"], 10.0)
+        self.assertGreaterEqual(summary["min_tote_upright_cosine"], 0.98)
+        self.assertEqual(summary["total_hand_table_penetration_substeps"], 0)
+        self.assertEqual(summary["total_hand_tote_penetration_substeps"], 0)
+
+        # 3. Fail-closed contract on truncated grasp acquisition.
+        failed = wqp.run_workbench_vial_to_tote_harness(
+            hover_steps=5, pre_grasp_steps=5, pinch_close_steps=1
+        )
+        json.dumps(failed, allow_nan=False)
+        self.assertFalse(failed["completed"])
+        self.assertFalse(failed["passed"])
+        self.assertIn("grasp_not_acquired", failed["failure_reasons"])
+        self.assertEqual(
+            [phase["status"] for phase in failed["phases"][:3]],
+            ["completed", "completed", "completed"],
+        )
+        self.assertTrue(all(phase["status"] == "skipped" for phase in failed["phases"][3:]))
+        self.assertTrue(
+            all(
+                phase["skip_reason"] == "grasp_not_acquired"
+                for phase in failed["phases"][3:]
+            )
+        )
+        self.assertFalse(failed["summary"]["place_inside_tote_cavity"])
+        self.assertIsNone(failed["summary"]["lift_end_rim_clearance_mm"])
+
 
 if __name__ == "__main__":
     unittest.main()

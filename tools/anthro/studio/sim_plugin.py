@@ -74,6 +74,9 @@ def _get_fresh_qp() -> tuple[Any, int]:
         if (
             not hasattr(mod, "build_lifted_transit_waypoint")
             or not hasattr(mod, "WorkbenchPickPlaceStepper")
+            or not hasattr(mod.WorkbenchPickPlaceStepper, "for_vial_to_tote")
+            or not hasattr(mod.WorkbenchPickPlaceStepper, "phase_info_at")
+            or not hasattr(mod, "run_workbench_vial_to_tote_harness")
             or "q_err_clip"
             not in inspect.signature(mod.HillMuscleQPController.__init__).parameters
         ):
@@ -95,6 +98,9 @@ def _get_fresh_qp() -> tuple[Any, int]:
         cur_mtime != _QP_MTIME
         or not hasattr(_QP_MOD, "build_lifted_transit_waypoint")
         or not hasattr(_QP_MOD, "WorkbenchPickPlaceStepper")
+        or not hasattr(_QP_MOD.WorkbenchPickPlaceStepper, "for_vial_to_tote")
+        or not hasattr(_QP_MOD.WorkbenchPickPlaceStepper, "phase_info_at")
+        or not hasattr(_QP_MOD, "run_workbench_vial_to_tote_harness")
         or "q_err_clip"
         not in inspect.signature(_QP_MOD.HillMuscleQPController.__init__).parameters
     ):
@@ -241,9 +247,16 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _qp_hand_posture_dirty: bool = False
     _qp_resync_controller: bool = False
     _pp_stepper: Any = None
+    _pp_mode: str = ""
     _pp_start_time: float | None = None
     _pp_phase: str = ""
     _pp_grasp_retained: bool = False
+    _pp_slip_reference: np.ndarray | None = None
+    _pp_slip_anchor_time: float | None = None
+    _pp_slip_samples: list[tuple[float, float]] | None = None
+    _pp_wrist_local_slip_mm: float | None = None
+    _pp_peak_wrist_local_slip_mm: float | None = None
+    _active_preset: str = ""
 
     @staticmethod
     def _is_kinematic_mode(mode: str) -> bool:
@@ -254,6 +267,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         return mode in ("physics_smoke_untrained", "physics_policy")
 
     @staticmethod
+    def _is_pick_place_mode(mode: str) -> bool:
+        return mode in ("physics_pick_place_qp", "physics_vial_to_tote_qp")
+
+    @staticmethod
     def _is_physics_mode(mode: str) -> bool:
         return mode in (
             "physics_tonic",
@@ -261,7 +278,36 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_policy",
             "physics_workbench_qp",
             "physics_pick_place_qp",
+            "physics_vial_to_tote_qp",
         )
+
+    def _resolve_active_preset(self) -> str:
+        specs = getattr(user_messages, "WORKBENCH_PRESET_SPECS", {})
+        if self._active_preset in specs:
+            spec = specs[self._active_preset]
+            if (
+                bool(spec["include_workbench"]) == bool(self.include_workbench)
+                and bool(spec["include_tote"]) == bool(self.include_tote)
+                and bool(spec["include_prop"]) == bool(self.include_prop)
+                and bool(spec["pelvis_weld_stand"]) == bool(self.pelvis_weld_stand)
+                and bool(spec["dynamic_props"]) == bool(self.dynamic_props)
+                and str(spec["play_mode"]) == str(self.play_mode)
+            ):
+                return self._active_preset
+        for name in getattr(user_messages, "WORKBENCH_PRESETS", ()):
+            spec = specs.get(name)
+            if spec is None:
+                continue
+            if (
+                bool(spec["include_workbench"]) == bool(self.include_workbench)
+                and bool(spec["include_tote"]) == bool(self.include_tote)
+                and bool(spec["include_prop"]) == bool(self.include_prop)
+                and bool(spec["pelvis_weld_stand"]) == bool(self.pelvis_weld_stand)
+                and bool(spec["dynamic_props"]) == bool(self.dynamic_props)
+                and str(spec["play_mode"]) == str(self.play_mode)
+            ):
+                return str(name)
+        return ""
 
     def _ensure_rig_manifest(self) -> dict[str, Any]:
         if self._rig_manifest is None:
@@ -348,6 +394,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
             include_floor=True,
         )
 
+    def _reset_pp_slip_state(self) -> None:
+        self._pp_slip_reference = None
+        self._pp_slip_anchor_time = None
+        self._pp_slip_samples = None
+        self._pp_wrist_local_slip_mm = None
+        self._pp_peak_wrist_local_slip_mm = None
+
     def _reset_qp_state(self) -> None:
         self._qp_q_stand = None
         self._qp_q_via = None
@@ -358,9 +411,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._qp_hand_posture_dirty = False
         self._qp_resync_controller = False
         self._pp_stepper = None
+        self._pp_mode = ""
         self._pp_start_time = None
         self._pp_phase = ""
         self._pp_grasp_retained = False
+        self._reset_pp_slip_state()
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -506,55 +561,74 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._qp_topology = None
             self._qp_controller = None
             self._pp_stepper = None
+            self._pp_mode = ""
             self._qp_mod_gen = qp_gen
         if self._qp_topology is None:
             self._qp_topology = qp_mod.build_coupling_topology(
                 self._ensure_rig_manifest()
             )
-        if (
+        if self._pp_mode != self.play_mode or (
             self._pp_start_time is not None
             and float(data.time) < float(self._pp_start_time) - 1e-9
         ):
             self._reset_qp_state()
+        if (
+            self._pp_slip_anchor_time is not None
+            and float(data.time) < float(self._pp_slip_anchor_time) - 1e-9
+        ):
+            self._reset_pp_slip_state()
         if self._pp_stepper is None:
-            vial_pos = np.array([0.200, -0.415, 0.800], dtype=np.float64)
-            place_obj = np.array([0.155, -0.460, 0.800], dtype=np.float64)
-            if self.include_workbench and self.include_prop:
-                try:
-                    vial_pos = data.body("prop_calibration_vial").xpos.copy()
-                    zone_pos = data.site("workbench_prop_zone_site").xpos.copy()
-                    place_obj = np.array(
-                        [zone_pos[0], zone_pos[1], vial_pos[2]], dtype=np.float64
-                    )
-                except KeyError:
-                    pass
-            self._pp_stepper = qp_mod.WorkbenchPickPlaceStepper(
-                model,
-                self._qp_topology,
-                initial_vial=vial_pos,
-                place_object=place_obj,
-                q_start=data.qpos[:ANTHRO_NQ].copy(),
-                tabletop_z=(
-                    composer.WORKBENCH_SURFACE_Z if self.include_workbench else None
-                ),
+            tabletop_z = (
+                composer.WORKBENCH_SURFACE_Z if self.include_workbench else None
             )
+            if self.play_mode == "physics_vial_to_tote_qp":
+                self._pp_stepper = qp_mod.WorkbenchPickPlaceStepper.for_vial_to_tote(
+                    model,
+                    self._qp_topology,
+                    data,
+                    q_start=data.qpos[:ANTHRO_NQ].copy(),
+                    tabletop_z=tabletop_z,
+                )
+            else:
+                vial_pos = np.array([0.200, -0.415, 0.800], dtype=np.float64)
+                place_obj = np.array([0.155, -0.460, 0.800], dtype=np.float64)
+                if self.include_workbench and self.include_prop:
+                    try:
+                        vial_pos = data.body("prop_calibration_vial").xpos.copy()
+                        zone_pos = data.site("workbench_prop_zone_site").xpos.copy()
+                        place_obj = np.array(
+                            [zone_pos[0], zone_pos[1], vial_pos[2]], dtype=np.float64
+                        )
+                    except KeyError:
+                        pass
+                self._pp_stepper = qp_mod.WorkbenchPickPlaceStepper(
+                    model,
+                    self._qp_topology,
+                    initial_vial=vial_pos,
+                    place_object=place_obj,
+                    q_start=data.qpos[:ANTHRO_NQ].copy(),
+                    tabletop_z=tabletop_z,
+                )
+            self._pp_mode = self.play_mode
             self._pp_start_time = float(data.time)
+            self._reset_pp_slip_state()
             self._qp_resync_controller = True
         if self._qp_resync_controller:
             self._pp_stepper.resync_from_data(model, data)
             self._qp_resync_controller = False
         return qp_mod, self._pp_stepper
 
-    def _compute_pick_place_qp_ctrl(
-        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
-    ) -> np.ndarray:
-        qp_mod, stepper = self._ensure_pick_place_qp(model, data)
-        t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
-        elapsed = max(0.0, float(data.time) - t0)
-        ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
-        ctrl, phase_name, target_wrist = stepper.step_at(
-            model, data, ctrl_step, dt_ctrl
-        )
+    def _update_pick_place_telemetry(
+        self,
+        qp_mod: Any,
+        stepper: Any,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        phase_name: str,
+        target_wrist: np.ndarray,
+        *,
+        record_sample: bool = True,
+    ) -> None:
         self._qp_wrist_error_mm = (
             float(np.linalg.norm(target_wrist - data.body("lunate_l").xpos)) * 1000.0
         )
@@ -570,6 +644,130 @@ class AnthroSimPlugin(plugin.SimPlugin):
         except KeyError:
             retained = False
         self._pp_grasp_retained = retained
+
+        sim_t = float(data.time)
+        if self._pp_slip_samples:
+            self._pp_slip_samples = [
+                (t, s) for t, s in self._pp_slip_samples if t <= sim_t + 1e-9
+            ]
+
+        if phase_name in ("hover", "pre_grasp", "pinch_close"):
+            self._reset_pp_slip_state()
+            if stepper is not None:
+                stepper._q_ti_seated = None
+                if phase_name == "hover":
+                    stepper._w_h_act = None
+                    stepper._q_h_act = None
+        elif phase_name in ("lift", "hold", "transport"):
+            if (
+                self._pp_slip_anchor_time is not None
+                and sim_t < float(self._pp_slip_anchor_time) - 1e-9
+            ):
+                self._reset_pp_slip_state()
+            try:
+                cur_offset = qp_mod.compute_wrist_local_offset(
+                    data.body("prop_calibration_vial").xpos,
+                    data.body("lunate_l").xpos,
+                    data.body("lunate_l").xmat,
+                )
+            except KeyError:
+                self._pp_wrist_local_slip_mm = None
+            else:
+                if self._pp_slip_reference is None and record_sample:
+                    self._pp_slip_reference = cur_offset.copy()
+                    self._pp_slip_anchor_time = sim_t
+                if self._pp_slip_reference is not None:
+                    slip_mm = (
+                        float(np.linalg.norm(cur_offset - self._pp_slip_reference))
+                        * 1000.0
+                    )
+                    if math.isfinite(slip_mm):
+                        self._pp_wrist_local_slip_mm = slip_mm
+                        if self._pp_slip_samples is None:
+                            self._pp_slip_samples = []
+                        if record_sample:
+                            if (
+                                self._pp_slip_samples
+                                and abs(self._pp_slip_samples[-1][0] - sim_t) <= 1e-9
+                            ):
+                                self._pp_slip_samples[-1] = (sim_t, slip_mm)
+                            else:
+                                self._pp_slip_samples.append((sim_t, slip_mm))
+                        peak_vals = [s for _, s in self._pp_slip_samples]
+                        peak_vals.append(slip_mm)
+                        self._pp_peak_wrist_local_slip_mm = max(peak_vals)
+                else:
+                    self._pp_wrist_local_slip_mm = None
+                    self._pp_peak_wrist_local_slip_mm = (
+                        max(s for _, s in self._pp_slip_samples)
+                        if self._pp_slip_samples
+                        else None
+                    )
+        else:
+            self._pp_wrist_local_slip_mm = None
+            self._pp_peak_wrist_local_slip_mm = (
+                max(s for _, s in self._pp_slip_samples)
+                if self._pp_slip_samples
+                else None
+            )
+
+    def _sync_scrubbed_telemetry(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._is_pick_place_mode(self.play_mode):
+            if self._pp_stepper is None or self._pp_mode != self.play_mode:
+                return
+            t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
+            if float(data.time) < t0 - 1e-9:
+                self._reset_qp_state()
+                return
+            qp_mod, _ = _get_fresh_qp()
+            dt_ctrl = float(model.opt.timestep) * max(
+                1, int(self.policy_frame_skip)
+            )
+            ctrl_step = max(0, int(round(max(0.0, float(data.time) - t0) / dt_ctrl)))
+            phase_name, _, _, target_wrist = self._pp_stepper.phase_info_at(ctrl_step)
+            self._update_pick_place_telemetry(
+                qp_mod,
+                self._pp_stepper,
+                model,
+                data,
+                phase_name,
+                target_wrist,
+                record_sample=False,
+            )
+        elif (
+            self.play_mode == "physics_workbench_qp"
+            and self._qp_target_pos is not None
+        ):
+            self._qp_wrist_error_mm = (
+                float(
+                    np.linalg.norm(
+                        self._qp_target_pos - data.body("lunate_l").xpos
+                    )
+                )
+                * 1000.0
+            )
+
+    def _compute_pick_place_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        qp_mod, stepper = self._ensure_pick_place_qp(model, data)
+        t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
+        ctrl, phase_name, target_wrist = stepper.step_at(
+            model, data, ctrl_step, dt_ctrl
+        )
+        self._update_pick_place_telemetry(
+            qp_mod,
+            stepper,
+            model,
+            data,
+            phase_name,
+            target_wrist,
+            record_sample=True,
+        )
         return ctrl
 
     def _apply_kinematic_pose(
@@ -694,6 +892,17 @@ class AnthroSimPlugin(plugin.SimPlugin):
             )
             for i in range(model.nu)
         )
+        is_pp = self._is_pick_place_mode(self.play_mode)
+        live_slip = (
+            round(float(self._pp_wrist_local_slip_mm), 2)
+            if is_pp and self._pp_wrist_local_slip_mm is not None
+            else None
+        )
+        peak_slip = (
+            round(float(self._pp_peak_wrist_local_slip_mm), 2)
+            if is_pp and self._pp_peak_wrist_local_slip_mm is not None
+            else None
+        )
         return user_messages.PlaybackStateSnapshot(
             clip=self.clip,
             phase=round(float(self.phase), 4),
@@ -717,14 +926,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
             sim_time=round(float(data.time), 4),
             qp_wrist_error_mm=round(float(self._qp_wrist_error_mm), 2),
             muscle_preview_rows=rows,
-            pick_place_phase=(
-                self._pp_phase if self.play_mode == "physics_pick_place_qp" else ""
-            ),
-            pick_place_grasp_retained=(
-                bool(self._pp_grasp_retained)
-                if self.play_mode == "physics_pick_place_qp"
-                else False
-            ),
+            pick_place_phase=(self._pp_phase if is_pp else ""),
+            pick_place_grasp_retained=(bool(self._pp_grasp_retained) if is_pp else False),
+            active_preset=self._resolve_active_preset(),
+            pick_place_wrist_local_slip_mm=live_slip,
+            pick_place_peak_wrist_local_slip_mm=peak_slip,
         )
 
     def _publish_snapshot(
@@ -919,6 +1125,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.dynamic_props = new_dyn
             self.hair_pigment = new_hair
             self.iris_pigment = new_iris
+            self._active_preset = self._resolve_active_preset()
             self.handle.reload()
 
     @messages.handler
@@ -974,6 +1181,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._last_policy_ctrl = None
         self._last_policy_ctrl_time = None
         self._reset_qp_state()
+        self._active_preset = self._resolve_active_preset()
         self._snapshot_dirty = True
 
         was_kinematic = self._is_kinematic_mode(prev_mode)
@@ -1013,10 +1221,17 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if self._is_physics_mode(self.play_mode):
                 self._init_physics_state(self.handle.model, self.handle.data)
 
-    @messages.handler
-    def on_reset_pose(self, event: user_messages.ResetPoseEvent) -> None:
-        del event
+    def _restart_sim_state(self, *, unpause: bool = False) -> None:
         handle = getattr(self, "handle", None)
+        if unpause:
+            self._paused = False
+            self._history_scrubbed = False
+            if handle is not None and callable(getattr(handle, "dispatch", None)):
+                handle.dispatch(
+                    messages.RequestPauseEvent(
+                        pause_state=studio_sim.PauseState.UNPAUSED
+                    )
+                )
         if handle is not None and callable(getattr(handle, "dispatch", None)):
             handle.dispatch(messages.ResetEvent())
             return
@@ -1034,6 +1249,82 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._apply_kinematic_pose(handle.model, handle.data)
             if self._is_physics_mode(self.play_mode):
                 self._init_physics_state(handle.model, handle.data)
+            self._publish_snapshot(handle.model, handle.data)
+
+    @messages.handler
+    def on_reset_pose(self, event: user_messages.ResetPoseEvent) -> None:
+        del event
+        self._restart_sim_state(unpause=False)
+
+    @messages.handler
+    def on_apply_preset(self, event: user_messages.ApplyPresetEvent) -> None:
+        preset_name = str(getattr(event, "preset", ""))
+        spec = getattr(user_messages, "WORKBENCH_PRESET_SPECS", {}).get(preset_name)
+        if spec is None:
+            return
+        new_wb = bool(spec["include_workbench"])
+        new_tote = bool(spec["include_tote"])
+        new_prop = bool(spec["include_prop"])
+        new_weld = bool(spec["pelvis_weld_stand"])
+        new_dyn = bool(spec["dynamic_props"])
+        new_mode = str(spec["play_mode"])
+        new_clip = str(spec.get("clip", "stand_neutral"))
+        new_hand = str(spec.get("hand_posture", "open"))
+
+        scene_changed = (
+            new_wb != self.include_workbench
+            or new_tote != self.include_tote
+            or new_prop != self.include_prop
+            or new_weld != self.pelvis_weld_stand
+            or new_dyn != self.dynamic_props
+        )
+        self.include_workbench = new_wb
+        self.include_tote = new_tote
+        self.include_prop = new_prop
+        self.pelvis_weld_stand = new_weld
+        self.dynamic_props = new_dyn
+        self.play_mode = new_mode
+        if new_clip in user_messages.CLIP_NAMES:
+            self.clip = new_clip
+        if new_hand in user_messages.HAND_POSTURES:
+            self.hand_posture = new_hand
+        self.phase = 0.0
+        self._active_preset = preset_name
+        self._last_wall_time = None
+        self._history_scrubbed = False
+        self._last_policy_ctrl = None
+        self._last_policy_ctrl_time = None
+        self._reset_qp_state()
+        self._kinematic_dirty = True
+        self._applied_kinematic_key = None
+        self._snapshot_dirty = True
+
+        handle = getattr(self, "handle", None)
+        if scene_changed:
+            self._paused = False
+            self._pending_physics_init = self._is_physics_mode(new_mode)
+            if handle is not None and callable(getattr(handle, "dispatch", None)):
+                handle.dispatch(
+                    messages.RequestPauseEvent(
+                        pause_state=studio_sim.PauseState.UNPAUSED
+                    )
+                )
+            if handle is not None:
+                handle.reload()
+            return
+        self._restart_sim_state(unpause=True)
+
+    @messages.handler
+    def on_replay_pick_place(
+        self, event: user_messages.ReplayPickPlaceEvent
+    ) -> None:
+        del event
+        target_preset = (
+            "pick_place_vial_to_tote"
+            if self.play_mode == "physics_vial_to_tote_qp"
+            else "pick_place_tabletop"
+        )
+        self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
 
     @messages.handler
     def on_pre_step(self, event: messages.PreStepEvent) -> None:
@@ -1100,9 +1391,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
         if self.play_mode == "physics_tonic":
             event.data.ctrl[:] = self.tonic_level
-        elif self._is_policy_mode(self.play_mode) or self.play_mode in (
-            "physics_workbench_qp",
-            "physics_pick_place_qp",
+        elif (
+            self._is_policy_mode(self.play_mode)
+            or self.play_mode == "physics_workbench_qp"
+            or self._is_pick_place_mode(self.play_mode)
         ):
             sim_time = float(event.data.time)
             dt_ctrl = float(event.model.opt.timestep) * max(
@@ -1119,7 +1411,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     ctrl = self._compute_workbench_qp_ctrl(
                         event.model, event.data, dt_ctrl
                     )
-                elif self.play_mode == "physics_pick_place_qp":
+                elif self._is_pick_place_mode(self.play_mode):
                     ctrl = self._compute_pick_place_qp_ctrl(
                         event.model, event.data, dt_ctrl
                     )
@@ -1165,4 +1457,6 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
         if not self._snapshot_dirty and not time_changed:
             return
+        if not self._stepped_this_tick:
+            self._sync_scrubbed_telemetry(event.model, event.data)
         self._publish_snapshot(event.model, event.data)

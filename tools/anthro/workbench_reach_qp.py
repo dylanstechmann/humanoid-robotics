@@ -206,7 +206,7 @@ class CouplingTopology:
             q[self.ind_qposadr] = clamped
 
         # Normalize root quaternion.
-        qn = float(np.linalg.norm(q[3:7]))
+        qn = _det_norm(q[3:7])
         if qn < 1e-12:
             q[3:7] = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
         else:
@@ -432,6 +432,88 @@ def compute_hand_tabletop_clearance(
     }
 
 
+def _det_matmat(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """CPU-deterministic matrix product via MuJoCo C loops (independent of OpenBLAS SIMD)."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    b = np.ascontiguousarray(B, dtype=np.float64)
+    out = np.empty((a.shape[0], b.shape[1]), dtype=np.float64)
+    mujoco.mju_mulMatMat(out, a, b)
+    return out
+
+
+def _det_matmatt(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """CPU-deterministic ``A @ B.T`` via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    b = np.ascontiguousarray(B, dtype=np.float64)
+    out = np.empty((a.shape[0], b.shape[0]), dtype=np.float64)
+    mujoco.mju_mulMatMatT(out, a, b)
+    return out
+
+
+def _det_mattmat(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """CPU-deterministic ``A.T @ B`` via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    b = np.ascontiguousarray(B, dtype=np.float64)
+    out = np.empty((a.shape[1], b.shape[1]), dtype=np.float64)
+    mujoco.mju_mulMatTMat(out, a, b)
+    return out
+
+
+def _det_matvec(A: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """CPU-deterministic ``A @ x`` via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    xv = np.ascontiguousarray(x, dtype=np.float64)
+    out = np.empty(a.shape[0], dtype=np.float64)
+    mujoco.mju_mulMatVec(out, a, xv)
+    return out
+
+
+def _det_mattvec(A: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """CPU-deterministic ``A.T @ x`` via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    xv = np.ascontiguousarray(x, dtype=np.float64)
+    out = np.empty(a.shape[1], dtype=np.float64)
+    mujoco.mju_mulMatTVec(out, a, xv)
+    return out
+
+
+def _det_dot(u: np.ndarray, v: np.ndarray) -> float:
+    """CPU-deterministic dot product via MuJoCo C loops."""
+    return float(
+        mujoco.mju_dot(
+            np.ascontiguousarray(u, dtype=np.float64),
+            np.ascontiguousarray(v, dtype=np.float64),
+        )
+    )
+
+
+def _det_norm(u: np.ndarray) -> float:
+    """CPU-deterministic Euclidean norm via MuJoCo C loops."""
+    uv = np.ascontiguousarray(u, dtype=np.float64)
+    return math.sqrt(max(float(mujoco.mju_dot(uv, uv)), 0.0))
+
+
+def _det_row_norms(A: np.ndarray) -> np.ndarray:
+    """CPU-deterministic row-wise Euclidean norms via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    out = np.empty(a.shape[0], dtype=np.float64)
+    for i in range(a.shape[0]):
+        out[i] = math.sqrt(max(float(mujoco.mju_dot(a[i], a[i])), 0.0))
+    return out
+
+
+def _det_chol_solve(H: np.ndarray, rhs: np.ndarray) -> np.ndarray:
+    """CPU-deterministic SPD linear solve via MuJoCo C Cholesky factorization."""
+    n = int(H.shape[0])
+    chol = np.ascontiguousarray(H, dtype=np.float64).copy()
+    rank = int(mujoco.mju_cholFactor(chol, 0.0))
+    if rank != n:
+        return np.linalg.solve(H, rhs)
+    x = np.empty(n, dtype=np.float64)
+    mujoco.mju_cholSolve(x, chol, np.ascontiguousarray(rhs, dtype=np.float64))
+    return x
+
+
 def solve_coupling_aware_ik(
     model: mujoco.MjModel,
     topology: CouplingTopology,
@@ -537,12 +619,12 @@ def solve_coupling_aware_ik(
 
         for _bname, bid, t_vec, weight in target_entries:
             err = t_vec - data_ik.body(bid).xpos
-            enorm = float(np.linalg.norm(err))
+            enorm = _det_norm(err)
             if enorm > max_err_m:
                 max_err_m = enorm
             jacp.fill(0.0)
             mujoco.mj_jacBody(model, data_ik, jacp, None, bid)
-            J_act = jacp[:, :ANTHRO_NV] @ C_act
+            J_act = _det_matmat(jacp[:, :ANTHRO_NV], C_act)
             rows_J.append(weight * J_act)
             rows_e.append(weight * err)
 
@@ -558,7 +640,7 @@ def solve_coupling_aware_ik(
                         has_clearance_violation = True
                     jacp.fill(0.0)
                     mujoco.mj_jac(model, data_ik, jacp, None, pt, bid)
-                    Jz_act = jacp[2:3, :ANTHRO_NV] @ C_act
+                    Jz_act = _det_matmat(jacp[2:3, :ANTHRO_NV], C_act)
                     barrier_w = 20.0 if z_bot < float(tabletop_z) else 6.0
                     rows_J.append(barrier_w * Jz_act)
                     rows_e.append(np.array([barrier_w * deficit], dtype=np.float64))
@@ -573,9 +655,11 @@ def solve_coupling_aware_ik(
 
         J_stack = np.vstack(rows_J)
         e_stack = np.concatenate(rows_e)
-        H = J_stack.T @ J_stack + (damping * damping) * np.eye(n_act, dtype=np.float64)
-        rhs = J_stack.T @ e_stack
-        dq_act = np.linalg.solve(H, rhs)
+        H = _det_mattmat(J_stack, J_stack) + (damping * damping) * np.eye(
+            n_act, dtype=np.float64
+        )
+        rhs = _det_mattvec(J_stack, e_stack)
+        dq_act = _det_chol_solve(H, rhs)
 
         step_max = float(np.max(np.abs(dq_act))) if dq_act.size else 0.0
         if step_max > max_step_rad:
@@ -660,18 +744,34 @@ def solve_fista_box_qp(
     tol: float = 1e-5,
 ) -> tuple[np.ndarray, dict[str, float | int]]:
     """Solve ``min_{a in [0,1]^nu} 0.5||A a - b||^2 + 0.5*reg_s||a-a_prev||^2 + 0.5*reg_a||a||^2``."""
-    n_dof, nu = A.shape
+    A_c = np.ascontiguousarray(A, dtype=np.float64)
+    b_c = np.ascontiguousarray(b, dtype=np.float64)
+    n_dof, nu = A_c.shape
     a_prev_vec = (
         np.zeros(nu, dtype=np.float64)
         if a_prev is None
-        else np.clip(np.asarray(a_prev, dtype=np.float64), 0.0, 1.0)
+        else np.clip(np.ascontiguousarray(a_prev, dtype=np.float64), 0.0, 1.0)
     )
     a = a_prev_vec.copy()
     y = a.copy()
 
-    # Exact spectral norm via small (n_dof x n_dof) Gram matrix A @ A.T (71 x 71).
-    gram = A @ A.T
-    eig_max = float(np.linalg.eigvalsh(gram)[-1]) if n_dof > 0 else 0.0
+    # Deterministic spectral-norm upper bound via small (n_dof x n_dof) Gram matrix
+    # using MuJoCo C matrix ops (immune to OpenBLAS SIMD differences across CPUs).
+    if n_dof > 0:
+        gram = _det_matmatt(A_c, A_c)
+        v = np.ones(n_dof, dtype=np.float64) / math.sqrt(float(n_dof))
+        eig_max = 0.0
+        for _ in range(30):
+            gv = _det_matvec(gram, v)
+            nrm = _det_norm(gv)
+            if nrm <= 1e-18:
+                eig_max = 0.0
+                break
+            v = gv / nrm
+            eig_max = _det_dot(v, _det_matvec(gram, v))
+        eig_max *= 1.01
+    else:
+        eig_max = 0.0
     L = max(eig_max + reg_act + reg_smooth, 1e-6)
     inv_L = 1.0 / L
 
@@ -679,8 +779,8 @@ def solve_fista_box_qp(
     iters_done = 0
     for it in range(1, max_iters + 1):
         iters_done = it
-        res = A @ y - b
-        grad = A.T @ res + reg_act * y + reg_smooth * (y - a_prev_vec)
+        res = _det_matvec(A_c, y) - b_c
+        grad = _det_mattvec(A_c, res) + reg_act * y + reg_smooth * (y - a_prev_vec)
         a_next = np.clip(y - inv_L * grad, 0.0, 1.0)
 
         diff = a_next - a
@@ -689,7 +789,7 @@ def solve_fista_box_qp(
             break
 
         # Adaptive gradient restart prevents Nesterov oscillations on active box constraints.
-        if float(np.dot(y - a_next, diff)) > 0.0:
+        if _det_dot(y - a_next, diff) > 0.0:
             t = 1.0
             y = a_next.copy()
         else:
@@ -699,11 +799,11 @@ def solve_fista_box_qp(
             t = t_next
         a = a_next
 
-    final_res = A @ a - b
+    final_res = _det_matvec(A_c, a) - b_c
     return a, {
         "fista_iters": int(iters_done),
         "lipschitz": float(L),
-        "weighted_residual_norm": float(np.linalg.norm(final_res)),
+        "weighted_residual_norm": _det_norm(final_res),
     }
 
 
@@ -816,8 +916,8 @@ class HillMuscleQPController:
         C = self.topology.coupling_jacobian(q_cur)  # (128, 71)
 
         # Reduced-coordinate muscle torque map: tau_ind(a) = tau0 + A_raw @ a.
-        M_red = M_anthro @ C  # (416, 71)
-        tau0 = M_red.T @ f0  # (71,)
+        M_red = _det_matmat(M_anthro, C)  # (416, 71)
+        tau0 = _det_mattvec(M_red, f0)  # (71,)
         A_raw = M_red.T * slope[None, :]  # (71, 416)
 
         q_ind = q_cur[self.topology.ind_qposadr]
@@ -840,7 +940,7 @@ class HillMuscleQPController:
             )
 
         # Compensate bias (gravity + Coriolis) minus passive joint torques in independent coords.
-        tau_bias_ind = C.T @ (data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
+        tau_bias_ind = _det_mattvec(C, data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
         tau_des = (
             tau_bias_ind
             + self.kp * q_err
@@ -851,7 +951,7 @@ class HillMuscleQPController:
 
         # Jacobi row normalization drops condition number from ~1e5 to O(1),
         # ensuring trunk, arm, and finger DOFs converge uniformly in FISTA.
-        row_norms = np.maximum(np.linalg.norm(A_raw, axis=1), 0.5)
+        row_norms = np.maximum(_det_row_norms(A_raw), 0.5)
         imp = (
             self.dof_importance
             if extra_dof_weights is None
@@ -870,7 +970,7 @@ class HillMuscleQPController:
             max_iters=self.fista_iters,
         )
         self._a_prev[:nu] = a_opt
-        torque_res_nm = float(np.linalg.norm(A_raw @ a_opt - b_raw))
+        torque_res_nm = _det_norm(_det_matvec(A_raw, a_opt) - b_raw)
         solve_ms = (time.perf_counter() - t0) * 1000.0
         return a_opt.copy(), {
             "fista_iters": int(qp_info["fista_iters"]),
@@ -912,7 +1012,7 @@ def interpolate_coupled_pose_and_vel(
     qt = np.asarray(q_to[:ANTHRO_NQ], dtype=np.float64)
     q_interp = topology.apply_couplings((1.0 - s_f) * qf + s_f * qt)
     dq_ind = (qt[topology.ind_qposadr] - qf[topology.ind_qposadr]) * float(ds_dt)
-    qd_ref = topology.coupling_jacobian(q_interp) @ dq_ind
+    qd_ref = _det_matvec(topology.coupling_jacobian(q_interp), dq_ind)
     return q_interp, qd_ref
 
 
@@ -988,7 +1088,7 @@ def interpolate_coupled_transit_pose_and_vel(
         2.0 * one_m_s * (qv[topology.ind_qposadr] - qf[topology.ind_qposadr])
         + 2.0 * s_f * (qt[topology.ind_qposadr] - qv[topology.ind_qposadr])
     )
-    qd_ref = topology.coupling_jacobian(q_interp) @ (dq_ds * float(ds_dt))
+    qd_ref = _det_matvec(topology.coupling_jacobian(q_interp), dq_ds * float(ds_dt))
     return q_interp, qd_ref
 
 
@@ -1384,6 +1484,8 @@ def run_workbench_manipulation_harness(
 
 
 PICK_PLACE_SCHEMA = "humanoid-robotics/workbench-pick-place-harness/1"
+PICK_PLACE_GAUNTLET_SCHEMA = "humanoid-robotics/workbench-pick-place-gauntlet/1"
+VIAL_TO_TOTE_SCHEMA = "humanoid-robotics/workbench-vial-to-tote-harness/1"
 PICK_PLACE_PHASE_NAMES: tuple[str, ...] = (
     "hover",
     "pre_grasp",
@@ -2343,9 +2445,17 @@ class WorkbenchPickPlaceStepper:
     }
     TH_MUSC_NAMES: tuple[str, ...] = ("OP_l", "APL_l", "EPB_l", "EPL_l", "FPL_l")
     TH_TARGET = np.array([0.80, 0.65, 0.52, 0.18, 0.50], dtype=np.float64)
-    TH_BL_MAX: float = 0.90
+    TH_BL_MAX: float = 0.89
     SQUEEZE_N: float = 18.0
-    TRIM_XY = np.array([0.04614, -0.01024], dtype=np.float64)
+    SQUEEZE_HOLD_N: float = 18.0
+    LOCK_BLEND: float = 0.76
+    CALM_KP_P: float = 1800.0
+    CALM_KD_P: float = 195.0
+    CALM_KI_P: float = 600.0
+    CALM_KP_TI: float = 15.0
+    CALM_KD_TI: float = 0.28
+    TRIM_XY = np.array([0.04614, -0.032], dtype=np.float64)
+    PLACE_EXTRA_XY = np.array([0.042, 0.012], dtype=np.float64)
     DEFAULT_PHASE_STEPS: dict[str, int] = {
         "hover": 160,
         "pre_grasp": 140,
@@ -2355,6 +2465,20 @@ class WorkbenchPickPlaceStepper:
         "transport": 120,
         "place": 160,
     }
+    VIAL_TO_TOTE_PHASE_STEPS: dict[str, int] = {
+        "hover": 160,
+        "pre_grasp": 140,
+        "pinch_close": 160,
+        "lift": 160,
+        "hold": 60,
+        "transport": 220,
+        "place": 220,
+    }
+    VIAL_TO_TOTE_LIFT_HEIGHT_M: float = 0.24
+    VIAL_TO_TOTE_PLACE_DZ_M: float = 0.062
+    VIAL_TO_TOTE_PLACE_OPEN_DZ_M: float = 0.020
+    VIAL_TO_TOTE_PLACE_EXTRA_XY: tuple[float, float] = (0.045, 0.020)
+    VIAL_TO_TOTE_RETRACT_OFFSET_M: tuple[float, float, float] = (0.020, 0.020, 0.135)
 
     def __init__(
         self,
@@ -2367,6 +2491,10 @@ class WorkbenchPickPlaceStepper:
         lift_height_m: float = 0.08,
         phase_steps: dict[str, int] | None = None,
         tabletop_z: float | None = compose_anthro_scene.WORKBENCH_SURFACE_Z,
+        place_dz_m: float = 0.002,
+        place_open_dz_m: float = 0.012,
+        place_extra_xy: tuple[float, float] | None = None,
+        retract_offset_m: tuple[float, float, float] = (0.015, 0.015, 0.115),
     ) -> None:
         self.topology = topology
         self.wrist_body = "lunate_l"
@@ -2443,7 +2571,10 @@ class WorkbenchPickPlaceStepper:
             d_init.moment_rowadr,
             d_init.moment_colind,
         )
-        mr0 = (self._dense_moment[:ANTHRO_NU, :ANTHRO_NV] @ topology.coupling_jacobian(q_stand)).T
+        mr0 = _det_matmat(
+            self._dense_moment[:ANTHRO_NU, :ANTHRO_NV],
+            topology.coupling_jacobian(q_stand),
+        ).T
         self.fing_musc = np.nonzero(np.max(np.abs(mr0[fing_all_idx, :]), axis=0) > 1e-6)[0]
         self.ti_musc = np.nonzero(np.max(np.abs(mr0[self.ti_ind_idx, :]), axis=0) > 1e-6)[0]
         self.prox_musc = np.nonzero(np.max(np.abs(mr0[fing_all_idx, :]), axis=0) <= 1e-6)[0]
@@ -2494,12 +2625,18 @@ class WorkbenchPickPlaceStepper:
 
         vial_init = _required_vector3(initial_vial, "initial_vial")
         place_obj = _required_vector3(place_object, "place_object")
-        dz_l = 0.066 * (float(lift_height_m) / 0.08)
+        dz_l = 0.072 * (float(lift_height_m) / 0.08)
         delta_place_xy = place_obj[:2] - vial_init[:2]
         sh_xy = np.array(
             [delta_place_xy[0] - self.TRIM_XY[0], delta_place_xy[1] - self.TRIM_XY[1]],
             dtype=np.float64,
         )
+        pl_extra = (
+            self.PLACE_EXTRA_XY
+            if place_extra_xy is None
+            else np.asarray(place_extra_xy, dtype=np.float64).reshape(2)
+        )
+        ret_off = _required_vector3(retract_offset_m, "retract_offset_m")
 
         self.w_ho_ref = (
             vial_init + np.array([-0.018, -0.011, 0.1220], dtype=np.float64) - self.D_MID_OPEN_TRUE
@@ -2510,9 +2647,14 @@ class WorkbenchPickPlaceStepper:
         self.w_pr = self.w_open + np.array([0.0, 0.0, 0.072], dtype=np.float64)
         self.w_li = self.w_pi + np.array([0.0, 0.0, dz_l], dtype=np.float64)
         self.w_tr = self.w_li + np.array([sh_xy[0], sh_xy[1], 0.0], dtype=np.float64)
-        self.w_pl = self.w_pi + np.array([sh_xy[0], sh_xy[1], -0.001], dtype=np.float64)
-        self.w_pl_open = self.w_open + np.array([sh_xy[0], sh_xy[1], 0.022], dtype=np.float64)
-        self.w_ret = self.w_pl_open + np.array([0.045, 0.040, 0.085], dtype=np.float64)
+        self.w_pl = self.w_pi + np.array(
+            [sh_xy[0] + pl_extra[0], sh_xy[1] + pl_extra[1], float(place_dz_m)],
+            dtype=np.float64,
+        )
+        self.w_pl_open = self.w_pl + np.array(
+            [0.0, 0.0, float(place_open_dz_m)], dtype=np.float64
+        )
+        self.w_ret = self.w_pl_open + ret_off
 
         active_arm = TRUNK_IND_JOINTS | ARM_IND_JOINTS_L
 
@@ -2612,17 +2754,77 @@ class WorkbenchPickPlaceStepper:
         self.iti = np.zeros(len(self.TI_NAMES), dtype=np.float64)
         self._w_h_act: np.ndarray | None = None
         self._q_h_act: np.ndarray | None = None
+        self._q_ti_seated: np.ndarray | None = None
+
+    @classmethod
+    def for_vial_to_tote(
+        cls,
+        model: mujoco.MjModel,
+        topology: CouplingTopology,
+        data: mujoco.MjData,
+        *,
+        initial_vial: np.ndarray | None = None,
+        place_object: np.ndarray | None = None,
+        q_start: np.ndarray | None = None,
+        lift_height_m: float = VIAL_TO_TOTE_LIFT_HEIGHT_M,
+        phase_steps: dict[str, int] | None = None,
+        tabletop_z: float | None = compose_anthro_scene.WORKBENCH_SURFACE_Z,
+    ) -> WorkbenchPickPlaceStepper:
+        """Construct a calibrated stepper targeting the interior cavity of ``calibration_tote``."""
+        if initial_vial is None:
+            try:
+                vial_pos = data.body("prop_calibration_vial").xpos.copy()
+            except KeyError:
+                vial_pos = np.array([0.175, -0.400, 0.800], dtype=np.float64)
+        else:
+            vial_pos = _required_vector3(initial_vial, "initial_vial")
+
+        if place_object is None:
+            try:
+                tote_geom = inspect_tote_cavity_geometry(model, data)
+                place_pos = np.array(
+                    [
+                        tote_geom["interior_center_world_m"][0],
+                        tote_geom["interior_center_world_m"][1],
+                        tote_geom["interior_floor_z_m"],
+                    ],
+                    dtype=np.float64,
+                )
+            except KeyError:
+                place_pos = np.array([-0.185, -0.480, 0.813], dtype=np.float64)
+        else:
+            place_pos = _required_vector3(place_object, "place_object")
+
+        steps_cfg = (
+            dict(cls.VIAL_TO_TOTE_PHASE_STEPS)
+            if phase_steps is None
+            else dict(phase_steps)
+        )
+        return cls(
+            model,
+            topology,
+            initial_vial=vial_pos,
+            place_object=place_pos,
+            q_start=data.qpos[:ANTHRO_NQ].copy() if q_start is None else q_start,
+            lift_height_m=lift_height_m,
+            phase_steps=steps_cfg,
+            tabletop_z=tabletop_z,
+            place_dz_m=cls.VIAL_TO_TOTE_PLACE_DZ_M,
+            place_open_dz_m=cls.VIAL_TO_TOTE_PLACE_OPEN_DZ_M,
+            place_extra_xy=cls.VIAL_TO_TOTE_PLACE_EXTRA_XY,
+            retract_offset_m=cls.VIAL_TO_TOTE_RETRACT_OFFSET_M,
+        )
 
     @staticmethod
     def place_segment_counts(n_steps: int) -> tuple[int, int, int]:
         if n_steps == 160:
-            return 38, 20, 24
+            return 38, 28, 28
         lower_n = max(1, int(round(n_steps * 38 / 160)))
-        rel_n = max(1, int(round(n_steps * 20 / 160)))
+        rel_n = max(1, int(round(n_steps * 28 / 160)))
         if lower_n + rel_n >= n_steps:
             lower_n = max(1, n_steps - 2)
             rel_n = 1
-        n_r = max(1, min(n_steps - lower_n - rel_n, int(round(n_steps * 24 / 160))))
+        n_r = max(1, min(n_steps - lower_n - rel_n, int(round(n_steps * 28 / 160))))
         return lower_n, rel_n, n_r
 
     def reset_state(self, q_start: np.ndarray | None = None) -> None:
@@ -2638,10 +2840,15 @@ class WorkbenchPickPlaceStepper:
         self.iti.fill(0.0)
         self._w_h_act = None
         self._q_h_act = None
+        self._q_ti_seated = None
 
     def resync_from_data(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
         nu = min(int(model.nu), ANTHRO_NU)
         self.ap[:nu] = np.clip(data.act[:nu], 0.0, 1.0)
+        self.ipos.fill(0.0)
+        self.iori.fill(0.0)
+        self.ijnt.fill(0.0)
+        self.iti.fill(0.0)
 
     def _compute_ctrl(
         self,
@@ -2673,22 +2880,23 @@ class WorkbenchPickPlaceStepper:
         qc = data.qpos[:ANTHRO_NQ]
         qdc = data.qvel[:ANTHRO_NV]
         jc = self.topology.coupling_jacobian(qc)
-        mr_t = (m_a @ jc).T
-        tau0 = mr_t @ f0
+        mr_t = _det_matmat(m_a, jc).T
+        tau0 = _det_matvec(mr_t, f0)
         ar = mr_t * slope[None, :]
-        tb = jc.T @ (data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
+        tb = _det_mattvec(jc, data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
 
         q_ti_cur = qc[self.ti_qadr]
         qd_ti_cur = qdc[self.topology.ind_dofadr[self.ti_ind_idx]]
         ti_err = np.clip(q_ti_des - q_ti_cur, -0.8, 0.8)
-        kp_eff = 6.5 + 22.0 * open_stiff_blend
+        kp_base = (1.0 - calm_blend) * 6.5 + calm_blend * self.CALM_KP_TI
+        kp_eff = kp_base + 22.0 * open_stiff_blend
         if open_stiff_blend > 0.0:
             if open_stiff_blend >= 0.99:
                 self.iti[:] = np.clip(0.995 * self.iti + ti_err * dt_ctrl, -0.45, 0.45)
             tau_i: Any = (18.0 * open_stiff_blend) * self.iti
         else:
             tau_i = 0.0
-        kd_ti_eff = (1.0 - calm_blend) * 0.16 + calm_blend * 0.22
+        kd_ti_eff = (1.0 - calm_blend) * 0.16 + calm_blend * self.CALM_KD_TI
         tau_des_ti = tb[self.ti_ind_idx] + kp_eff * ti_err + tau_i - kd_ti_eff * qd_ti_cur
 
         if squeeze_gain_n > 0.0:
@@ -2700,17 +2908,19 @@ class WorkbenchPickPlaceStepper:
             d_vec = data.geom_xpos[self.ix_gid] - data.geom_xpos[self.th_gid]
             u = d_vec.copy()
             u[2] = 0.0
-            f_th_world = u / max(float(np.linalg.norm(u)), 1e-6)
+            f_th_world = u / max(_det_norm(u), 1e-6)
+            j_th_ti = _det_matmat(self._jac_th[:, :ANTHRO_NV], jc_ti)
+            j_ix_ti = _det_matmat(self._jac_ix[:, :ANTHRO_NV], jc_ti)
             tau_des_ti = (
                 tau_des_ti
-                + (self._jac_th[:, :ANTHRO_NV] @ jc_ti).T @ (squeeze_gain_n * f_th_world)
-                + (self._jac_ix[:, :ANTHRO_NV] @ jc_ti).T @ (-squeeze_gain_n * f_th_world)
+                + _det_mattvec(j_th_ti, squeeze_gain_n * f_th_world)
+                + _det_mattvec(j_ix_ti, -squeeze_gain_n * f_th_world)
             )
 
         reg_sm_eff = (1.0 - calm_blend) * 1e-3 + calm_blend * 0.18
         a_ti_mat = ar[np.ix_(self.ti_ind_idx, self.ti_musc)]
         b_ti = tau_des_ti - tau0[self.ti_ind_idx]
-        sc_ti = 1.0 / np.maximum(np.linalg.norm(a_ti_mat, axis=1), 0.025)
+        sc_ti = 1.0 / np.maximum(_det_row_norms(a_ti_mat), 0.025)
         a_ti, _ = solve_fista_box_qp(
             a_ti_mat * sc_ti[:, None],
             b_ti * sc_ti,
@@ -2751,8 +2961,8 @@ class WorkbenchPickPlaceStepper:
             self._jacr.fill(0.0)
             mujoco.mj_jacBody(model, data, self._jacp, self._jacr, self.wrist_id)
             jcp = jc[:, self.prox_idx]
-            jp = self._jacp[:, :ANTHRO_NV] @ jcp
-            jr = self._jacr[:, :ANTHRO_NV] @ jcp
+            jp = _det_matmat(self._jacp[:, :ANTHRO_NV], jcp)
+            jr = _det_matmat(self._jacr[:, :ANTHRO_NV], jcp)
             wc = data.body(self.wrist_body).xpos
             rc = data.body(self.wrist_body).xmat.reshape(3, 3)
             pe = w_des - wc
@@ -2770,13 +2980,22 @@ class WorkbenchPickPlaceStepper:
                 -0.15,
                 0.15,
             )
-            kp_p = (1.0 - calm_blend) * 2600.0 + calm_blend * 1450.0
-            kd_p = (1.0 - calm_blend) * 230.0 + calm_blend * 115.0
+            kp_p = (1.0 - calm_blend) * 2600.0 + calm_blend * self.CALM_KP_P
+            kd_p = (1.0 - calm_blend) * 230.0 + calm_blend * self.CALM_KD_P
+            ki_p = (1.0 - calm_blend) * 950.0 + calm_blend * self.CALM_KI_P
             kp_r = (1.0 - calm_blend) * 85.0 + calm_blend * 20.0
             ki_r = (1.0 - calm_blend) * 35.0 + calm_blend * 8.0
             kd_r = (1.0 - calm_blend) * 8.5 + calm_blend * 2.2
-            ft = kp_p * np.clip(pe, -0.06, 0.06) + 950.0 * self.ipos + kd_p * (v_des - jp @ qdp)
-            mt = kp_r * np.clip(oe, -0.5, 0.5) + ki_r * self.iori - kd_r * (jr @ qdp)
+            ft = (
+                kp_p * np.clip(pe, -0.06, 0.06)
+                + ki_p * self.ipos
+                + kd_p * (v_des - _det_matvec(jp, qdp))
+            )
+            mt = (
+                kp_r * np.clip(oe, -0.5, 0.5)
+                + ki_r * self.iori
+                - kd_r * _det_matvec(jr, qdp)
+            )
             kp_n = self.kp_null.copy()
             kd_n = ((1.0 - calm_blend) + calm_blend * 0.55) * self.kd_null.copy()
             imp_eff = self.imp_p.copy()
@@ -2784,11 +3003,19 @@ class WorkbenchPickPlaceStepper:
                 kp_n[self.wrist_mask_prox] = (1.0 - calm_blend) * 40.0 + calm_blend * 18.0
                 kd_n[self.wrist_mask_prox] = (1.0 - calm_blend) * 8.0 + calm_blend * 2.5
                 imp_eff[self.wrist_mask_prox] = (1.0 - calm_blend) * 9.0 + calm_blend * 2.5
-            td = tb[self.prox_idx] + jp.T @ ft + jr.T @ mt + kp_n * np.clip(qerr_p, -0.35, 0.35) - kd_n * qdp
+            td = (
+                tb[self.prox_idx]
+                + _det_mattvec(jp, ft)
+                + _det_mattvec(jr, mt)
+                + kp_n * np.clip(qerr_p, -0.35, 0.35)
+                - kd_n * qdp
+            )
 
-        bp = td - tau0[self.prox_idx] - (ar[np.ix_(self.prox_idx, self.fing_musc)] @ af)
+        bp = td - tau0[self.prox_idx] - _det_matvec(
+            ar[np.ix_(self.prox_idx, self.fing_musc)], af
+        )
         app = ar[np.ix_(self.prox_idx, self.prox_musc)]
-        sc = imp_eff / np.maximum(np.linalg.norm(app, axis=1), 0.50)
+        sc = imp_eff / np.maximum(_det_row_norms(app), 0.50)
         ap_prox, _ = solve_fista_box_qp(
             app * sc[:, None],
             bp * sc,
@@ -2817,6 +3044,7 @@ class WorkbenchPickPlaceStepper:
         if phase_name == "hover":
             self._w_h_act = None
             self._q_h_act = None
+            self._q_ti_seated = None
             n_m = 115 if n_steps == 160 else max(1, int(round(n_steps * 115 / 160)))
             a = min(1.0, float(step + 1) / float(n_m))
             s = a * a * (3.0 - 2.0 * a)
@@ -2873,6 +3101,7 @@ class WorkbenchPickPlaceStepper:
             return ctrl, self.w_pr
 
         if phase_name == "pinch_close":
+            self._q_ti_seated = None
             os_bl = 0.0
             th_bl = 0.0
             if n_steps == 160:
@@ -2929,6 +3158,11 @@ class WorkbenchPickPlaceStepper:
             return ctrl, self.w_pi
 
         if phase_name == "lift":
+            if step == 0 or self._q_ti_seated is None:
+                self._q_ti_seated = (
+                    self.LOCK_BLEND * data.qpos[self.ti_qadr].copy()
+                    + (1.0 - self.LOCK_BLEND) * self.Q_TI_BASE
+                )
             a = float(step + 1) / float(n_steps)
             s = a * a * (3.0 - 2.0 * a)
             dsv = 6.0 * a * (1.0 - a) / (float(n_steps) * dt_ctrl)
@@ -2939,14 +3173,15 @@ class WorkbenchPickPlaceStepper:
             qr_s, _ = interpolate_coupled_pose_and_vel(
                 self.topology, self.q_pi, self.q_li, s, 0.0
             )
+            sq_now = (1.0 - cb) * self.SQUEEZE_N + cb * self.SQUEEZE_HOLD_N
             ctrl = self._compute_ctrl(
                 model,
                 data,
                 wc,
                 vc,
                 qr_s,
-                self.Q_TI_BASE,
-                self.SQUEEZE_N,
+                self._q_ti_seated,
+                sq_now,
                 dt_ctrl,
                 th_blend=self.TH_BL_MAX,
                 calm_blend=cb,
@@ -2954,14 +3189,15 @@ class WorkbenchPickPlaceStepper:
             return ctrl, self.w_li
 
         if phase_name == "hold":
+            q_ti = self.Q_TI_BASE if self._q_ti_seated is None else self._q_ti_seated
             ctrl = self._compute_ctrl(
                 model,
                 data,
                 self.w_li,
                 self.v0,
                 self.q_li,
-                self.Q_TI_BASE,
-                self.SQUEEZE_N,
+                q_ti,
+                self.SQUEEZE_HOLD_N,
                 dt_ctrl,
                 th_blend=self.TH_BL_MAX,
                 calm_blend=1.0,
@@ -2969,6 +3205,7 @@ class WorkbenchPickPlaceStepper:
             return ctrl, self.w_li
 
         if phase_name == "transport":
+            q_ti = self.Q_TI_BASE if self._q_ti_seated is None else self._q_ti_seated
             a = float(step + 1) / float(n_steps)
             s = a * a * (3.0 - 2.0 * a)
             dsv = 6.0 * a * (1.0 - a) / (float(n_steps) * dt_ctrl)
@@ -2983,8 +3220,8 @@ class WorkbenchPickPlaceStepper:
                 wc,
                 vc,
                 qr_s,
-                self.Q_TI_BASE,
-                self.SQUEEZE_N,
+                q_ti,
+                self.SQUEEZE_HOLD_N,
                 dt_ctrl,
                 th_blend=self.TH_BL_MAX,
                 calm_blend=1.0,
@@ -3048,14 +3285,8 @@ class WorkbenchPickPlaceStepper:
         )
         return ctrl, self.w_pl
 
-    def step_at(
-        self,
-        model: mujoco.MjModel,
-        data: mujoco.MjData,
-        global_ctrl_step: int,
-        dt_ctrl: float,
-    ) -> tuple[np.ndarray, str, np.ndarray]:
-        """Map a monotonically increasing control step into the 7-phase sequence."""
+    def phase_info_at(self, global_ctrl_step: int) -> tuple[str, int, int, np.ndarray]:
+        """Return ``(phase_name, phase_step, phase_n_steps, target_wrist)`` without side effects."""
         remaining = max(0, int(global_ctrl_step))
         chosen_phase = PICK_PLACE_PHASE_NAMES[-1]
         chosen_step = max(0, int(self.phase_steps[chosen_phase]) - 1)
@@ -3068,10 +3299,254 @@ class WorkbenchPickPlaceStepper:
                 chosen_n = n_steps
                 break
             remaining -= n_steps
+        return chosen_phase, chosen_step, chosen_n, self.wrist_target_by_phase[chosen_phase]
+
+    def step_at(
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        global_ctrl_step: int,
+        dt_ctrl: float,
+    ) -> tuple[np.ndarray, str, np.ndarray]:
+        """Map a monotonically increasing control step into the 7-phase sequence."""
+        chosen_phase, chosen_step, chosen_n, _ = self.phase_info_at(global_ctrl_step)
         ctrl, target_wrist = self.step_phase(
             model, data, chosen_phase, chosen_step, chosen_n, dt_ctrl
         )
         return ctrl, chosen_phase, target_wrist
+
+
+def _build_perturbed_pick_place_scene(
+    *,
+    vial_xy_offset_m: tuple[float, float] = (0.0, 0.0),
+    vial_mass_scale: float = 1.0,
+    vial_friction_scale: float = 1.0,
+) -> tuple[mujoco.MjModel, mujoco.MjData, dict[str, Any]]:
+    """Build the dynamic workbench scene with validated in-memory perturbations."""
+    xy = np.asarray(vial_xy_offset_m, dtype=np.float64)
+    if xy.shape != (2,) or not np.all(np.isfinite(xy)):
+        raise ValueError("vial_xy_offset_m must be a finite two-vector")
+    if abs(float(xy[0])) > 0.10 or abs(float(xy[1])) > 0.10:
+        raise ValueError("vial_xy_offset_m components must lie within [-0.10, 0.10] m")
+    if not math.isfinite(vial_mass_scale) or float(vial_mass_scale) <= 0.0:
+        raise ValueError("vial_mass_scale must be positive and finite")
+    if not math.isfinite(vial_friction_scale) or float(vial_friction_scale) <= 0.0:
+        raise ValueError("vial_friction_scale must be positive and finite")
+
+    prop_pos: tuple[float, float, float] | None = None
+    if float(xy[0]) != 0.0 or float(xy[1]) != 0.0:
+        _, default_prop = compose_anthro_scene.resolve_default_prop_positions(
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+        )
+        prop_pos = (
+            float(default_prop[0]) + float(xy[0]),
+            float(default_prop[1]) + float(xy[1]),
+            float(default_prop[2]),
+        )
+
+    spec = compose_anthro_scene.build_anthro_visual_spec(
+        lod="lod1",
+        covering="none",
+        include_workbench=True,
+        include_tote=True,
+        include_prop=True,
+        prop_pos=prop_pos,
+        dynamic_props=True,
+        pelvis_weld_stand=True,
+    )
+    if float(vial_mass_scale) != 1.0:
+        vial_spec_body = spec.body("prop_calibration_vial")
+        if vial_spec_body is None:
+            raise KeyError("prop_calibration_vial body missing from composed spec")
+        for geom in vial_spec_body.geoms:
+            if float(geom.mass) > 0.0:
+                geom.mass = float(geom.mass) * float(vial_mass_scale)
+
+    model = spec.compile()
+    vial_bid = int(model.body("prop_calibration_vial").id)
+    vial_slide_frictions: list[float] = []
+    for gid in range(model.ngeom):
+        if int(model.geom_bodyid[gid]) != vial_bid:
+            continue
+        if int(model.geom_contype[gid]) == 0 and int(model.geom_conaffinity[gid]) == 0:
+            continue
+        if float(vial_friction_scale) != 1.0:
+            model.geom_friction[gid, :] *= float(vial_friction_scale)
+        vial_slide_frictions.append(float(model.geom_friction[gid, 0]))
+
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    perturbations_info = {
+        "vial_xy_offset_m": [round(float(xy[0]), 6), round(float(xy[1]), 6)],
+        "vial_mass_scale": round(float(vial_mass_scale), 6),
+        "vial_friction_scale": round(float(vial_friction_scale), 6),
+        "vial_mass_kg": round(float(model.body_mass[vial_bid]), 6),
+        "vial_slide_friction": (
+            round(float(vial_slide_frictions[0]), 6) if vial_slide_frictions else None
+        ),
+    }
+    return model, data, perturbations_info
+
+
+def inspect_tote_cavity_geometry(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    *,
+    vial_radius_m: float = 0.030,
+) -> dict[str, Any]:
+    """Compute exact world/local tote rim height, floor height, and interior cavity bounds."""
+    if not math.isfinite(vial_radius_m) or vial_radius_m < 0.0:
+        raise ValueError("vial_radius_m must be non-negative and finite")
+    tote_bid = int(model.body("tote_calibration_tote").id)
+    tote_pos = data.body(tote_bid).xpos.copy()
+    tote_rot = data.body(tote_bid).xmat.reshape(3, 3).copy()
+
+    rim_top_z = -math.inf
+    floor_top_z = -math.inf
+    for gid in range(model.ngeom):
+        if int(model.geom_bodyid[gid]) != tote_bid:
+            continue
+        if int(model.geom_contype[gid]) == 0 and int(model.geom_conaffinity[gid]) == 0:
+            continue
+        mid = int(model.geom_dataid[gid])
+        if mid >= 0:
+            vadr = int(model.mesh_vertadr[mid])
+            vnum = int(model.mesh_vertnum[mid])
+            verts_local = model.mesh_vert[vadr : vadr + vnum]
+            geom_rot = data.geom_xmat[gid].reshape(3, 3)
+            geom_pos = data.geom_xpos[gid]
+            verts_world = verts_local @ geom_rot.T + geom_pos
+            g_max_z = float(np.max(verts_world[:, 2]))
+        else:
+            _, _, dz = _geom_world_half_extents(model, data, gid)
+            g_max_z = float(data.geom_xpos[gid][2]) + dz
+        rim_top_z = max(rim_top_z, g_max_z)
+        gname = str(mujoco.mj_id2name(model, int(mujoco.mjtObj.mjOBJ_GEOM), gid) or "")
+        if "base" in gname:
+            floor_top_z = max(floor_top_z, g_max_z)
+
+    if not math.isfinite(rim_top_z) or not math.isfinite(floor_top_z):
+        raise ValueError("Unable to determine tote rim/floor heights from collision geoms")
+
+    site_id = int(model.site("tote_interior_center_site").id)
+    site_world_pos = data.site_xpos[site_id].copy()
+    site_local_pos = tote_rot.T @ (site_world_pos - tote_pos)
+    site_half_local = np.asarray(model.site_size[site_id], dtype=np.float64).copy()
+    site_world_half = np.abs(data.site_xmat[site_id].reshape(3, 3)) @ site_half_local
+    return {
+        "tote_body_pos_m": [round(float(x), 6) for x in tote_pos],
+        "rim_top_z_m": round(float(rim_top_z), 6),
+        "interior_floor_z_m": round(float(floor_top_z), 6),
+        "interior_center_world_m": [round(float(x), 6) for x in site_world_pos],
+        "interior_half_extents_world_m": [round(float(x), 6) for x in site_world_half],
+        "interior_center_local_m": [round(float(x), 6) for x in site_local_pos],
+        "interior_half_extents_local_m": [round(float(x), 6) for x in site_half_local],
+        "vial_radius_m": round(float(vial_radius_m), 6),
+    }
+
+
+def compute_hand_tote_penetrations(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    *,
+    body_ids: set[int] | None = None,
+    tote_body_id: int | None = None,
+    penetration_tol_m: float = 1e-4,
+) -> dict[str, Any]:
+    """Count hand/forearm-to-tote contacts and analytic geometric penetrations."""
+    arm_hand_bodies = (
+        HAND_COLLISION_BODIES_L
+        + HAND_COLLISION_BODIES_R
+        + ("ulna_l", "radius_l", "ulna_r", "radius_r")
+    )
+    if body_ids is None:
+        check_ids: set[int] = set()
+        for bname in arm_hand_bodies:
+            try:
+                check_ids.add(int(model.body(bname).id))
+            except KeyError:
+                continue
+    else:
+        check_ids = body_ids
+    if tote_body_id is None:
+        tote_bid = int(model.body("tote_calibration_tote").id)
+    else:
+        tote_bid = int(tote_body_id)
+
+    contacts = 0
+    penetrations = 0
+    min_dist = math.inf
+    for idx in range(int(data.ncon)):
+        c = data.contact[idx]
+        b1 = int(model.geom_bodyid[int(c.geom1)])
+        b2 = int(model.geom_bodyid[int(c.geom2)])
+        if (b1 in check_ids and b2 == tote_bid) or (b2 in check_ids and b1 == tote_bid):
+            contacts += 1
+            dist = float(c.dist)
+            if math.isfinite(dist):
+                min_dist = min(min_dist, dist)
+                if dist < -float(penetration_tol_m):
+                    penetrations += 1
+    return {
+        "contact_count": int(contacts),
+        "penetration_count": int(penetrations),
+        "min_dist_mm": _nullable_float(min_dist * 1000.0, 4) if math.isfinite(min_dist) else None,
+    }
+
+
+def evaluate_vial_in_tote_cavity(
+    vial_pos: np.ndarray | tuple[float, float, float],
+    tote_pos: np.ndarray | tuple[float, float, float],
+    tote_xmat: np.ndarray | tuple[float, ...],
+    tote_geometry: dict[str, Any],
+    *,
+    wall_margin_m: float = 0.025,
+) -> dict[str, Any]:
+    """Check whether ``vial_pos`` sits cleanly inside the tote interior cavity in tote frame."""
+    vial = _required_vector3(vial_pos, "vial_pos")
+    tote = _required_vector3(tote_pos, "tote_pos")
+    rot = np.asarray(tote_xmat, dtype=np.float64)
+    if rot.shape == (9,):
+        rot = rot.reshape(3, 3)
+    if rot.shape != (3, 3) or not np.all(np.isfinite(rot)):
+        raise ValueError("tote_xmat must be a finite 3x3 rotation matrix")
+    if not math.isfinite(wall_margin_m) or float(wall_margin_m) < 0.0:
+        raise ValueError("wall_margin_m must be non-negative and finite")
+    local_center = np.asarray(tote_geometry["interior_center_local_m"], dtype=np.float64)
+    local_half = np.asarray(tote_geometry["interior_half_extents_local_m"], dtype=np.float64)
+    vial_radius_m = float(tote_geometry.get("vial_radius_m", 0.030))
+    rel_local = rot.T @ (vial - tote)
+    dx_local = abs(float(rel_local[0] - local_center[0]))
+    dy_local = abs(float(rel_local[1] - local_center[1]))
+    wall_margin_x_m = float(local_half[0]) - dx_local
+    wall_margin_y_m = float(local_half[1]) - dy_local
+    min_wall_margin_m = min(wall_margin_x_m, wall_margin_y_m)
+    inside_xy = bool(min_wall_margin_m >= float(wall_margin_m))
+    rim_z = float(tote_geometry["rim_top_z_m"])
+    floor_z = float(tote_geometry["interior_floor_z_m"])
+    tote_init_z = float(tote_geometry["tote_body_pos_m"][2])
+    floor_local_z = floor_z - tote_init_z
+    rim_local_z = rim_z - tote_init_z
+    inside_z = bool(
+        float(rel_local[2]) >= floor_local_z - 0.010
+        and float(rel_local[2]) <= rim_local_z - 0.020
+    )
+    return {
+        "inside_xy": inside_xy,
+        "inside_cavity": bool(inside_xy and inside_z),
+        "radial_center_error_mm": _nullable_float(
+            math.hypot(dx_local, dy_local) * 1000.0, 4
+        ),
+        "min_wall_margin_mm": _nullable_float(min_wall_margin_m * 1000.0, 4),
+        "min_vial_edge_wall_clearance_mm": _nullable_float(
+            (min_wall_margin_m - vial_radius_m) * 1000.0, 4
+        ),
+        "vial_local_xy_m": [round(float(rel_local[0]), 6), round(float(rel_local[1]), 6)],
+    }
 
 
 def run_workbench_pick_place_harness(
@@ -3088,6 +3563,9 @@ def run_workbench_pick_place_harness(
     lift_height_m: float = 0.08,
     min_normal_force_n: float = 1e-5,
     pinch_feedback: bool = True,
+    vial_xy_offset_m: tuple[float, float] = (0.0, 0.0),
+    vial_mass_scale: float = 1.0,
+    vial_friction_scale: float = 1.0,
 ) -> dict[str, Any]:
     """Run the opt-in dynamic-vial seven-phase pick/place workbench core.
 
@@ -3135,19 +3613,11 @@ def run_workbench_pick_place_harness(
     }
 
     topology = build_coupling_topology()
-    spec = compose_anthro_scene.build_anthro_visual_spec(
-        lod="lod1",
-        covering="none",
-        include_workbench=True,
-        include_tote=True,
-        include_prop=True,
-        dynamic_props=True,
-        pelvis_weld_stand=True,
+    model, data, perturbations_info = _build_perturbed_pick_place_scene(
+        vial_xy_offset_m=vial_xy_offset_m,
+        vial_mass_scale=vial_mass_scale,
+        vial_friction_scale=vial_friction_scale,
     )
-    model = spec.compile()
-    data = mujoco.MjData(model)
-    mujoco.mj_resetDataKeyframe(model, data, 0)
-    mujoco.mj_forward(model, data)
 
     vial_body = "prop_calibration_vial"
     tote_body = "tote_calibration_tote"
@@ -3603,6 +4073,892 @@ def run_workbench_pick_place_harness(
             "pelvis_weld_stand": True,
             "vial_dynamic_under_gravity": True,
             "attachment_or_object_qpos_rewrite_used": False,
+            "perturbations": perturbations_info,
+        },
+        "controller": {
+            "type": "HillMuscleQPController",
+            "persistent_across_phases": True,
+            "shared_coupling_topology": True,
+            "independent_dof_count": int(topology.n_ind),
+        },
+        "summary": summary,
+        "phases": phase_reports,
+    }
+
+
+DEFAULT_PICK_PLACE_GAUNTLET_TRIALS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "nominal",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 1.0,
+        "vial_friction_scale": 1.0,
+    },
+    {
+        "name": "xy_plus_8_0",
+        "vial_xy_offset_m": (0.008, 0.0),
+        "vial_mass_scale": 1.0,
+        "vial_friction_scale": 1.0,
+    },
+    {
+        "name": "xy_minus_5_4",
+        "vial_xy_offset_m": (-0.005, -0.004),
+        "vial_mass_scale": 1.0,
+        "vial_friction_scale": 1.0,
+    },
+    {
+        "name": "mass_light_0p95",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 0.95,
+        "vial_friction_scale": 1.0,
+    },
+    {
+        "name": "mass_heavy_1p15",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 1.15,
+        "vial_friction_scale": 1.0,
+    },
+    {
+        "name": "friction_low_0p90",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 1.0,
+        "vial_friction_scale": 0.90,
+    },
+    {
+        "name": "friction_high_1p05",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 1.0,
+        "vial_friction_scale": 1.05,
+    },
+)
+
+
+def run_workbench_pick_place_gauntlet(
+    trials: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None,
+    **harness_kwargs: Any,
+) -> dict[str, Any]:
+    """Run a deterministic multi-trial perturbation gauntlet with fail-closed reporting."""
+    trial_specs = (
+        list(DEFAULT_PICK_PLACE_GAUNTLET_TRIALS) if trials is None else list(trials)
+    )
+    if not trial_specs:
+        raise ValueError("trials must contain at least one perturbation trial")
+
+    trial_reports: list[dict[str, Any]] = []
+    failure_reasons: list[str] = []
+    passed_count = 0
+    all_nan_free = True
+
+    worst_slip: float | None = None
+    worst_drift: float | None = None
+    worst_transport_err: float | None = None
+    worst_tote_disp: float | None = None
+    worst_place_xy: float | None = None
+    min_upright: float | None = None
+    min_retention: float | None = None
+    total_penetrations = 0
+
+    for idx, spec_item in enumerate(trial_specs):
+        if not isinstance(spec_item, dict):
+            raise ValueError(f"trial {idx} specification must be a dict")
+        name = str(spec_item.get("name") or f"trial_{idx}")
+        xy_raw = spec_item.get("vial_xy_offset_m", (0.0, 0.0))
+        xy_arr = np.asarray(xy_raw, dtype=np.float64)
+        if xy_arr.shape != (2,) or not np.all(np.isfinite(xy_arr)):
+            raise ValueError(
+                f"trial {name!r}: vial_xy_offset_m must be a finite two-vector"
+            )
+        mass_scale = float(spec_item.get("vial_mass_scale", 1.0))
+        fric_scale = float(spec_item.get("vial_friction_scale", 1.0))
+        trial_overrides = {
+            k: v
+            for k, v in spec_item.items()
+            if k not in ("name", "vial_xy_offset_m", "vial_mass_scale", "vial_friction_scale")
+        }
+        call_kwargs = dict(harness_kwargs)
+        call_kwargs.update(trial_overrides)
+
+        report = run_workbench_pick_place_harness(
+            vial_xy_offset_m=(float(xy_arr[0]), float(xy_arr[1])),
+            vial_mass_scale=mass_scale,
+            vial_friction_scale=fric_scale,
+            **call_kwargs,
+        )
+        all_nan_free = all_nan_free and bool(report["nan_free"])
+        if report["passed"]:
+            passed_count += 1
+        else:
+            reasons = list(report.get("failure_reasons") or ["trial_failed"])
+            for reason in reasons:
+                failure_reasons.append(f"{name}:{reason}")
+
+        by_phase = {phase["phase"]: phase for phase in report["phases"]}
+        slips = [
+            by_phase[p]["metrics"].get("max_wrist_relative_slip_mm")
+            for p in ("lift", "hold", "transport")
+            if p in by_phase
+        ]
+        finite_slips = [float(v) for v in slips if v is not None and math.isfinite(float(v))]
+        trial_max_slip = max(finite_slips) if finite_slips else None
+
+        rets = [
+            by_phase[p]["metrics"].get("grasp_retention_ratio")
+            for p in ("lift", "hold", "transport")
+            if p in by_phase
+        ]
+        finite_rets = [float(v) for v in rets if v is not None and math.isfinite(float(v))]
+        trial_min_ret = min(finite_rets) if finite_rets else None
+
+        trial_pens = sum(
+            int(phase["hand_table"]["penetration_substeps"])
+            for phase in report["phases"]
+        )
+        total_penetrations += trial_pens
+
+        summary = report["summary"]
+        hold_drift = summary.get("hold_max_drift_mm")
+        tr_err = summary.get("transport_end_target_error_mm")
+        tote_disp = summary.get("transport_max_tote_displacement_mm")
+        pl_xy = summary.get("place_horizontal_error_mm")
+        pl_up = summary.get("place_upright_cosine")
+
+        if trial_max_slip is not None:
+            worst_slip = (
+                trial_max_slip if worst_slip is None else max(worst_slip, trial_max_slip)
+            )
+        if hold_drift is not None and math.isfinite(float(hold_drift)):
+            worst_drift = (
+                float(hold_drift)
+                if worst_drift is None
+                else max(worst_drift, float(hold_drift))
+            )
+        if tr_err is not None and math.isfinite(float(tr_err)):
+            worst_transport_err = (
+                float(tr_err)
+                if worst_transport_err is None
+                else max(worst_transport_err, float(tr_err))
+            )
+        if tote_disp is not None and math.isfinite(float(tote_disp)):
+            worst_tote_disp = (
+                float(tote_disp)
+                if worst_tote_disp is None
+                else max(worst_tote_disp, float(tote_disp))
+            )
+        if pl_xy is not None and math.isfinite(float(pl_xy)):
+            worst_place_xy = (
+                float(pl_xy)
+                if worst_place_xy is None
+                else max(worst_place_xy, float(pl_xy))
+            )
+        if pl_up is not None and math.isfinite(float(pl_up)):
+            min_upright = (
+                float(pl_up)
+                if min_upright is None
+                else min(min_upright, float(pl_up))
+            )
+        if trial_min_ret is not None:
+            min_retention = (
+                trial_min_ret
+                if min_retention is None
+                else min(min_retention, trial_min_ret)
+            )
+
+        trial_reports.append(
+            {
+                "name": name,
+                "perturbations": report["scene"]["perturbations"],
+                "completed": bool(report["completed"]),
+                "passed": bool(report["passed"]),
+                "failure_reason": report["failure_reason"],
+                "failure_reasons": list(report["failure_reasons"]),
+                "nan_free": bool(report["nan_free"]),
+                "sim_time_s": report["sim_time_s"],
+                "max_wrist_relative_slip_mm": (
+                    _nullable_float(trial_max_slip, 4)
+                    if trial_max_slip is not None
+                    else None
+                ),
+                "min_grasp_retention_ratio": (
+                    _nullable_float(trial_min_ret, 6)
+                    if trial_min_ret is not None
+                    else None
+                ),
+                "hand_table_penetration_substeps": int(trial_pens),
+                "summary": summary,
+            }
+        )
+
+    total_trials = len(trial_reports)
+    failed_count = total_trials - passed_count
+    gauntlet_passed = bool(
+        total_trials > 0
+        and passed_count == total_trials
+        and all_nan_free
+        and not failure_reasons
+    )
+    return {
+        "schema": PICK_PLACE_GAUNTLET_SCHEMA,
+        "simulation_only": True,
+        "physical_operation_authorized": False,
+        "manufacturing_release": False,
+        "exploratory_note": (
+            "Exploratory agent-run MuJoCo perturbation gauntlet under pelvis_weld_stand=True "
+            "and dynamic_props=True. Fails closed on any trial failure; does not claim "
+            "physical grasp qualification, operational authorization, or standing/walking."
+        ),
+        "passed": gauntlet_passed,
+        "nan_free": bool(all_nan_free),
+        "total_trials": int(total_trials),
+        "passed_trials": int(passed_count),
+        "failed_trials": int(failed_count),
+        "pass_rate": round(float(passed_count) / float(total_trials), 6),
+        "failure_reason": failure_reasons[0] if failure_reasons else None,
+        "failure_reasons": failure_reasons,
+        "worst_case": {
+            "max_wrist_relative_slip_mm": (
+                _nullable_float(worst_slip, 4) if worst_slip is not None else None
+            ),
+            "max_hold_drift_mm": (
+                _nullable_float(worst_drift, 4) if worst_drift is not None else None
+            ),
+            "max_transport_end_target_error_mm": (
+                _nullable_float(worst_transport_err, 4)
+                if worst_transport_err is not None
+                else None
+            ),
+            "max_tote_displacement_mm": (
+                _nullable_float(worst_tote_disp, 4)
+                if worst_tote_disp is not None
+                else None
+            ),
+            "max_place_horizontal_error_mm": (
+                _nullable_float(worst_place_xy, 4)
+                if worst_place_xy is not None
+                else None
+            ),
+            "min_place_upright_cosine": (
+                _nullable_float(min_upright, 6) if min_upright is not None else None
+            ),
+            "min_grasp_retention_ratio": (
+                _nullable_float(min_retention, 6) if min_retention is not None else None
+            ),
+            "total_hand_table_penetration_substeps": int(total_penetrations),
+        },
+        "trials": trial_reports,
+    }
+
+
+def run_workbench_vial_to_tote_harness(
+    *,
+    hover_steps: int = 160,
+    pre_grasp_steps: int = 140,
+    pinch_close_steps: int = 160,
+    lift_steps: int = 160,
+    hold_steps: int = 60,
+    transport_steps: int = 220,
+    place_steps: int = 220,
+    frame_skip: int = 5,
+    grasp_dwell_substeps: int = 5,
+    lift_height_m: float = WorkbenchPickPlaceStepper.VIAL_TO_TOTE_LIFT_HEIGHT_M,
+    min_normal_force_n: float = 1e-5,
+    vial_xy_offset_m: tuple[float, float] = (0.0, 0.0),
+    vial_mass_scale: float = 1.0,
+    vial_friction_scale: float = 1.0,
+) -> dict[str, Any]:
+    """Run opt-in dynamic vial-into-tote insertion with rim clearance and cavity gating."""
+    requested = {
+        "hover": hover_steps,
+        "pre_grasp": pre_grasp_steps,
+        "pinch_close": pinch_close_steps,
+        "lift": lift_steps,
+        "hold": hold_steps,
+        "transport": transport_steps,
+        "place": place_steps,
+    }
+    if any(int(value) < 1 for value in requested.values()) or frame_skip < 1:
+        raise ValueError("all phase steps and frame_skip must be >= 1")
+    if place_steps < 4:
+        raise ValueError("place_steps must be >= 4 for lower, release, and settle")
+    if grasp_dwell_substeps < 1:
+        raise ValueError("grasp_dwell_substeps must be >= 1")
+    if not math.isfinite(lift_height_m) or lift_height_m <= 0.0:
+        raise ValueError("lift_height_m must be positive and finite")
+    if not math.isfinite(min_normal_force_n) or min_normal_force_n <= 0.0:
+        raise ValueError("min_normal_force_n must be positive and finite")
+
+    topology = build_coupling_topology()
+    model, data, perturbations_info = _build_perturbed_pick_place_scene(
+        vial_xy_offset_m=vial_xy_offset_m,
+        vial_mass_scale=vial_mass_scale,
+        vial_friction_scale=vial_friction_scale,
+    )
+    tote_geometry = inspect_tote_cavity_geometry(model, data)
+    rim_top_z_m = float(tote_geometry["rim_top_z_m"])
+    tote_floor_z_m = float(tote_geometry["interior_floor_z_m"])
+
+    thresholds: dict[str, float | int] = {
+        "grasp_dwell_substeps": int(grasp_dwell_substeps),
+        "min_normal_force_n": float(min_normal_force_n),
+        "tote_rim_top_z_m": rim_top_z_m,
+        "tote_interior_floor_z_m": tote_floor_z_m,
+        "min_lift_rim_clearance_m": 0.015,
+        "min_transport_rim_clearance_m": 0.005,
+        "min_grasp_retention_ratio": 0.70,
+        "max_wrist_relative_slip_m": 0.035,
+        "max_hold_drift_m": 0.020,
+        "max_hold_speed_mps": 0.15,
+        "max_hold_end_speed_mps": 0.05,
+        "max_transport_end_xy_error_m": 0.050,
+        "max_tote_displacement_m": 0.010,
+        "min_tote_upright_cosine": 0.98,
+        "max_place_base_height_error_m": 0.010,
+        "min_upright_cosine": 0.95,
+        "max_settling_speed_mps": 0.025,
+        "settle_dwell_substeps": 10,
+        "cavity_wall_margin_m": 0.025,
+    }
+
+    vial_body = "prop_calibration_vial"
+    tote_body = "tote_calibration_tote"
+    wrist_body = "lunate_l"
+    initial_vial = data.body(vial_body).xpos.copy()
+    initial_tote = data.body(tote_body).xpos.copy()
+    tote_center = np.asarray(tote_geometry["interior_center_world_m"], dtype=np.float64)
+    place_object = np.array([tote_center[0], tote_center[1], tote_floor_z_m], dtype=np.float64)
+    transport_object = np.array(
+        [tote_center[0], tote_center[1], initial_vial[2] + float(lift_height_m)],
+        dtype=np.float64,
+    )
+
+    stepper = WorkbenchPickPlaceStepper.for_vial_to_tote(
+        model,
+        topology,
+        data,
+        initial_vial=initial_vial,
+        place_object=place_object,
+        q_start=data.qpos[:ANTHRO_NQ].copy(),
+        lift_height_m=lift_height_m,
+        phase_steps=requested,
+        tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+    )
+
+    targets: dict[str, np.ndarray] = {
+        "hover_wrist": stepper.w_ho_ref.copy(),
+        "pre_grasp_wrist": stepper.w_pr.copy(),
+        "pinch_wrist": stepper.w_pi.copy(),
+        "pinch_thumb": stepper.pinch_thumb_target.copy(),
+        "pinch_index": stepper.pinch_index_target.copy(),
+        "lift_wrist": stepper.w_li.copy(),
+        "hold_wrist": stepper.w_li.copy(),
+        "transport_wrist": stepper.w_tr.copy(),
+        "place_wrist": stepper.w_pl.copy(),
+        "lift_object": initial_vial + np.array([0.0, 0.0, float(lift_height_m)]),
+        "transport_object": transport_object,
+        "place_object": place_object,
+    }
+    phase_specs = [
+        {
+            "name": phase_name,
+            "steps": int(requested[phase_name]),
+            "frame_skip": int(frame_skip),
+            "target": stepper.wrist_target_by_phase[phase_name],
+            "ik": stepper.ik_by_name[phase_name],
+            "q_to": stepper.q_by_phase[phase_name],
+        }
+        for phase_name in PICK_PLACE_PHASE_NAMES
+    ]
+
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    dt_s = float(model.opt.timestep)
+    dt_ctrl = dt_s * int(frame_skip)
+    hand_geoms = collect_hand_collision_geoms(model)
+    arm_hand_ids = {
+        int(model.body(bname).id)
+        for bname in (
+            HAND_COLLISION_BODIES_L
+            + HAND_COLLISION_BODIES_R
+            + ("ulna_l", "radius_l", "ulna_r", "radius_r")
+        )
+    }
+    tote_bid = int(model.body(tote_body).id)
+
+    phase_reports: list[dict[str, Any]] = []
+    nan_free = True
+    grasp_acquired = False
+    slip_reference: np.ndarray | None = None
+    lift_initial_base_z_m: float | None = None
+    skip_reason: str | None = None
+    max_tote_disp_all_mm = 0.0
+    min_tote_upright_all = 1.0
+
+    for phase_spec in phase_specs:
+        phase_name = str(phase_spec["name"])
+        if skip_reason is not None:
+            skipped = _skipped_pick_place_phase(
+                phase_spec,
+                reason=skip_reason,
+                grasp_dwell_substeps=grasp_dwell_substeps,
+                min_normal_force_n=min_normal_force_n,
+                targets=targets,
+                initial_tote_position=initial_tote,
+                dt_s=dt_s,
+                thresholds={
+                    **thresholds,
+                    "lift_clear_height_m": rim_top_z_m - compose_anthro_scene.WORKBENCH_SURFACE_Z,
+                },
+            )
+            skipped["hand_tote"] = {
+                "contact_substeps": 0,
+                "penetration_substeps": 0,
+                "max_penetration_count": 0,
+            }
+            phase_reports.append(skipped)
+            continue
+
+        n_steps = int(phase_spec["steps"])
+        target_wrist = np.asarray(phase_spec["target"], dtype=np.float64)
+        start_object = data.body(vial_body).xpos.copy()
+        start_upright = float(data.body(vial_body).xmat[8])
+        start_wrist = data.body(wrist_body).xpos.copy()
+        trace = _new_pick_place_trace()
+        hand_tote_contact_substeps = 0
+        hand_tote_pen_substeps = 0
+        hand_tote_max_pen = 0
+        physics_substeps = 0
+        actual_steps = 0
+        aborted = False
+        lower_steps = 0
+        release_steps = 0
+        if phase_name == "place":
+            lower_steps, release_steps, _ = WorkbenchPickPlaceStepper.place_segment_counts(
+                n_steps
+            )
+
+        for step in range(n_steps):
+            actual_steps = step + 1
+            ctrl, _target_wrist = stepper.step_phase(
+                model, data, phase_name, step, n_steps, dt_ctrl
+            )
+            data.ctrl[:ANTHRO_NU] = ctrl[:ANTHRO_NU]
+            for _substep in range(frame_skip):
+                mujoco.mj_step(model, data)
+                physics_substeps += 1
+                if not pick_place_state_is_finite(data):
+                    nan_free = False
+                    aborted = True
+                    break
+                contacts = collect_pick_place_contacts(model, data)
+                if not contacts.finite:
+                    nan_free = False
+                    aborted = True
+                    break
+                clearance = compute_hand_tabletop_clearance(
+                    model,
+                    data,
+                    tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+                    hand_geoms=hand_geoms,
+                    only_over_table=True,
+                )
+                clearance_mm = clearance["min_clearance_mm"]
+                if clearance_mm is not None:
+                    trace["min_hand_clearance_mm"] = min(
+                        float(trace["min_hand_clearance_mm"]), float(clearance_mm)
+                    )
+                penetration_count = int(clearance["penetration_count"])
+                if penetration_count:
+                    trace["hand_penetration_substeps"] += 1
+                    trace["max_hand_penetration_count"] = max(
+                        int(trace["max_hand_penetration_count"]), penetration_count
+                    )
+                ht_pen = compute_hand_tote_penetrations(
+                    model, data, body_ids=arm_hand_ids, tote_body_id=tote_bid
+                )
+                if ht_pen["contact_count"] > 0:
+                    hand_tote_contact_substeps += 1
+                if ht_pen["penetration_count"] > 0:
+                    hand_tote_pen_substeps += 1
+                    hand_tote_max_pen = max(
+                        hand_tote_max_pen, int(ht_pen["penetration_count"])
+                    )
+                trace["contacts"].append(contacts)
+                trace["grasp"].append(contacts.pinch_sample())
+                obj_pos = data.body(vial_body).xpos.copy()
+                wrist_pos = data.body(wrist_body).xpos.copy()
+                tote_pos = data.body(tote_body).xpos.copy()
+                tote_up = float(data.body(tote_body).xmat[8])
+                max_tote_disp_all_mm = max(
+                    max_tote_disp_all_mm,
+                    float(np.linalg.norm(tote_pos - initial_tote) * 1000.0),
+                )
+                min_tote_upright_all = min(min_tote_upright_all, tote_up)
+                trace["object"].append(obj_pos)
+                trace["wrist"].append(wrist_pos)
+                trace["wrist_local_object"].append(
+                    compute_wrist_local_offset(
+                        obj_pos, wrist_pos, data.body(wrist_body).xmat
+                    )
+                )
+                trace["upright"].append(float(data.body(vial_body).xmat[8]))
+                trace["tote"].append(tote_pos)
+            if aborted:
+                break
+
+        phase_metrics = _build_pick_place_phase_metrics(
+            phase_name,
+            trace,
+            grasp_dwell_substeps=grasp_dwell_substeps,
+            min_normal_force_n=min_normal_force_n,
+            slip_reference=slip_reference,
+            lift_initial_base_z_m=lift_initial_base_z_m,
+            targets=targets,
+            initial_tote_position=initial_tote,
+            dt_s=dt_s,
+            thresholds={
+                **thresholds,
+                "lift_clear_height_m": rim_top_z_m - compose_anthro_scene.WORKBENCH_SURFACE_Z,
+            },
+        )
+        # Augment phase metrics with rim clearance and tote-floor placement evidence.
+        if trace["object"]:
+            obj_arr = np.asarray(trace["object"], dtype=np.float64)
+            phase_metrics["min_base_z_m"] = _nullable_float(np.min(obj_arr[:, 2]), 6)
+            phase_metrics["end_base_z_m"] = _nullable_float(obj_arr[-1, 2], 6)
+            phase_metrics["min_rim_clearance_mm"] = _nullable_float(
+                (float(np.min(obj_arr[:, 2])) - rim_top_z_m) * 1000.0, 4
+            )
+            phase_metrics["end_rim_clearance_mm"] = _nullable_float(
+                (float(obj_arr[-1, 2]) - rim_top_z_m) * 1000.0, 4
+            )
+        else:
+            phase_metrics["min_base_z_m"] = None
+            phase_metrics["end_base_z_m"] = None
+            phase_metrics["min_rim_clearance_mm"] = None
+            phase_metrics["end_rim_clearance_mm"] = None
+
+        if phase_name == "transport" and trace["object"]:
+            phase_metrics["end_cavity"] = evaluate_vial_in_tote_cavity(
+                data.body(vial_body).xpos,
+                data.body(tote_body).xpos,
+                data.body(tote_body).xmat,
+                tote_geometry,
+                wall_margin_m=float(thresholds["cavity_wall_margin_m"]),
+            )
+        elif phase_name == "place" and trace["object"]:
+            tote_support: list[bool] = []
+            released: list[bool] = []
+            for snapshot in trace["contacts"]:
+                s_force, s_fin = _positive_normal_force(snapshot.vial_tote)
+                tote_support.append(bool(s_fin and s_force >= min_normal_force_n))
+                released.append(
+                    not (
+                        snapshot.thumb
+                        or snapshot.index
+                        or snapshot.other_left_hand
+                        or snapshot.right_hand
+                    )
+                )
+            tote_place = compute_placement_metrics(
+                trace["object"],
+                trace["upright"],
+                tote_support,
+                released,
+                place_target=place_object,
+                dt_s=dt_s,
+                max_settling_speed_mps=float(thresholds["max_settling_speed_mps"]),
+                required_settle_dwell_substeps=int(thresholds["settle_dwell_substeps"]),
+            )
+            cavity_eval = evaluate_vial_in_tote_cavity(
+                data.body(vial_body).xpos,
+                data.body(tote_body).xpos,
+                data.body(tote_body).xmat,
+                tote_geometry,
+                wall_margin_m=float(thresholds["cavity_wall_margin_m"]),
+            )
+            orig_table_supported = bool(phase_metrics.get("table_supported", False))
+            phase_metrics.update(tote_place)
+            phase_metrics["tote_supported"] = tote_place["table_supported"]
+            phase_metrics["table_supported"] = orig_table_supported
+            phase_metrics["cavity"] = cavity_eval
+            phase_metrics["inside_tote_cavity"] = bool(cavity_eval["inside_cavity"])
+
+        state_finite = pick_place_state_is_finite(data) and not aborted
+        end_object = data.body(vial_body).xpos.copy() if state_finite else None
+        end_wrist = data.body(wrist_body).xpos.copy() if state_finite else None
+        end_wrist_error_mm = (
+            _nullable_float(np.linalg.norm(target_wrist - end_wrist) * 1000.0, 4)
+            if end_wrist is not None
+            else None
+        )
+        phase_reports.append(
+            {
+                "phase": phase_name,
+                "status": "failed_nonfinite" if aborted else "completed",
+                "skip_reason": None,
+                "requested_steps": n_steps,
+                "requested_substeps": n_steps * frame_skip,
+                "actual_steps": int(actual_steps),
+                "actual_substeps": int(physics_substeps),
+                "metric_substeps": int(len(trace["object"])),
+                "target_wrist_pos_m": _nullable_vector(target_wrist),
+                "start_wrist_pos_m": _nullable_vector(start_wrist),
+                "end_wrist_pos_m": _nullable_vector(end_wrist)
+                if end_wrist is not None
+                else None,
+                "end_wrist_error_mm": end_wrist_error_mm,
+                "ik": _pick_place_ik_report(phase_spec["ik"]),
+                "object_start_pos_m": _nullable_vector(start_object),
+                "object_end_pos_m": _nullable_vector(end_object)
+                if end_object is not None
+                else None,
+                "object_start_upright_cosine": _nullable_float(start_upright),
+                "object_end_upright_cosine": (
+                    _nullable_float(data.body(vial_body).xmat[8])
+                    if state_finite
+                    else None
+                ),
+                "contact_evidence": _phase_contact_evidence(trace["contacts"]),
+                "hand_table": _phase_hand_table_metrics(trace),
+                "hand_tote": {
+                    "contact_substeps": int(hand_tote_contact_substeps),
+                    "penetration_substeps": int(hand_tote_pen_substeps),
+                    "max_penetration_count": int(hand_tote_max_pen),
+                },
+                "place_segments": (
+                    {
+                        "lower": {
+                            "requested_steps": int(lower_steps),
+                            "actual_steps": int(min(actual_steps, lower_steps)),
+                        },
+                        "release": {
+                            "requested_steps": int(release_steps),
+                            "actual_steps": int(
+                                min(max(actual_steps - lower_steps, 0), release_steps)
+                            ),
+                        },
+                        "settle": {
+                            "requested_steps": int(
+                                n_steps - lower_steps - release_steps
+                            ),
+                            "actual_steps": int(
+                                max(actual_steps - lower_steps - release_steps, 0)
+                            ),
+                        },
+                    }
+                    if phase_name == "place"
+                    else None
+                ),
+                "metrics": phase_metrics,
+            }
+        )
+
+        if aborted:
+            skip_reason = "nonfinite_state"
+            continue
+        if phase_name == "pinch_close":
+            grasp_acquired = bool(phase_metrics["grasp"]["acquired"])
+            if not grasp_acquired:
+                skip_reason = "grasp_not_acquired"
+            else:
+                slip_reference = compute_wrist_local_offset(
+                    data.body(vial_body).xpos,
+                    data.body(wrist_body).xpos,
+                    data.body(wrist_body).xmat,
+                )
+                lift_initial_base_z_m = float(data.body(vial_body).xpos[2])
+
+    completed = bool(
+        nan_free and skip_reason is None and grasp_acquired and len(phase_reports) == 7
+    )
+    by_phase = {report["phase"]: report for report in phase_reports}
+    failure_reasons: list[str] = []
+    if not nan_free:
+        failure_reasons.append("nonfinite_state")
+    if not grasp_acquired:
+        failure_reasons.append("grasp_not_acquired")
+
+    if completed:
+        lift_metrics = by_phase["lift"]["metrics"]
+        lift_rim_clr = lift_metrics.get("end_rim_clearance_mm")
+        if lift_rim_clr is None or float(lift_rim_clr) < float(
+            thresholds["min_lift_rim_clearance_m"]
+        ) * 1000.0:
+            failure_reasons.append("lift_rim_clearance_below_threshold")
+        lift_contacts = by_phase["lift"]["contact_evidence"]
+        if (
+            lift_contacts["vial_table_contact_substeps"] >= int(lift_contacts["actual_substeps"])
+            and int(lift_contacts["actual_substeps"]) > 0
+        ):
+            failure_reasons.append("lift_table_contact_persisted")
+
+        for phase_name in ("lift", "hold", "transport"):
+            failure_reasons.extend(
+                grasp_phase_failure_reasons(
+                    phase_name, by_phase[phase_name]["metrics"], thresholds
+                )
+            )
+
+        for phase_report in phase_reports:
+            if int(phase_report["hand_table"]["penetration_substeps"]) > 0:
+                failure_reasons.append(f"{phase_report['phase']}_hand_table_penetration")
+            if int(phase_report["hand_tote"]["penetration_substeps"]) > 0:
+                failure_reasons.append(f"{phase_report['phase']}_hand_tote_penetration")
+
+        hold_metrics = by_phase["hold"]["metrics"]
+        hold_drift = hold_metrics.get("max_hold_drift_mm")
+        if hold_drift is None or float(hold_drift) > float(
+            thresholds["max_hold_drift_m"]
+        ) * 1000.0:
+            failure_reasons.append("hold_drift_above_threshold")
+        for metric_name, threshold_name, reason in (
+            ("max_object_speed_mps", "max_hold_speed_mps", "hold_speed_above_threshold"),
+            (
+                "end_object_speed_mps",
+                "max_hold_end_speed_mps",
+                "hold_end_speed_above_threshold",
+            ),
+        ):
+            value = hold_metrics.get(metric_name)
+            if value is None or float(value) > float(thresholds[threshold_name]):
+                failure_reasons.append(reason)
+
+        tr_metrics = by_phase["transport"]["metrics"]
+        tr_rim_clr = tr_metrics.get("min_rim_clearance_mm")
+        if tr_rim_clr is None or float(tr_rim_clr) < float(
+            thresholds["min_transport_rim_clearance_m"]
+        ) * 1000.0:
+            failure_reasons.append("transport_rim_clearance_below_threshold")
+        tr_xy_err = tr_metrics.get("end_xy_target_error_mm")
+        if tr_xy_err is None or float(tr_xy_err) > float(
+            thresholds["max_transport_end_xy_error_m"]
+        ) * 1000.0:
+            failure_reasons.append("transport_end_xy_error_above_threshold")
+        tr_cavity = tr_metrics.get("end_cavity") or {}
+        if tr_cavity.get("inside_xy") is not True:
+            failure_reasons.append("transport_end_outside_tote_cavity_xy")
+
+        if max_tote_disp_all_mm > float(thresholds["max_tote_displacement_m"]) * 1000.0:
+            failure_reasons.append("tote_displacement_above_threshold")
+        if min_tote_upright_all < float(thresholds["min_tote_upright_cosine"]):
+            failure_reasons.append("tote_upright_cosine_below_threshold")
+
+        pl_metrics = by_phase["place"]["metrics"]
+        if pl_metrics.get("inside_tote_cavity") is not True:
+            failure_reasons.append("place_outside_tote_cavity")
+        pl_z_err = pl_metrics.get("final_base_height_error_mm")
+        if pl_z_err is None or float(pl_z_err) > float(
+            thresholds["max_place_base_height_error_m"]
+        ) * 1000.0:
+            failure_reasons.append("place_base_height_error_above_threshold")
+        pl_up = pl_metrics.get("upright_cosine")
+        if pl_up is None or float(pl_up) < float(thresholds["min_upright_cosine"]):
+            failure_reasons.append("place_upright_cosine_below_threshold")
+        if pl_metrics.get("tote_supported") is not True:
+            failure_reasons.append("place_tote_support_not_confirmed")
+        if pl_metrics.get("hand_released") is not True:
+            failure_reasons.append("place_hand_release_not_confirmed")
+        pl_spd = pl_metrics.get("end_settling_speed_mps")
+        if pl_spd is None or float(pl_spd) > float(thresholds["max_settling_speed_mps"]):
+            failure_reasons.append("place_settling_speed_above_threshold")
+        if int(pl_metrics.get("settled_dwell_substeps") or 0) < int(
+            thresholds["settle_dwell_substeps"]
+        ):
+            failure_reasons.append("place_settle_dwell_below_threshold")
+
+    if not completed and not failure_reasons:
+        failure_reasons.append("sequence_incomplete")
+    passed = bool(completed and nan_free and grasp_acquired and not failure_reasons)
+    total_actual_steps = sum(int(report["actual_steps"]) for report in phase_reports)
+    total_actual_substeps = sum(
+        int(report["actual_substeps"]) for report in phase_reports
+    )
+    pl_m = by_phase["place"]["metrics"]
+    summary = {
+        "grasp_acquired": bool(grasp_acquired),
+        "pinch_qualified_substeps": int(
+            by_phase["pinch_close"]["metrics"]["grasp"]["qualified_substeps"]
+        ),
+        "pinch_max_dwell_substeps": int(
+            by_phase["pinch_close"]["metrics"]["grasp"][
+                "max_consecutive_qualified_substeps"
+            ]
+        ),
+        "lift_end_height_gain_mm": by_phase["lift"]["metrics"].get("end_height_gain_mm"),
+        "lift_end_rim_clearance_mm": by_phase["lift"]["metrics"].get(
+            "end_rim_clearance_mm"
+        ),
+        "hold_max_drift_mm": by_phase["hold"]["metrics"].get("max_hold_drift_mm"),
+        "transport_min_rim_clearance_mm": by_phase["transport"]["metrics"].get(
+            "min_rim_clearance_mm"
+        ),
+        "transport_end_xy_error_mm": by_phase["transport"]["metrics"].get(
+            "end_xy_target_error_mm"
+        ),
+        "max_tote_displacement_mm": _nullable_float(max_tote_disp_all_mm, 4),
+        "min_tote_upright_cosine": _nullable_float(min_tote_upright_all, 6),
+        "place_inside_tote_cavity": pl_m.get("inside_tote_cavity"),
+        "place_radial_center_error_mm": (
+            (pl_m.get("cavity") or {}).get("radial_center_error_mm")
+            if isinstance(pl_m.get("cavity"), dict)
+            else None
+        ),
+        "place_min_wall_margin_mm": (
+            (pl_m.get("cavity") or {}).get("min_wall_margin_mm")
+            if isinstance(pl_m.get("cavity"), dict)
+            else None
+        ),
+        "place_base_height_error_mm": pl_m.get("final_base_height_error_mm"),
+        "place_upright_cosine": pl_m.get("upright_cosine"),
+        "place_tote_supported": pl_m.get("tote_supported"),
+        "place_hand_released": pl_m.get("hand_released"),
+        "place_settled_dwell_substeps": pl_m.get("settled_dwell_substeps"),
+        "total_hand_table_penetration_substeps": sum(
+            int(p["hand_table"]["penetration_substeps"]) for p in phase_reports
+        ),
+        "total_hand_tote_penetration_substeps": sum(
+            int(p["hand_tote"]["penetration_substeps"]) for p in phase_reports
+        ),
+        "total_hand_tote_contact_substeps": sum(
+            int(p["hand_tote"]["contact_substeps"]) for p in phase_reports
+        ),
+    }
+    return {
+        "schema": VIAL_TO_TOTE_SCHEMA,
+        "simulation_only": True,
+        "physical_operation_authorized": False,
+        "manufacturing_release": False,
+        "exploratory_note": (
+            "Exploratory agent-run MuJoCo dynamic vial-into-tote insertion under "
+            "pelvis_weld_stand=True and dynamic_props=True. Not physical grasp "
+            "qualification, operational authorization, manufacturing release, or standing/walking."
+        ),
+        "completed": bool(completed),
+        "passed": passed,
+        "failure_reason": failure_reasons[0] if failure_reasons else None,
+        "failure_reasons": failure_reasons,
+        "phase_order": list(PICK_PLACE_PHASE_NAMES),
+        "tote_geometry": tote_geometry,
+        "fixed_place_target_m": _nullable_vector(place_object),
+        "fixed_targets_m": {
+            name: _nullable_vector(value) for name, value in targets.items()
+        },
+        "thresholds": thresholds,
+        "requested_steps": requested,
+        "frame_skip": int(frame_skip),
+        "physics_timestep_s": _nullable_float(dt_s, 9),
+        "actual_steps": int(total_actual_steps),
+        "actual_substeps": int(total_actual_substeps),
+        "sim_time_s": _nullable_float(total_actual_substeps * dt_s, 6),
+        "nan_free": bool(nan_free),
+        "scene": {
+            "lod": "lod1",
+            "covering": "none",
+            "dynamic_props": True,
+            "pelvis_weld_stand": True,
+            "vial_dynamic_under_gravity": True,
+            "tote_dynamic_under_gravity": True,
+            "attachment_or_object_qpos_rewrite_used": False,
+            "perturbations": perturbations_info,
         },
         "controller": {
             "type": "HillMuscleQPController",
@@ -3619,7 +4975,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
-        choices=("reach", "harness", "pick_place", "both"),
+        choices=("reach", "harness", "pick_place", "gauntlet", "vial_to_tote", "both"),
         default="both",
     )
     parser.add_argument("--steps", type=int, default=300)
@@ -3633,6 +4989,10 @@ def main(argv: list[str] | None = None) -> int:
         payload = run_workbench_manipulation_harness()
     elif args.mode == "pick_place":
         payload = run_workbench_pick_place_harness()
+    elif args.mode == "gauntlet":
+        payload = run_workbench_pick_place_gauntlet()
+    elif args.mode == "vial_to_tote":
+        payload = run_workbench_vial_to_tote_harness()
     else:
         payload = {
             "reach_benchmark": run_workbench_reach_benchmark(steps=args.steps),
