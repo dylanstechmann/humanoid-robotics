@@ -75,6 +75,7 @@ def _get_fresh_qp() -> tuple[Any, int]:
             not hasattr(mod, "build_lifted_transit_waypoint")
             or not hasattr(mod, "WorkbenchPickPlaceStepper")
             or not hasattr(mod.WorkbenchPickPlaceStepper, "for_vial_to_tote")
+            or not hasattr(mod.WorkbenchPickPlaceStepper, "phase_info_at")
             or not hasattr(mod, "run_workbench_vial_to_tote_harness")
             or "q_err_clip"
             not in inspect.signature(mod.HillMuscleQPController.__init__).parameters
@@ -98,6 +99,7 @@ def _get_fresh_qp() -> tuple[Any, int]:
         or not hasattr(_QP_MOD, "build_lifted_transit_waypoint")
         or not hasattr(_QP_MOD, "WorkbenchPickPlaceStepper")
         or not hasattr(_QP_MOD.WorkbenchPickPlaceStepper, "for_vial_to_tote")
+        or not hasattr(_QP_MOD.WorkbenchPickPlaceStepper, "phase_info_at")
         or not hasattr(_QP_MOD, "run_workbench_vial_to_tote_harness")
         or "q_err_clip"
         not in inspect.signature(_QP_MOD.HillMuscleQPController.__init__).parameters
@@ -251,6 +253,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _pp_grasp_retained: bool = False
     _pp_slip_reference: np.ndarray | None = None
     _pp_slip_anchor_time: float | None = None
+    _pp_slip_samples: list[tuple[float, float]] | None = None
     _pp_wrist_local_slip_mm: float | None = None
     _pp_peak_wrist_local_slip_mm: float | None = None
     _active_preset: str = ""
@@ -394,6 +397,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     def _reset_pp_slip_state(self) -> None:
         self._pp_slip_reference = None
         self._pp_slip_anchor_time = None
+        self._pp_slip_samples = None
         self._pp_wrist_local_slip_mm = None
         self._pp_peak_wrist_local_slip_mm = None
 
@@ -614,16 +618,17 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._qp_resync_controller = False
         return qp_mod, self._pp_stepper
 
-    def _compute_pick_place_qp_ctrl(
-        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
-    ) -> np.ndarray:
-        qp_mod, stepper = self._ensure_pick_place_qp(model, data)
-        t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
-        elapsed = max(0.0, float(data.time) - t0)
-        ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
-        ctrl, phase_name, target_wrist = stepper.step_at(
-            model, data, ctrl_step, dt_ctrl
-        )
+    def _update_pick_place_telemetry(
+        self,
+        qp_mod: Any,
+        stepper: Any,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        phase_name: str,
+        target_wrist: np.ndarray,
+        *,
+        record_sample: bool = True,
+    ) -> None:
         self._qp_wrist_error_mm = (
             float(np.linalg.norm(target_wrist - data.body("lunate_l").xpos)) * 1000.0
         )
@@ -640,9 +645,25 @@ class AnthroSimPlugin(plugin.SimPlugin):
             retained = False
         self._pp_grasp_retained = retained
 
+        sim_t = float(data.time)
+        if self._pp_slip_samples:
+            self._pp_slip_samples = [
+                (t, s) for t, s in self._pp_slip_samples if t <= sim_t + 1e-9
+            ]
+
         if phase_name in ("hover", "pre_grasp", "pinch_close"):
             self._reset_pp_slip_state()
+            if stepper is not None:
+                stepper._q_ti_seated = None
+                if phase_name == "hover":
+                    stepper._w_h_act = None
+                    stepper._q_h_act = None
         elif phase_name in ("lift", "hold", "transport"):
+            if (
+                self._pp_slip_anchor_time is not None
+                and sim_t < float(self._pp_slip_anchor_time) - 1e-9
+            ):
+                self._reset_pp_slip_state()
             try:
                 cur_offset = qp_mod.compute_wrist_local_offset(
                     data.body("prop_calibration_vial").xpos,
@@ -652,22 +673,101 @@ class AnthroSimPlugin(plugin.SimPlugin):
             except KeyError:
                 self._pp_wrist_local_slip_mm = None
             else:
-                if self._pp_slip_reference is None:
+                if self._pp_slip_reference is None and record_sample:
                     self._pp_slip_reference = cur_offset.copy()
-                    self._pp_slip_anchor_time = float(data.time)
-                slip_mm = (
-                    float(np.linalg.norm(cur_offset - self._pp_slip_reference)) * 1000.0
-                )
-                if math.isfinite(slip_mm):
-                    self._pp_wrist_local_slip_mm = slip_mm
-                    if self._pp_peak_wrist_local_slip_mm is None:
-                        self._pp_peak_wrist_local_slip_mm = slip_mm
-                    else:
-                        self._pp_peak_wrist_local_slip_mm = max(
-                            self._pp_peak_wrist_local_slip_mm, slip_mm
-                        )
+                    self._pp_slip_anchor_time = sim_t
+                if self._pp_slip_reference is not None:
+                    slip_mm = (
+                        float(np.linalg.norm(cur_offset - self._pp_slip_reference))
+                        * 1000.0
+                    )
+                    if math.isfinite(slip_mm):
+                        self._pp_wrist_local_slip_mm = slip_mm
+                        if self._pp_slip_samples is None:
+                            self._pp_slip_samples = []
+                        if record_sample:
+                            if (
+                                self._pp_slip_samples
+                                and abs(self._pp_slip_samples[-1][0] - sim_t) <= 1e-9
+                            ):
+                                self._pp_slip_samples[-1] = (sim_t, slip_mm)
+                            else:
+                                self._pp_slip_samples.append((sim_t, slip_mm))
+                        peak_vals = [s for _, s in self._pp_slip_samples]
+                        peak_vals.append(slip_mm)
+                        self._pp_peak_wrist_local_slip_mm = max(peak_vals)
+                else:
+                    self._pp_wrist_local_slip_mm = None
+                    self._pp_peak_wrist_local_slip_mm = (
+                        max(s for _, s in self._pp_slip_samples)
+                        if self._pp_slip_samples
+                        else None
+                    )
         else:
             self._pp_wrist_local_slip_mm = None
+            self._pp_peak_wrist_local_slip_mm = (
+                max(s for _, s in self._pp_slip_samples)
+                if self._pp_slip_samples
+                else None
+            )
+
+    def _sync_scrubbed_telemetry(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._is_pick_place_mode(self.play_mode):
+            if self._pp_stepper is None or self._pp_mode != self.play_mode:
+                return
+            t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
+            if float(data.time) < t0 - 1e-9:
+                self._reset_qp_state()
+                return
+            qp_mod, _ = _get_fresh_qp()
+            dt_ctrl = float(model.opt.timestep) * max(
+                1, int(self.policy_frame_skip)
+            )
+            ctrl_step = max(0, int(round(max(0.0, float(data.time) - t0) / dt_ctrl)))
+            phase_name, _, _, target_wrist = self._pp_stepper.phase_info_at(ctrl_step)
+            self._update_pick_place_telemetry(
+                qp_mod,
+                self._pp_stepper,
+                model,
+                data,
+                phase_name,
+                target_wrist,
+                record_sample=False,
+            )
+        elif (
+            self.play_mode == "physics_workbench_qp"
+            and self._qp_target_pos is not None
+        ):
+            self._qp_wrist_error_mm = (
+                float(
+                    np.linalg.norm(
+                        self._qp_target_pos - data.body("lunate_l").xpos
+                    )
+                )
+                * 1000.0
+            )
+
+    def _compute_pick_place_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        qp_mod, stepper = self._ensure_pick_place_qp(model, data)
+        t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
+        ctrl, phase_name, target_wrist = stepper.step_at(
+            model, data, ctrl_step, dt_ctrl
+        )
+        self._update_pick_place_telemetry(
+            qp_mod,
+            stepper,
+            model,
+            data,
+            phase_name,
+            target_wrist,
+            record_sample=True,
+        )
         return ctrl
 
     def _apply_kinematic_pose(
@@ -1219,17 +1319,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self, event: user_messages.ReplayPickPlaceEvent
     ) -> None:
         del event
-        if not self._is_pick_place_mode(self.play_mode):
-            self.on_apply_preset(
-                user_messages.ApplyPresetEvent(preset="pick_place_tabletop")
-            )
-            return
-        self.clip = "stand_neutral"
-        self.hand_posture = "open"
-        self.phase = 0.0
-        self._kinematic_dirty = True
-        self._applied_kinematic_key = None
-        self._restart_sim_state(unpause=True)
+        target_preset = (
+            "pick_place_vial_to_tote"
+            if self.play_mode == "physics_vial_to_tote_qp"
+            else "pick_place_tabletop"
+        )
+        self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
 
     @messages.handler
     def on_pre_step(self, event: messages.PreStepEvent) -> None:
@@ -1362,4 +1457,6 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
         if not self._snapshot_dirty and not time_changed:
             return
+        if not self._stepped_this_tick:
+            self._sync_scrubbed_telemetry(event.model, event.data)
         self._publish_snapshot(event.model, event.data)

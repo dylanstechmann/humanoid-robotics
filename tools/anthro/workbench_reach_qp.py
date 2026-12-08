@@ -2347,13 +2347,13 @@ class WorkbenchPickPlaceStepper:
     TH_TARGET = np.array([0.80, 0.65, 0.52, 0.18, 0.50], dtype=np.float64)
     TH_BL_MAX: float = 0.90
     SQUEEZE_N: float = 18.0
-    SQUEEZE_HOLD_N: float = 20.0
-    LOCK_BLEND: float = 0.62
-    CALM_KP_P: float = 1850.0
-    CALM_KD_P: float = 265.0
-    CALM_KI_P: float = 550.0
-    CALM_KP_TI: float = 15.0
-    CALM_KD_TI: float = 0.32
+    SQUEEZE_HOLD_N: float = 22.0
+    LOCK_BLEND: float = 0.80
+    CALM_KP_P: float = 1800.0
+    CALM_KD_P: float = 195.0
+    CALM_KI_P: float = 600.0
+    CALM_KP_TI: float = 12.0
+    CALM_KD_TI: float = 0.28
     TRIM_XY = np.array([0.04614, -0.032], dtype=np.float64)
     PLACE_EXTRA_XY = np.array([0.042, 0.012], dtype=np.float64)
     DEFAULT_PHASE_STEPS: dict[str, int] = {
@@ -2742,6 +2742,10 @@ class WorkbenchPickPlaceStepper:
     def resync_from_data(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
         nu = min(int(model.nu), ANTHRO_NU)
         self.ap[:nu] = np.clip(data.act[:nu], 0.0, 1.0)
+        self.ipos.fill(0.0)
+        self.iori.fill(0.0)
+        self.ijnt.fill(0.0)
+        self.iti.fill(0.0)
 
     def _compute_ctrl(
         self,
@@ -3160,14 +3164,8 @@ class WorkbenchPickPlaceStepper:
         )
         return ctrl, self.w_pl
 
-    def step_at(
-        self,
-        model: mujoco.MjModel,
-        data: mujoco.MjData,
-        global_ctrl_step: int,
-        dt_ctrl: float,
-    ) -> tuple[np.ndarray, str, np.ndarray]:
-        """Map a monotonically increasing control step into the 7-phase sequence."""
+    def phase_info_at(self, global_ctrl_step: int) -> tuple[str, int, int, np.ndarray]:
+        """Return ``(phase_name, phase_step, phase_n_steps, target_wrist)`` without side effects."""
         remaining = max(0, int(global_ctrl_step))
         chosen_phase = PICK_PLACE_PHASE_NAMES[-1]
         chosen_step = max(0, int(self.phase_steps[chosen_phase]) - 1)
@@ -3180,6 +3178,17 @@ class WorkbenchPickPlaceStepper:
                 chosen_n = n_steps
                 break
             remaining -= n_steps
+        return chosen_phase, chosen_step, chosen_n, self.wrist_target_by_phase[chosen_phase]
+
+    def step_at(
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        global_ctrl_step: int,
+        dt_ctrl: float,
+    ) -> tuple[np.ndarray, str, np.ndarray]:
+        """Map a monotonically increasing control step into the 7-phase sequence."""
+        chosen_phase, chosen_step, chosen_n, _ = self.phase_info_at(global_ctrl_step)
         ctrl, target_wrist = self.step_phase(
             model, data, chosen_phase, chosen_step, chosen_n, dt_ctrl
         )
@@ -3384,27 +3393,36 @@ def evaluate_vial_in_tote_cavity(
         rot = rot.reshape(3, 3)
     if rot.shape != (3, 3) or not np.all(np.isfinite(rot)):
         raise ValueError("tote_xmat must be a finite 3x3 rotation matrix")
+    if not math.isfinite(wall_margin_m) or float(wall_margin_m) < 0.0:
+        raise ValueError("wall_margin_m must be non-negative and finite")
     local_center = np.asarray(tote_geometry["interior_center_local_m"], dtype=np.float64)
     local_half = np.asarray(tote_geometry["interior_half_extents_local_m"], dtype=np.float64)
+    vial_radius_m = float(tote_geometry.get("vial_radius_m", 0.030))
     rel_local = rot.T @ (vial - tote)
     dx_local = abs(float(rel_local[0] - local_center[0]))
     dy_local = abs(float(rel_local[1] - local_center[1]))
-    allow_x = max(0.0, float(local_half[0]) - float(wall_margin_m))
-    allow_y = max(0.0, float(local_half[1]) - float(wall_margin_m))
-    clearance_x_m = allow_x - dx_local
-    clearance_y_m = allow_y - dy_local
-    inside_xy = bool(clearance_x_m >= 0.0 and clearance_y_m >= 0.0)
+    wall_margin_x_m = float(local_half[0]) - dx_local
+    wall_margin_y_m = float(local_half[1]) - dy_local
+    min_wall_margin_m = min(wall_margin_x_m, wall_margin_y_m)
+    inside_xy = bool(min_wall_margin_m >= float(wall_margin_m))
     rim_z = float(tote_geometry["rim_top_z_m"])
     floor_z = float(tote_geometry["interior_floor_z_m"])
-    inside_z = bool(float(vial[2]) >= floor_z - 0.010 and float(vial[2]) <= rim_z - 0.020)
+    tote_init_z = float(tote_geometry["tote_body_pos_m"][2])
+    floor_local_z = floor_z - tote_init_z
+    rim_local_z = rim_z - tote_init_z
+    inside_z = bool(
+        float(rel_local[2]) >= floor_local_z - 0.010
+        and float(rel_local[2]) <= rim_local_z - 0.020
+    )
     return {
         "inside_xy": inside_xy,
         "inside_cavity": bool(inside_xy and inside_z),
         "radial_center_error_mm": _nullable_float(
             math.hypot(dx_local, dy_local) * 1000.0, 4
         ),
-        "min_wall_margin_mm": _nullable_float(
-            min(clearance_x_m, clearance_y_m) * 1000.0, 4
+        "min_wall_margin_mm": _nullable_float(min_wall_margin_m * 1000.0, 4),
+        "min_vial_edge_wall_clearance_mm": _nullable_float(
+            (min_wall_margin_m - vial_radius_m) * 1000.0, 4
         ),
         "vial_local_xy_m": [round(float(rel_local[0]), 6), round(float(rel_local[1]), 6)],
     }
@@ -4019,8 +4037,15 @@ def run_workbench_pick_place_gauntlet(
     total_penetrations = 0
 
     for idx, spec_item in enumerate(trial_specs):
+        if not isinstance(spec_item, dict):
+            raise ValueError(f"trial {idx} specification must be a dict")
         name = str(spec_item.get("name") or f"trial_{idx}")
-        xy_off = tuple(spec_item.get("vial_xy_offset_m", (0.0, 0.0)))
+        xy_raw = spec_item.get("vial_xy_offset_m", (0.0, 0.0))
+        xy_arr = np.asarray(xy_raw, dtype=np.float64)
+        if xy_arr.shape != (2,) or not np.all(np.isfinite(xy_arr)):
+            raise ValueError(
+                f"trial {name!r}: vial_xy_offset_m must be a finite two-vector"
+            )
         mass_scale = float(spec_item.get("vial_mass_scale", 1.0))
         fric_scale = float(spec_item.get("vial_friction_scale", 1.0))
         trial_overrides = {
@@ -4032,7 +4057,7 @@ def run_workbench_pick_place_gauntlet(
         call_kwargs.update(trial_overrides)
 
         report = run_workbench_pick_place_harness(
-            vial_xy_offset_m=(float(xy_off[0]), float(xy_off[1])),
+            vial_xy_offset_m=(float(xy_arr[0]), float(xy_arr[1])),
             vial_mass_scale=mass_scale,
             vial_friction_scale=fric_scale,
             **call_kwargs,
@@ -4214,6 +4239,9 @@ def run_workbench_vial_to_tote_harness(
     grasp_dwell_substeps: int = 5,
     lift_height_m: float = WorkbenchPickPlaceStepper.VIAL_TO_TOTE_LIFT_HEIGHT_M,
     min_normal_force_n: float = 1e-5,
+    vial_xy_offset_m: tuple[float, float] = (0.0, 0.0),
+    vial_mass_scale: float = 1.0,
+    vial_friction_scale: float = 1.0,
 ) -> dict[str, Any]:
     """Run opt-in dynamic vial-into-tote insertion with rim clearance and cavity gating."""
     requested = {
@@ -4237,7 +4265,11 @@ def run_workbench_vial_to_tote_harness(
         raise ValueError("min_normal_force_n must be positive and finite")
 
     topology = build_coupling_topology()
-    model, data, perturbations_info = _build_perturbed_pick_place_scene()
+    model, data, perturbations_info = _build_perturbed_pick_place_scene(
+        vial_xy_offset_m=vial_xy_offset_m,
+        vial_mass_scale=vial_mass_scale,
+        vial_friction_scale=vial_friction_scale,
+    )
     tote_geometry = inspect_tote_cavity_geometry(model, data)
     rim_top_z_m = float(tote_geometry["rim_top_z_m"])
     tote_floor_z_m = float(tote_geometry["interior_floor_z_m"])
@@ -4522,8 +4554,10 @@ def run_workbench_vial_to_tote_harness(
                 tote_geometry,
                 wall_margin_m=float(thresholds["cavity_wall_margin_m"]),
             )
+            orig_table_supported = bool(phase_metrics.get("table_supported", False))
             phase_metrics.update(tote_place)
             phase_metrics["tote_supported"] = tote_place["table_supported"]
+            phase_metrics["table_supported"] = orig_table_supported
             phase_metrics["cavity"] = cavity_eval
             phase_metrics["inside_tote_cavity"] = bool(cavity_eval["inside_cavity"])
 

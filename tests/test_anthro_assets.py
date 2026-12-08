@@ -1326,6 +1326,14 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 wqp._build_perturbed_pick_place_scene(**bad_kwargs)
 
+        for bad_trials in (
+            [{"name": "bad3", "vial_xy_offset_m": (0.01, 0.02, 0.03)}],
+            [{"name": "bad1", "vial_xy_offset_m": (0.01,)}],
+            ["not_a_dict"],
+        ):
+            with self.assertRaises(ValueError):
+                wqp.run_workbench_pick_place_gauntlet(trials=bad_trials)
+
         # 2. Perturbed scene actually shifts vial XY, scales body mass, and scales friction.
         m_nom, d_nom, meta_nom = wqp._build_perturbed_pick_place_scene()
         m_pert, d_pert, meta_pert = wqp._build_perturbed_pick_place_scene(
@@ -1351,10 +1359,11 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             places=5,
         )
 
-        # 3. Passing deterministic perturbation subset (nominal + heavy mass 1.15x)
+        # 3. Passing deterministic perturbation subset (nominal + XY offset + heavy mass)
         #    also verifies hardened M14 nominal margins without weakening any gate.
         pass_trials = (
             {"name": "nominal"},
+            {"name": "xy_plus_8_0", "vial_xy_offset_m": (0.008, 0.0)},
             {"name": "mass_heavy_1p15", "vial_mass_scale": 1.15},
         )
         pass_report = wqp.run_workbench_pick_place_gauntlet(trials=pass_trials)
@@ -1365,8 +1374,8 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertFalse(pass_report["manufacturing_release"])
         self.assertTrue(pass_report["nan_free"])
         self.assertTrue(pass_report["passed"])
-        self.assertEqual(pass_report["total_trials"], 2)
-        self.assertEqual(pass_report["passed_trials"], 2)
+        self.assertEqual(pass_report["total_trials"], 3)
+        self.assertEqual(pass_report["passed_trials"], 3)
         self.assertEqual(pass_report["failed_trials"], 0)
         self.assertAlmostEqual(pass_report["pass_rate"], 1.0, places=6)
         self.assertEqual(pass_report["failure_reasons"], [])
@@ -1374,15 +1383,15 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
 
         nom_trial = pass_report["trials"][0]
         self.assertEqual(nom_trial["name"], "nominal")
-        self.assertLess(nom_trial["max_wrist_relative_slip_mm"], 32.0)
+        self.assertLess(nom_trial["max_wrist_relative_slip_mm"], 30.0)
         self.assertLess(nom_trial["summary"]["hold_max_drift_mm"], 15.0)
         self.assertLess(nom_trial["summary"]["transport_end_target_error_mm"], 25.0)
-        self.assertLess(nom_trial["summary"]["place_horizontal_error_mm"], 22.0)
+        self.assertLess(nom_trial["summary"]["place_horizontal_error_mm"], 15.0)
 
         # 4. Fail-closed gauntlet contract: any failing perturbed trial forces
         #    passed=False with explicit trial-prefixed failure reasons.
         fail_report = wqp.run_workbench_pick_place_gauntlet(
-            trials=({"name": "xy_plus_8_0", "vial_xy_offset_m": (0.008, 0.0)},)
+            trials=({"name": "friction_high_1p05", "vial_friction_scale": 1.05},)
         )
         json.dumps(fail_report, allow_nan=False)
         self.assertEqual(fail_report["schema"], wqp.PICK_PLACE_GAUNTLET_SCHEMA)
@@ -1393,7 +1402,10 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertAlmostEqual(fail_report["pass_rate"], 0.0, places=6)
         self.assertTrue(fail_report["failure_reasons"])
         self.assertTrue(
-            all(reason.startswith("xy_plus_8_0:") for reason in fail_report["failure_reasons"])
+            all(
+                reason.startswith("friction_high_1p05:")
+                for reason in fail_report["failure_reasons"]
+            )
         )
 
         # 5. CLI dispatch supports opt-in --mode gauntlet & --mode vial_to_tote
@@ -1471,6 +1483,38 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             tote_geom,
         )
         self.assertTrue(inside_eval["inside_cavity"])
+        self.assertAlmostEqual(float(inside_eval["min_wall_margin_mm"]), 114.0, places=2)
+        self.assertAlmostEqual(
+            float(inside_eval["min_vial_edge_wall_clearance_mm"]), 84.0, places=2
+        )
+        # Wall margin consistency & tote-local Z invariance under vertical translation.
+        tote_p = data.body("tote_calibration_tote").xpos.copy()
+        tote_r = data.body("tote_calibration_tote").xmat.reshape(3, 3).copy()
+        near_wall_in = wqp.evaluate_vial_in_tote_cavity(
+            tote_p + tote_r @ np.array([0.0, 0.080, 0.013]),
+            tote_p,
+            tote_r,
+            tote_geom,
+            wall_margin_m=0.025,
+        )
+        self.assertTrue(near_wall_in["inside_cavity"])
+        self.assertAlmostEqual(float(near_wall_in["min_wall_margin_mm"]), 34.0, places=2)
+        near_wall_out = wqp.evaluate_vial_in_tote_cavity(
+            tote_p + tote_r @ np.array([0.0, 0.095, 0.013]),
+            tote_p,
+            tote_r,
+            tote_geom,
+            wall_margin_m=0.025,
+        )
+        self.assertFalse(near_wall_out["inside_cavity"])
+        self.assertAlmostEqual(float(near_wall_out["min_wall_margin_mm"]), 19.0, places=2)
+        shifted_eval = wqp.evaluate_vial_in_tote_cavity(
+            tote_p + np.array([0.0, 0.0, 0.113]),
+            tote_p + np.array([0.0, 0.0, 0.100]),
+            tote_r,
+            tote_geom,
+        )
+        self.assertTrue(shifted_eval["inside_cavity"])
         ht_check = wqp.compute_hand_tote_penetrations(model, data)
         self.assertEqual(ht_check["penetration_count"], 0)
 
@@ -1512,6 +1556,8 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertTrue(summary["place_inside_tote_cavity"])
         self.assertGreaterEqual(summary["place_min_wall_margin_mm"], 25.0)
         self.assertTrue(summary["place_tote_supported"])
+        self.assertFalse(report["phases"][6]["metrics"]["table_supported"])
+        self.assertLess(report["phases"][4]["metrics"]["end_object_speed_mps"], 0.03)
         self.assertTrue(summary["place_hand_released"])
         self.assertGreaterEqual(summary["place_upright_cosine"], 0.95)
         self.assertLessEqual(summary["place_base_height_error_mm"], 10.0)

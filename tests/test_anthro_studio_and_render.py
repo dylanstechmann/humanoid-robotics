@@ -2029,7 +2029,8 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         # 3. Step into lift (> 460 ctrl steps * 5 substeps = 2300) and verify live
         #    grasp retention, wrist-local slip telemetry, and OBS_DIM=1515 invariance.
         scrub_hover: dict[str, object] | None = None
-        for step_idx in range(2360):
+        scrub_early_lift: dict[str, object] | None = None
+        for step_idx in range(2500):
             plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
             plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
             mujoco.mj_step(model, data)
@@ -2040,6 +2041,14 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                     "qvel": data.qvel.copy(),
                     "act": data.act.copy(),
                     "time": float(data.time),
+                }
+            elif step_idx == 2315:
+                scrub_early_lift = {
+                    "qpos": data.qpos.copy(),
+                    "qvel": data.qvel.copy(),
+                    "act": data.act.copy(),
+                    "time": float(data.time),
+                    "peak_slip": dummy_handle.sent_snapshots[-1].pick_place_peak_wrist_local_slip_mm,
                 }
 
         self.assertTrue(np.all(np.isfinite(data.qpos)))
@@ -2058,8 +2067,35 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         self.assertGreaterEqual(float(lift_snap.pick_place_wrist_local_slip_mm), 0.0)
         self.assertLess(float(lift_snap.pick_place_peak_wrist_local_slip_mm), 35.0)
 
-        # 4. Backward SimHistory scrub before lift anchor clears slip cleanly and
-        #    single-step remains safe & finite.
+        # 4a. Backward SimHistory scrub WITHIN lift while paused immediately prunes
+        #     future peak slip and resync clears stepper integrators on resume.
+        assert scrub_early_lift is not None
+        later_peak_slip = float(lift_snap.pick_place_peak_wrist_local_slip_mm)
+        self.assertGreater(later_peak_slip, float(scrub_early_lift["peak_slip"]) + 2.0)
+        data.qpos[:] = scrub_early_lift["qpos"]
+        data.qvel[:] = scrub_early_lift["qvel"]
+        data.act[:] = scrub_early_lift["act"]
+        data.time = float(scrub_early_lift["time"])
+        mujoco.mj_forward(model, data)
+        plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-185))
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        mid_scrub_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(mid_scrub_snap.pick_place_phase, "lift")
+        self.assertIsNotNone(mid_scrub_snap.pick_place_peak_wrist_local_slip_mm)
+        self.assertLess(
+            float(mid_scrub_snap.pick_place_peak_wrist_local_slip_mm),
+            later_peak_slip - 1.0,
+        )
+        plugin_inst.on_single_step(studio_messages.SingleStepEvent())
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        self.assertEqual(float(np.linalg.norm(plugin_inst._pp_stepper.ijnt)), 0.0)
+        self.assertEqual(float(np.linalg.norm(plugin_inst._pp_stepper.iti)), 0.0)
+        mujoco.mj_step(model, data)
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+
+        # 4b. Backward SimHistory scrub before lift anchor updates telemetry IMMEDIATELY
+        #     while paused (before any single-step) and stays safe on single-step.
         assert scrub_hover is not None
         data.qpos[:] = scrub_hover["qpos"]
         data.qvel[:] = scrub_hover["qvel"]
@@ -2067,6 +2103,13 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         data.time = float(scrub_hover["time"])
         mujoco.mj_forward(model, data)
         plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-10))
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        paused_scrub_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(paused_scrub_snap.pick_place_phase, "hover")
+        self.assertFalse(paused_scrub_snap.pick_place_grasp_retained)
+        self.assertIsNone(paused_scrub_snap.pick_place_wrist_local_slip_mm)
+        self.assertIsNone(paused_scrub_snap.pick_place_peak_wrist_local_slip_mm)
         plugin_inst.on_single_step(studio_messages.SingleStepEvent())
         plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
         mujoco.mj_step(model, data)
@@ -2123,9 +2166,18 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             )
         self.assertEqual(bare_plugin._pp_phase, "hover")
         self.assertIsNone(bare_plugin._pp_wrist_local_slip_mm)
+        # ReplayPickPlaceEvent on a bare scene restores the matching workbench preset toggles.
+        bare_plugin.on_replay_pick_place(msg_mod.ReplayPickPlaceEvent())
+        self.assertEqual(bare_plugin.handle.reloaded, 1)
+        self.assertTrue(bare_plugin.include_workbench)
+        self.assertTrue(bare_plugin.include_tote)
+        self.assertTrue(bare_plugin.include_prop)
+        self.assertTrue(bare_plugin.pelvis_weld_stand)
+        self.assertTrue(bare_plugin.dynamic_props)
+        self.assertEqual(bare_plugin.play_mode, "physics_vial_to_tote_qp")
 
         # 7. Real ViewerHandle + StepControl + SimHistory integration for ApplyPresetEvent
-        #    and ReplayPickPlaceEvent.
+        #    and ReplayPickPlaceEvent (including applying a preset while paused).
         viewer_ep, sim_ep = studio_launch_thread.make_thread_endpoints()
         sc = studio_step_control.StepControl()
         sh = studio_sim_history.SimHistory()
@@ -2155,6 +2207,26 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             time.sleep(0.005)
             live_handle.sync()
             self.assertLess(float(live_handle.data.time), t_before_replay)
+
+            # Pause, then switch preset with matching scene toggles -> unpauses and advances.
+            viewer_ep.send_to_sim(
+                studio_messages.StepControlSnapshot(
+                    pause_state=studio_sim.PauseState.NORMAL_PAUSED, speed=100.0
+                )
+            )
+            live_handle.sync()
+            time.sleep(0.01)
+            live_handle.sync()
+            self.assertTrue(live_anthro._paused)
+            viewer_ep.send_to_sim(
+                msg_mod.ApplyPresetEvent(preset="pick_place_tabletop")
+            )
+            for _ in range(10):
+                time.sleep(0.005)
+                live_handle.sync()
+            self.assertFalse(live_anthro._paused)
+            self.assertEqual(live_anthro.play_mode, "physics_pick_place_qp")
+            self.assertGreater(float(live_handle.data.time), 0.0)
         finally:
             live_handle.close()
             viewer_ep.close()

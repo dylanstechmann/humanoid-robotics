@@ -154,23 +154,23 @@ Milestone 15 builds on the merged M14 baseline without weakening any M14 gate or
 
 Three physically grounded controller upgrades in `WorkbenchPickPlaceStepper` widen M14's tightest nominal margins using robot proprioception only (`data.qpos[ti_qadr]`, zero moving-object state feedback):
 
-1. **Proprioceptive thumb-index joint lock during `lift`/`hold`/`transport`** (`LOCK_BLEND=0.62`, `CALM_KP_TI=15.0`, `CALM_KD_TI=0.32`, `SQUEEZE_HOLD_N=20.0`) holds the seated grasp configuration captured at `lift` entry instead of letting open-loop thumb targets drag the vial inside the hand.
-2. **Higher calm wrist damping** (`CALM_KP_P=1850.0`, `CALM_KD_P=265.0`, `CALM_KI_P=550.0`) eliminates underdamped Z sag/overshoot during `hold`.
+1. **Proprioceptive thumb-index joint lock during `lift`/`hold`/`transport`** (`LOCK_BLEND=0.80`, `CALM_KP_TI=12.0`, `CALM_KD_TI=0.28`, `SQUEEZE_HOLD_N=22.0`) holds the seated grasp configuration captured at `lift` entry instead of letting open-loop thumb targets drag the vial inside the hand.
+2. **Smoothly damped calm wrist gains** (`CALM_KP_P=1800.0`, `CALM_KD_P=195.0`, `CALM_KI_P=600.0`) suppress underdamped Z sag during `hold` without introducing high-frequency hold-speed chatter.
 3. **Vertical non-snagging release** (`place_segment_counts(160) -> (38, 28, 94)` with stationary XY finger opening `place_open_dz_m=0.012` m and vertical retract) removes cap-snagging flicks during `place`.
 
 Measured MuJoCo `4.1.0` comparison (`900` steps / `4,500` substeps = `9.0` s, `completed: true`, `passed: true`, `failure_reasons: []`, `0` penetrations):
 
 | Metric | M14 Gate | Pre-M15 Baseline | M15 Hardened | Margin Delta |
 | :--- | :--- | ---: | ---: | :--- |
-| Max wrist-local slip (`lift`/`hold`/`transport`) | `<= 35.0` mm | `28.28` / `32.00` / `33.53` mm | `27.65` / `29.08` / `30.51` mm | `-3.01` mm worst slip (`4.49` mm headroom) |
-| Hold max drift | `<= 20.0` mm | `18.479` mm | `11.3289` mm | `-7.15` mm (`8.67` mm headroom) |
-| Hold max / end speed | `<= 0.15` / `0.05` m/s | `0.0503` / `0.0102` m/s | `0.1437` / `0.0353` m/s | Within gate |
-| Lift end height gain | `>= 48.0` mm | `75.7397` mm | `77.0510` mm | `+1.31` mm |
-| Lift / hold / transport retention | `>= 0.70`, end `true` | `1.0` / `1.0` / `1.0` | `0.984` / `1.0` / `1.0` | All `true` |
-| Transport end 3D target error | `<= 45.0` mm | `40.9021` mm | `12.9084` mm | `-27.99` mm (`32.09` mm headroom) |
-| Place horizontal error | `<= 30.0` mm | `23.2863` mm | `17.8527` mm | `-5.43` mm (`12.15` mm headroom) |
+| Max wrist-local slip (`lift`/`hold`/`transport`) | `<= 35.0` mm | `28.28` / `32.00` / `33.53` mm | `24.25` / `26.06` / `28.17` mm | `-5.36` mm worst slip (`6.83` mm headroom) |
+| Hold max drift | `<= 20.0` mm | `18.479` mm | `13.9347` mm | `-4.54` mm (`6.07` mm headroom) |
+| Hold max / end speed | `<= 0.15` / `0.05` m/s | `0.0503` / `0.0102` m/s | `0.0640` / `0.0195` m/s | Wide headroom (`0.086` / `0.031` m/s) |
+| Lift end height gain | `>= 48.0` mm | `75.7397` mm | `79.6717` mm | `+3.93` mm |
+| Lift / hold / transport retention | `>= 0.70`, end `true` | `1.0` / `1.0` / `1.0` | `0.996` / `1.0` / `1.0` | All `true` |
+| Transport end 3D target error | `<= 45.0` mm | `40.9021` mm | `12.9142` mm | `-27.99` mm (`32.09` mm headroom) |
+| Place horizontal error | `<= 30.0` mm | `23.2863` mm | `10.8987` mm | `-12.39` mm (`19.10` mm headroom) |
 | Place base-height error / upright cosine | `<= 10.0` mm / `>= 0.95` | `0.0007` mm / `1.0` | `0.0007` mm / `1.0` | Unchanged (`0.0001` deg tilt) |
-| Place settled dwell | `>= 10` substeps | `120` substeps | `202` substeps | `+82` substeps |
+| Place settled dwell | `>= 10` substeps | `120` substeps | `205` substeps | `+85` substeps |
 
 ### 7.2 Deterministic Perturbation Gauntlet (`--mode gauntlet`)
 
@@ -178,15 +178,15 @@ Measured MuJoCo `4.1.0` comparison (`900` steps / `4,500` substeps = `9.0` s, `c
 
 | Trial | Perturbation | Passed | Min Retention | Max Slip (mm) | Hold Drift (mm) | Place XY (mm) | Settle Dwell | Penetrations | Failure Reasons |
 | :--- | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| `nominal` | `xy=(0,0), m=1.00x, mu=1.00x` | `true` | `0.9840` | `30.5143` | `11.3289` | `17.8527` | `202` | `0` | none |
-| `xy_plus_8_0` | `xy=(+8,0) mm` | `false` | `0.1833` | `19.8002` | `12.4617` | `16.5877` | `216` | `0` | `lift/hold` retention |
-| `xy_minus_5_4` | `xy=(-5,-4) mm` | `false` | `0.2300` | `34.9399` | `11.0087` | `19.0160` | `100` | `0` | `lift/hold` retention |
-| `mass_light_0p95` | `m=0.95x (0.209 kg)` | `false` | `0.6720` | `32.7459` | `12.7094` | `12.3771` | `234` | `0` | `lift_grasp_retention_below_threshold` |
-| `mass_heavy_1p15` | `m=1.15x (0.253 kg)` | `true` | `0.8180` | `29.8638` | `10.3283` | `14.5352` | `215` | `0` | none |
-| `friction_low_0p90` | `mu=0.90x (0.765)` | `false` | `0.9420` | `34.7693` | `13.4102` | `24.2646` | `4` | `0` | `place_settle_dwell_below_threshold` |
-| `friction_high_1p05` | `mu=1.05x (0.8925)` | `false` | `1.0000` | `41.8388` | `11.6719` | `9.6246` | `242` | `0` | slip (`lift/hold/transport`) + hold speed |
+| `nominal` | `xy=(0,0), m=1.00x, mu=1.00x` | `true` | `0.9960` | `28.1656` | `13.9347` | `10.8987` | `205` | `0` | none |
+| `xy_plus_8_0` | `xy=(+8,0) mm` | `true` | `0.7800` | `18.9455` | `14.9704` | `6.0123` | `141` | `0` | none |
+| `xy_minus_5_4` | `xy=(-5,-4) mm` | `true` | `1.0000` | `34.3936` | `12.9934` | `11.0463` | `117` | `0` | none |
+| `mass_light_0p95` | `m=0.95x (0.209 kg)` | `true` | `0.7260` | `31.1491` | `15.7699` | `3.5833` | `256` | `0` | none |
+| `mass_heavy_1p15` | `m=1.15x (0.253 kg)` | `true` | `1.0000` | `34.8012` | `13.5782` | `13.1080` | `241` | `0` | none |
+| `friction_low_0p90` | `mu=0.90x (0.765)` | `true` | `1.0000` | `34.0867` | `15.3740` | `6.8238` | `99` | `0` | none |
+| `friction_high_1p05` | `mu=1.05x (0.8925)` | `false` | `1.0000` | `40.1690` | `15.7689` | `7.8112` | `222` | `0` | slip (`hold`/`transport`) |
 
-Aggregate gauntlet result: `passed: false`, `passed_trials: 2`, `failed_trials: 5`, `pass_rate: 0.285714`, `total_hand_table_penetration_substeps: 0`, `min_place_upright_cosine: 0.999995`. All `7` trials acquired the grasp and placed the vial upright with `0` penetrations, while the `5` fail-closed trials honestly isolate open-loop pinch sensitivity to contact-timing/friction variations when tactile feedback is absent.
+Aggregate gauntlet result: `passed: false`, `passed_trials: 6`, `failed_trials: 1`, `pass_rate: 0.857143`, `total_hand_table_penetration_substeps: 0`, `min_place_upright_cosine: 1.0`, `min_grasp_retention_ratio: 0.7260`, `max_place_horizontal_error_mm: 13.1080`. All `7` trials acquired the grasp, maintained `>= 0.726` retention, and placed the vial upright within `13.11` mm with `0` penetrations; `friction_high_1p05` fails closed cleanly on `hold`/`transport` wrist-local slip (`40.169` mm vs `35.0` mm), honestly isolating open-loop high-friction stick-slip sensitivity when tactile feedback is absent.
 
 ### 7.3 Dynamic Vial-Into-Tote Insertion (`--mode vial_to_tote`)
 
@@ -199,18 +199,18 @@ Measured MuJoCo `4.1.0` outcome (`completed: true`, `passed: true`, `failure_rea
 | `hover` | 160 / 800 | 42.3174 | 0.0 / false | n/a | 0 | 0 / 0 |
 | `pre_grasp` | 140 / 700 | 4.1120 | 0.0 / false | n/a | 0 | 0 / 0 |
 | `pinch_close` | 160 / 800 | 4.5560 | 0.1075 / true (dwell 39) | n/a | 0 | 0 / 0 |
-| `lift` | 160 / 800 | 3.9452 | 0.99375 / true | 28.7267 | 0 | 0 / 0 |
-| `hold` | 60 / 300 | 3.5123 | 1.0 / true | 29.6159 | 0 | 0 / 0 |
-| `transport` | 220 / 1100 | 4.2925 | 1.0 / true | 34.0141 | 0 | 0 / 0 |
-| `place` (`52/38/130`) | 220 / 1100 | 133.6128 (retracted) | 0.157273 / false (rel 675) | n/a | 0 | 0 / 0 |
+| `lift` | 160 / 800 | 4.5126 | 0.995 / true | 25.8979 | 0 | 0 / 0 |
+| `hold` | 60 / 300 | 3.4324 | 1.0 / true | 27.2164 | 0 | 0 / 0 |
+| `transport` | 220 / 1100 | 5.9165 | 1.0 / true | 33.3889 | 0 | 0 / 0 |
+| `place` (`52/38/130`) | 220 / 1100 | 135.9559 (retracted) | 0.249091 / false (rel 712) | n/a | 0 | 0 / 0 |
 
 Key insertion gates:
-- `lift_end_height_gain_mm`: `218.7955` mm; `lift_end_rim_clearance_mm`: `42.8022` mm (`>= 15.0` mm).
-- `hold_max_drift_mm`: `8.4171` mm (`<= 20.0` mm); max / end speed `0.091389` / `0.046480` m/s (`<= 0.15` / `0.05` m/s).
-- `transport_min_rim_clearance_mm`: `28.5699` mm (`>= 5.0` mm); `transport_end_xy_error_mm`: `8.7131` mm (`<= 50.0` mm).
-- `place`: `inside_tote_cavity: true`, `place_radial_center_error_mm: 12.7168` mm, `place_min_wall_margin_mm: 79.4401` mm (`>= 25.0` mm), `place_base_height_error_mm: 0.0017` mm (`<= 10.0` mm to `0.813` m floor), `place_upright_cosine: 1.0` (`0.0002` deg tilt), `place_tote_supported: true`, `place_hand_released: true`, `place_settled_dwell_substeps: 562` (`>= 10`), `max_tote_displacement_mm: 0.0037` mm (`<= 10.0` mm), `min_tote_upright_cosine: 1.0` (`>= 0.98`), `total_hand_table_penetration_substeps: 0`, `total_hand_tote_contact_substeps: 0`, `total_hand_tote_penetration_substeps: 0`.
+- `lift_end_height_gain_mm`: `218.9521` mm; `lift_end_rim_clearance_mm`: `42.9588` mm (`>= 15.0` mm).
+- `hold_max_drift_mm`: `9.0575` mm (`<= 20.0` mm); max / end speed `0.037513` / `0.017660` m/s (`<= 0.15` / `0.05` m/s).
+- `transport_min_rim_clearance_mm`: `28.9826` mm (`>= 5.0` mm); `transport_end_xy_error_mm`: `8.1280` mm (`<= 50.0` mm).
+- `place`: `inside_tote_cavity: true`, `place_radial_center_error_mm: 17.8475` mm, `place_min_wall_margin_mm: 107.2638` mm (`>= 25.0` mm; outer-edge wall clearance `77.2638` mm for the `30` mm radius vial), `place_base_height_error_mm: 0.0017` mm (`<= 10.0` mm to `0.813` m floor), `place_upright_cosine: 1.0` (`0.0002` deg tilt), `place_tote_supported: true` (`table_supported: false`), `place_hand_released: true`, `place_settled_dwell_substeps: 327` (`>= 10`), `max_tote_displacement_mm: 0.0031` mm (`<= 10.0` mm), `min_tote_upright_cosine: 1.0` (`>= 0.98`), `total_hand_table_penetration_substeps: 0`, `total_hand_tote_contact_substeps: 0`, `total_hand_tote_penetration_substeps: 0`.
 - Truncated grasp acquisition (`hover_steps=5, pre_grasp_steps=5, pinch_close_steps=1`) fails closed (`completed: false`, `passed: false`, `failure_reasons: ["grasp_not_acquired"]`, downstream phases `skipped`).
 
 ### 7.4 One-Click MuJoCo Studio Presets & Slip Telemetry
 
-`tools/anthro/studio/` adds `WORKBENCH_PRESETS` (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`, `pick_place_vial_to_tote`), `ApplyPresetEvent` (applying all five scene toggles, `stand_neutral` clip reset, and play mode in a single scene reload, or zero reloads when scene toggles already match), `ReplayPickPlaceEvent` (clean `t = 0` reset and unpause), opt-in `physics_vial_to_tote_qp` mode, and `pick_place_wrist_local_slip_mm` / `pick_place_peak_wrist_local_slip_mm` telemetry in `PlaybackStateSnapshot` (cleared cleanly on reset, replay, or backward `SimHistory` scrub before lift). All runs remain exploratory agent-run simulation-only hobby work (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`).
+`tools/anthro/studio/` adds `WORKBENCH_PRESETS` (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`, `pick_place_vial_to_tote`), `ApplyPresetEvent` (applying all five scene toggles, `stand_neutral` clip reset, and play mode in a single scene reload, or zero reloads when scene toggles already match), `ReplayPickPlaceEvent` (clean `t = 0` reset and unpause, also restoring matching workbench toggles if triggered from a bare scene), opt-in `physics_vial_to_tote_qp` mode, and `pick_place_wrist_local_slip_mm` / `pick_place_peak_wrist_local_slip_mm` telemetry in `PlaybackStateSnapshot` (synced immediately on paused `SimHistory` backward scrub, pruning future peak samples when scrubbing inside `lift`/`hold`/`transport`, and clearing stepper integrators cleanly on resume). All runs remain exploratory agent-run simulation-only hobby work (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`).
