@@ -53,6 +53,7 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_smoke_untrained",
     "physics_policy",
     "physics_workbench_qp",
+    "physics_pick_place_qp",
 )
 
 MUSCLE_GROUPS: tuple[str, ...] = (
@@ -230,6 +231,8 @@ class PlaybackStateSnapshot(messages.Snapshot):
     sim_time: float = 0.0
     qp_wrist_error_mm: float = 0.0
     muscle_preview_rows: tuple[tuple[str, float, float], ...] = ()
+    pick_place_phase: str = ""
+    pick_place_grasp_retained: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

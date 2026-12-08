@@ -73,6 +73,7 @@ def _get_fresh_qp() -> tuple[Any, int]:
 
         if (
             not hasattr(mod, "build_lifted_transit_waypoint")
+            or not hasattr(mod, "WorkbenchPickPlaceStepper")
             or "q_err_clip"
             not in inspect.signature(mod.HillMuscleQPController.__init__).parameters
         ):
@@ -93,6 +94,7 @@ def _get_fresh_qp() -> tuple[Any, int]:
     if (
         cur_mtime != _QP_MTIME
         or not hasattr(_QP_MOD, "build_lifted_transit_waypoint")
+        or not hasattr(_QP_MOD, "WorkbenchPickPlaceStepper")
         or "q_err_clip"
         not in inspect.signature(_QP_MOD.HillMuscleQPController.__init__).parameters
     ):
@@ -238,6 +240,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _qp_start_time: float | None = None
     _qp_hand_posture_dirty: bool = False
     _qp_resync_controller: bool = False
+    _pp_stepper: Any = None
+    _pp_start_time: float | None = None
+    _pp_phase: str = ""
+    _pp_grasp_retained: bool = False
 
     @staticmethod
     def _is_kinematic_mode(mode: str) -> bool:
@@ -254,6 +260,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_smoke_untrained",
             "physics_policy",
             "physics_workbench_qp",
+            "physics_pick_place_qp",
         )
 
     def _ensure_rig_manifest(self) -> dict[str, Any]:
@@ -350,6 +357,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._qp_wrist_error_mm = 0.0
         self._qp_hand_posture_dirty = False
         self._qp_resync_controller = False
+        self._pp_stepper = None
+        self._pp_start_time = None
+        self._pp_phase = ""
+        self._pp_grasp_retained = False
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -484,6 +495,81 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._qp_wrist_error_mm = (
             float(np.linalg.norm(target_pos - data.body("lunate_l").xpos)) * 1000.0
         )
+        return ctrl
+
+    def _ensure_pick_place_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        composer = _get_fresh_composer()
+        if self._qp_mod_gen != qp_gen:
+            self._qp_topology = None
+            self._qp_controller = None
+            self._pp_stepper = None
+            self._qp_mod_gen = qp_gen
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._pp_start_time is not None
+            and float(data.time) < float(self._pp_start_time) - 1e-9
+        ):
+            self._reset_qp_state()
+        if self._pp_stepper is None:
+            vial_pos = np.array([0.200, -0.415, 0.800], dtype=np.float64)
+            place_obj = np.array([0.155, -0.460, 0.800], dtype=np.float64)
+            if self.include_workbench and self.include_prop:
+                try:
+                    vial_pos = data.body("prop_calibration_vial").xpos.copy()
+                    zone_pos = data.site("workbench_prop_zone_site").xpos.copy()
+                    place_obj = np.array(
+                        [zone_pos[0], zone_pos[1], vial_pos[2]], dtype=np.float64
+                    )
+                except KeyError:
+                    pass
+            self._pp_stepper = qp_mod.WorkbenchPickPlaceStepper(
+                model,
+                self._qp_topology,
+                initial_vial=vial_pos,
+                place_object=place_obj,
+                q_start=data.qpos[:ANTHRO_NQ].copy(),
+                tabletop_z=(
+                    composer.WORKBENCH_SURFACE_Z if self.include_workbench else None
+                ),
+            )
+            self._pp_start_time = float(data.time)
+            self._qp_resync_controller = True
+        if self._qp_resync_controller:
+            self._pp_stepper.resync_from_data(model, data)
+            self._qp_resync_controller = False
+        return qp_mod, self._pp_stepper
+
+    def _compute_pick_place_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        qp_mod, stepper = self._ensure_pick_place_qp(model, data)
+        t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
+        ctrl, phase_name, target_wrist = stepper.step_at(
+            model, data, ctrl_step, dt_ctrl
+        )
+        self._qp_wrist_error_mm = (
+            float(np.linalg.norm(target_wrist - data.body("lunate_l").xpos)) * 1000.0
+        )
+        self._pp_phase = phase_name
+        retained = False
+        try:
+            sample = qp_mod.collect_pick_place_contacts(model, data).pinch_sample()
+            retained = bool(
+                sample.finite
+                and float(sample.thumb_normal_force_n) >= 1e-5
+                and float(sample.index_normal_force_n) >= 1e-5
+            )
+        except KeyError:
+            retained = False
+        self._pp_grasp_retained = retained
         return ctrl
 
     def _apply_kinematic_pose(
@@ -631,6 +717,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
             sim_time=round(float(data.time), 4),
             qp_wrist_error_mm=round(float(self._qp_wrist_error_mm), 2),
             muscle_preview_rows=rows,
+            pick_place_phase=(
+                self._pp_phase if self.play_mode == "physics_pick_place_qp" else ""
+            ),
+            pick_place_grasp_retained=(
+                bool(self._pp_grasp_retained)
+                if self.play_mode == "physics_pick_place_qp"
+                else False
+            ),
         )
 
     def _publish_snapshot(
@@ -1006,7 +1100,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
         if self.play_mode == "physics_tonic":
             event.data.ctrl[:] = self.tonic_level
-        elif self._is_policy_mode(self.play_mode) or self.play_mode == "physics_workbench_qp":
+        elif self._is_policy_mode(self.play_mode) or self.play_mode in (
+            "physics_workbench_qp",
+            "physics_pick_place_qp",
+        ):
             sim_time = float(event.data.time)
             dt_ctrl = float(event.model.opt.timestep) * max(
                 1, int(self.policy_frame_skip)
@@ -1020,6 +1117,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if need_ctrl:
                 if self.play_mode == "physics_workbench_qp":
                     ctrl = self._compute_workbench_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                elif self.play_mode == "physics_pick_place_qp":
+                    ctrl = self._compute_pick_place_qp_ctrl(
                         event.model, event.data, dt_ctrl
                     )
                 else:

@@ -7,11 +7,16 @@ with zero third-party dependencies. MuJoCo 4.1.0 tests run automatically wheneve
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import re
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -852,6 +857,458 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             self.assertLess(phase["ik_coupling_residual_rad"], 1e-12, phase["phase"])
             self.assertEqual(phase["ik_tabletop_penetrations"], 0, phase["phase"])
             self.assertEqual(phase["tabletop_penetrations"], 0, phase["phase"])
+
+
+    def test_m14_cli_backward_compatibility_and_strict_json(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        with (
+            mock.patch.object(
+                wqp, "run_workbench_reach_benchmark", return_value={"kind": "reach"}
+            ) as reach,
+            mock.patch.object(
+                wqp, "run_workbench_manipulation_harness", return_value={"kind": "legacy"}
+            ) as legacy,
+            mock.patch.object(
+                wqp, "run_workbench_pick_place_harness", return_value={"kind": "m14"}
+            ) as pick_place,
+        ):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(wqp.main([]), 0)
+            payload = json.loads(output.getvalue())
+            self.assertEqual(
+                set(payload), {"reach_benchmark", "manipulation_harness"}
+            )
+            self.assertEqual(payload["reach_benchmark"], {"kind": "reach"})
+            self.assertEqual(payload["manipulation_harness"], {"kind": "legacy"})
+            reach.assert_called_once_with(steps=300)
+            legacy.assert_called_once_with()
+            pick_place.assert_not_called()
+
+        with (
+            mock.patch.object(wqp, "run_workbench_reach_benchmark") as reach,
+            mock.patch.object(wqp, "run_workbench_manipulation_harness") as legacy,
+            mock.patch.object(
+                wqp,
+                "run_workbench_pick_place_harness",
+                return_value={"schema": wqp.PICK_PLACE_SCHEMA},
+            ) as pick_place,
+        ):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(wqp.main(["--mode", "pick_place"]), 0)
+            self.assertEqual(
+                json.loads(output.getvalue())["schema"], wqp.PICK_PLACE_SCHEMA
+            )
+            pick_place.assert_called_once_with()
+            reach.assert_not_called()
+            legacy.assert_not_called()
+
+        with mock.patch.object(
+            wqp,
+            "run_workbench_pick_place_harness",
+            return_value={"invalid": float("nan")},
+        ):
+            with self.assertRaises(ValueError):
+                wqp.main(["--mode", "pick_place"])
+
+    def test_m14_frozen_targets_and_typed_grasp_dwell(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        vial = np.array([0.175, -0.400, 0.800])
+        cap = np.array([0.175, -0.400, 0.940])
+        grip = np.array([0.175, -0.400, 0.866])
+        zone = np.array([0.155, -0.460, 0.803])
+        targets_a = wqp.build_pick_place_targets(vial, cap, grip, zone)
+        targets_b = wqp.build_pick_place_targets(vial, cap, grip, zone)
+        self.assertEqual(
+            wqp.PICK_PLACE_PHASE_NAMES,
+            ("hover", "pre_grasp", "pinch_close", "lift", "hold", "transport", "place"),
+        )
+        for name in targets_a:
+            np.testing.assert_array_equal(targets_a[name], targets_b[name])
+        np.testing.assert_allclose(targets_a["place_object"], [0.155, -0.460, 0.800])
+        self.assertAlmostEqual(
+            float(np.linalg.norm(targets_a["place_object"][:2] - vial[:2])),
+            0.0632455532,
+            places=9,
+        )
+        vial[:] = 9.0
+        zone[:] = -9.0
+        np.testing.assert_allclose(targets_a["place_object"], [0.155, -0.460, 0.800])
+        with self.assertRaises(ValueError):
+            wqp.build_pick_place_targets(cap, cap, grip, zone, lift_height_m=0.0)
+
+        def sample(thumb=0.0, index=0.0, other=0, right=0, finite=True):
+            return wqp.PinchContactSample(
+                thumb_normal_force_n=thumb,
+                index_normal_force_n=index,
+                other_left_hand_contacts=other,
+                right_hand_contacts=right,
+                finite=finite,
+            )
+
+        self.assertFalse(wqp.evaluate_grasp_dwell([sample()] * 6)["acquired"])
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(other=3)] * 6)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(right=2)] * 6)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(thumb=2.0)] * 6)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(index=2.0)] * 6)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(2.0, 2.0)] * 4)["acquired"]
+        )
+        genuine = wqp.evaluate_grasp_dwell([sample(2.0, 2.0)] * 5)
+        self.assertTrue(genuine["acquired"])
+        self.assertEqual(genuine["qualified_substeps"], 5)
+        self.assertEqual(genuine["end_consecutive_qualified_substeps"], 5)
+
+        reset = wqp.evaluate_grasp_dwell(
+            [sample(2.0, 2.0)] * 5 + [sample()] + [sample(2.0, 2.0)] * 4
+        )
+        self.assertFalse(reset["acquired"])
+        self.assertEqual(reset["max_consecutive_qualified_substeps"], 5)
+        self.assertEqual(reset["actual_substeps"], 10)
+        self.assertEqual(reset["qualified_substeps"], 9)
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(1e-6, 1e-6)] * 8)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(float("nan"), 2.0)] * 8)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(2.0, 2.0, finite=False)] * 8)[
+                "acquired"
+            ]
+        )
+        table_only = wqp.PickPlaceContactSnapshot(
+            vial_table=(
+                wqp.TypedBodyContact(
+                    "prop_calibration_vial",
+                    "workbench_workbench_table",
+                    "prop_vial_lower_col",
+                    "workbench_top_col",
+                    5.0,
+                ),
+            )
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([table_only.pinch_sample()] * 8)["acquired"]
+        )
+        with self.assertRaises(ValueError):
+            wqp.evaluate_grasp_dwell([], required_dwell_substeps=0)
+
+    def test_m14_metric_helpers_invalid_inputs_and_failure_gates(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        thresholds = {
+            "min_grasp_retention_ratio": 0.70,
+            "max_wrist_relative_slip_m": 0.035,
+            "max_place_horizontal_error_m": 0.030,
+            "max_place_base_height_error_m": 0.010,
+            "min_upright_cosine": 0.95,
+            "max_settling_speed_mps": 0.025,
+            "settle_dwell_substeps": 2,
+        }
+        ratio_pass_end_lost = wqp.grasp_phase_failure_reasons(
+            "lift",
+            {
+                "grasp_retention_ratio": 1.0,
+                "end_grasp_retained": False,
+                "max_wrist_relative_slip_mm": 0.0,
+            },
+            thresholds,
+        )
+        self.assertIn("lift_grasp_not_retained_at_end", ratio_pass_end_lost)
+        self.assertNotIn(
+            "lift_grasp_retention_below_threshold", ratio_pass_end_lost
+        )
+
+        slip = wqp.compute_wrist_relative_slip_metrics(
+            [[0.0, 0.0, 0.0], [0.001, 0.0, 0.0]], [0.0, 0.0, 0.0]
+        )
+        self.assertEqual(slip["actual_substeps"], 2)
+        self.assertEqual(slip["max_wrist_relative_slip_mm"], 1.0)
+
+        # Wrist-local offset is invariant to pure wrist rotation and measures
+        # exact local translation under rotated wrist frames.
+        r_id = np.eye(3, dtype=np.float64)
+        r_rot90 = np.array(
+            [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64
+        )
+        local_ref = np.array([-0.08, -0.10, 0.09], dtype=np.float64)
+        wrist_p = np.array([0.25, -0.39, 0.95], dtype=np.float64)
+        off_0 = wqp.compute_wrist_local_offset(wrist_p + r_id @ local_ref, wrist_p, r_id)
+        off_rot = wqp.compute_wrist_local_offset(
+            wrist_p + r_rot90 @ local_ref, wrist_p, r_rot90.reshape(9)
+        )
+        rot_slip = wqp.compute_wrist_relative_slip_metrics([off_0, off_rot], off_0)
+        self.assertAlmostEqual(rot_slip["max_wrist_relative_slip_mm"], 0.0, places=6)
+        local_shifted = local_ref + np.array([0.0125, 0.0, 0.0], dtype=np.float64)
+        off_shift = wqp.compute_wrist_local_offset(
+            wrist_p + r_rot90 @ local_shifted, wrist_p, r_rot90
+        )
+        shift_slip = wqp.compute_wrist_relative_slip_metrics([off_0, off_shift], off_0)
+        self.assertAlmostEqual(shift_slip["max_wrist_relative_slip_mm"], 12.5, places=4)
+        lift = wqp.compute_lift_metrics(
+            [[0.175, -0.4, 0.8], [0.175, -0.4, 0.84], [0.175, -0.4, 0.88]],
+            initial_base_z_m=0.8,
+            tabletop_z_m=0.8,
+            clear_height_m=0.04,
+        )
+        self.assertEqual(lift["initial_height_gain_mm"], 0.0)
+        self.assertEqual(lift["max_height_gain_mm"], 80.0)
+        self.assertEqual(lift["end_height_gain_mm"], 80.0)
+        self.assertTrue(lift["end_clear_of_table"])
+        hold = wqp.compute_hold_metrics(
+            [[0.0, 0.0, 0.8], [0.001, 0.0, 0.8], [0.001, 0.0, 0.8]],
+            dt_s=0.01,
+        )
+        self.assertEqual(hold["end_hold_drift_mm"], 1.0)
+        self.assertAlmostEqual(hold["max_object_speed_mps"], 0.1)
+        self.assertEqual(hold["end_object_speed_mps"], 0.0)
+        transport = wqp.compute_transport_metrics(
+            [[0.0, 0.0, 0.9], [0.01, 0.0, 0.88]],
+            target_position=[0.0, 0.0, 0.88],
+            tote_positions=[[0.0, 0.0, 0.8], [0.002, 0.0, 0.8]],
+            initial_tote_position=[0.0, 0.0, 0.8],
+        )
+        self.assertEqual(transport["end_target_error_mm"], 10.0)
+        self.assertEqual(transport["end_tote_displacement_mm"], 2.0)
+
+        target = [0.155, -0.460, 0.800]
+        positions = [target, target, target, target]
+        placement = wqp.compute_placement_metrics(
+            positions,
+            [1.0, 1.0, 1.0, 1.0],
+            [True, True, True, True],
+            [False, True, True, True],
+            place_target=target,
+            dt_s=0.01,
+            max_settling_speed_mps=0.025,
+            required_settle_dwell_substeps=2,
+        )
+        self.assertEqual(placement["final_horizontal_error_mm"], 0.0)
+        self.assertEqual(placement["final_base_height_error_mm"], 0.0)
+        self.assertEqual(placement["upright_cosine"], 1.0)
+        self.assertTrue(placement["table_supported"])
+        self.assertTrue(placement["hand_released"])
+        self.assertEqual(placement["hand_release_dwell_substeps"], 3)
+        self.assertEqual(placement["settled_dwell_substeps"], 3)
+        self.assertTrue(placement["settled"])
+        self.assertEqual(wqp.placement_failure_reasons(placement, thresholds), [])
+
+        bad_placement = wqp.compute_placement_metrics(
+            positions,
+            [1.0, 1.0, 1.0, 0.5],
+            [True, True, True, False],
+            [False, True, True, False],
+            place_target=target,
+            dt_s=0.01,
+            max_settling_speed_mps=0.025,
+            required_settle_dwell_substeps=2,
+        )
+        bad_reasons = wqp.placement_failure_reasons(bad_placement, thresholds)
+        self.assertIn("place_upright_cosine_below_threshold", bad_reasons)
+        self.assertIn("place_table_support_not_confirmed", bad_reasons)
+        self.assertIn("place_hand_release_not_confirmed", bad_reasons)
+        self.assertIn("place_settle_dwell_below_threshold", bad_reasons)
+
+        invalid_lift = wqp.compute_lift_metrics(
+            [[float("nan"), 0.0, 0.8]],
+            initial_base_z_m=0.8,
+            tabletop_z_m=0.8,
+            clear_height_m=0.04,
+        )
+        self.assertIsNone(invalid_lift["end_height_gain_mm"])
+        self.assertIsNone(invalid_lift["end_clear_of_table"])
+        invalid_slip = wqp.compute_wrist_relative_slip_metrics(
+            [[float("inf"), 0.0, 0.0]], [0.0, 0.0, 0.0]
+        )
+        self.assertIsNone(invalid_slip["max_wrist_relative_slip_mm"])
+        invalid_place = wqp.compute_placement_metrics(
+            [[float("nan"), 0.0, 0.8]],
+            [1.0],
+            [True],
+            [True],
+            place_target=target,
+            dt_s=0.01,
+            max_settling_speed_mps=0.025,
+            required_settle_dwell_substeps=2,
+        )
+        self.assertIsNone(invalid_place["settled"])
+        self.assertIsNone(invalid_place["settled_dwell_substeps"])
+        self.assertEqual(
+            wqp.placement_failure_reasons(invalid_place, thresholds),
+            ["placement_metrics_unavailable"],
+        )
+        json.dumps(
+            {
+                "lift": invalid_lift,
+                "slip": invalid_slip,
+                "place": invalid_place,
+                "grasp": wqp.evaluate_grasp_dwell([]),
+            },
+            allow_nan=False,
+        )
+
+        arrays = {
+            name: np.zeros(3)
+            for name in ("qpos", "qvel", "act", "qacc", "actuator_force", "ctrl")
+        }
+        fake_data = SimpleNamespace(**arrays)
+        self.assertTrue(wqp.pick_place_state_is_finite(fake_data))
+        fake_data.qacc[0] = float("nan")
+        self.assertFalse(wqp.pick_place_state_is_finite(fake_data))
+
+    def test_m14_real_bounded_pick_place_rollout_and_fail_closed_contract(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        report = wqp.run_workbench_pick_place_harness()
+        json.dumps(report, allow_nan=False)
+        self.assertEqual(report["schema"], wqp.PICK_PLACE_SCHEMA)
+        self.assertTrue(report["simulation_only"])
+        self.assertFalse(report["physical_operation_authorized"])
+        self.assertFalse(report["manufacturing_release"])
+        self.assertTrue(report["nan_free"])
+        self.assertEqual(report["phase_order"], list(wqp.PICK_PLACE_PHASE_NAMES))
+        self.assertEqual(len(report["phases"]), 7)
+        self.assertEqual(
+            [phase["phase"] for phase in report["phases"]],
+            list(wqp.PICK_PLACE_PHASE_NAMES),
+        )
+        self.assertEqual(report["fixed_place_target_m"], [0.155, -0.46, 0.8])
+        self.assertIn("not a payload-qualified grip-force", report["contact_policy"][
+            "normal_force_semantics"
+        ])
+        self.assertEqual(
+            report["actual_steps"],
+            sum(phase["actual_steps"] for phase in report["phases"]),
+        )
+        self.assertEqual(
+            report["actual_substeps"],
+            sum(phase["actual_substeps"] for phase in report["phases"]),
+        )
+
+        for phase in report["phases"]:
+            self.assertEqual(phase["requested_substeps"], phase["requested_steps"] * 5)
+            self.assertLessEqual(phase["metric_substeps"], phase["actual_substeps"])
+            self.assertEqual(
+                phase["metrics"]["grasp"]["actual_substeps"],
+                phase["metric_substeps"],
+            )
+            self.assertEqual(
+                phase["contact_evidence"]["actual_substeps"],
+                phase["metric_substeps"],
+            )
+            if phase["metric_substeps"]:
+                expected_ratio = (
+                    phase["metrics"]["grasp"]["qualified_substeps"]
+                    / phase["metric_substeps"]
+                )
+                self.assertAlmostEqual(
+                    phase["metrics"]["grasp_retention_ratio"], expected_ratio, places=6
+                )
+            else:
+                self.assertIsNone(phase["metrics"]["grasp_retention_ratio"])
+            if phase["status"] == "completed":
+                self.assertEqual(phase["actual_steps"], phase["requested_steps"])
+                self.assertEqual(phase["actual_substeps"], phase["requested_substeps"])
+            elif phase["status"] == "skipped":
+                self.assertEqual(phase["actual_steps"], 0)
+                self.assertEqual(phase["actual_substeps"], 0)
+                self.assertIsNone(phase["object_start_upright_cosine"])
+                self.assertIsNone(phase["object_end_upright_cosine"])
+            if phase["phase"] == "place" and phase["place_segments"] is not None:
+                segments = phase["place_segments"]
+                self.assertEqual(
+                    sum(segment["requested_steps"] for segment in segments.values()),
+                    phase["requested_steps"],
+                )
+                self.assertEqual(
+                    sum(segment["actual_steps"] for segment in segments.values()),
+                    phase["actual_steps"],
+                )
+
+        # (A) Default 7-phase dynamic rollout must acquire the opposing pinch,
+        # complete all 7 phases without hand/table penetration, and satisfy all gates.
+        self.assertTrue(report["summary"]["grasp_acquired"])
+        self.assertGreaterEqual(report["summary"]["pinch_max_dwell_substeps"], 5)
+        self.assertTrue(report["completed"])
+        self.assertTrue(report["passed"])
+        self.assertIsNone(report["failure_reason"])
+        self.assertEqual(report["failure_reasons"], [])
+        self.assertEqual(report["actual_steps"], 900)
+        self.assertEqual(report["actual_substeps"], 4500)
+        self.assertEqual(
+            [phase["status"] for phase in report["phases"]],
+            ["completed"] * 7,
+        )
+        for phase in report["phases"]:
+            self.assertEqual(phase["hand_table"]["penetration_substeps"], 0)
+        self.assertGreaterEqual(report["summary"]["lift_end_height_gain_mm"], 48.0)
+        self.assertTrue(report["phases"][3]["metrics"]["end_clear_of_table"])
+        for idx in (3, 4, 5):
+            phase_m = report["phases"][idx]["metrics"]
+            self.assertGreaterEqual(phase_m["grasp_retention_ratio"], 0.70)
+            self.assertTrue(phase_m["end_grasp_retained"])
+            self.assertLessEqual(phase_m["max_wrist_relative_slip_mm"], 35.0)
+        self.assertLessEqual(report["summary"]["hold_max_drift_mm"], 20.0)
+        self.assertLessEqual(
+            report["phases"][4]["metrics"]["max_object_speed_mps"], 0.15
+        )
+        self.assertLessEqual(
+            report["phases"][4]["metrics"]["end_object_speed_mps"], 0.05
+        )
+        self.assertLessEqual(report["summary"]["transport_end_target_error_mm"], 45.0)
+        self.assertLessEqual(
+            report["summary"]["transport_max_tote_displacement_mm"], 10.0
+        )
+        self.assertLessEqual(report["summary"]["place_horizontal_error_mm"], 30.0)
+        self.assertLessEqual(report["summary"]["place_base_height_error_mm"], 10.0)
+        self.assertGreaterEqual(report["summary"]["place_upright_cosine"], 0.95)
+        self.assertTrue(report["summary"]["place_table_supported"])
+        self.assertTrue(report["summary"]["place_hand_released"])
+        self.assertGreaterEqual(report["summary"]["place_settled_dwell_substeps"], 10)
+        pinch = report["phases"][2]
+        ik_errors = pinch["ik"]["target_errors_mm"]
+        self.assertEqual(set(ik_errors), {"lunate_l", "distal_thumb_l", "distph2_l"})
+        self.assertAlmostEqual(
+            pinch["ik"]["target_error_mm"], max(ik_errors.values()), places=4
+        )
+
+        # (B) Fail-closed contract: truncated acquisition must skip lift..place
+        # instead of fabricating grasp/lift/place success.
+        failed = wqp.run_workbench_pick_place_harness(
+            hover_steps=5, pre_grasp_steps=5, pinch_close_steps=1
+        )
+        json.dumps(failed, allow_nan=False)
+        self.assertFalse(failed["summary"]["grasp_acquired"])
+        self.assertFalse(failed["completed"])
+        self.assertFalse(failed["passed"])
+        self.assertIn("grasp_not_acquired", failed["failure_reasons"])
+        self.assertEqual(
+            [phase["status"] for phase in failed["phases"][:3]],
+            ["completed", "completed", "completed"],
+        )
+        self.assertTrue(
+            all(phase["status"] == "skipped" for phase in failed["phases"][3:])
+        )
+        self.assertTrue(
+            all(
+                phase["skip_reason"] == "grasp_not_acquired"
+                for phase in failed["phases"][3:]
+            )
+        )
+        self.assertIsNone(failed["summary"]["lift_end_height_gain_mm"])
+        self.assertIsNone(failed["summary"]["place_horizontal_error_mm"])
 
 
 if __name__ == "__main__":

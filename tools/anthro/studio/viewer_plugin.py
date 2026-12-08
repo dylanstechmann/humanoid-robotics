@@ -94,6 +94,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_smoke_untrained",
             "physics_policy",
             "physics_workbench_qp",
+            "physics_pick_place_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
@@ -252,8 +253,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     )
                 imgui.SetItemTooltip(
                     "Select kinematic replay, physics policy,\n"
-                    "or 71-DOF FISTA QP workbench reach.\n"
-                    "Enable Pelvis Weld Stand for QP reach."
+                    "or FISTA QP workbench reach / pick-place.\n"
+                    "Enable Pelvis Weld Stand for QP modes."
                 )
 
                 imgui.TableNextRow()
@@ -507,11 +508,26 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     ("Sim Time", f"{s.sim_time:.4f} s"),
                     ("Policy Quality", policy_quality),
                 ]
-                if s.play_mode == "physics_workbench_qp":
+                if s.play_mode in ("physics_workbench_qp", "physics_pick_place_qp"):
                     telemetry_rows.append(
                         (
                             "QP Wrist Error",
                             f"{float(getattr(s, 'qp_wrist_error_mm', 0.0)):.2f} mm",
+                        )
+                    )
+                if s.play_mode == "physics_pick_place_qp":
+                    telemetry_rows.append(
+                        (
+                            "Pick/Place Phase",
+                            str(getattr(s, "pick_place_phase", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Grasp Retained",
+                            "yes"
+                            if bool(getattr(s, "pick_place_grasp_retained", False))
+                            else "no",
                         )
                     )
                 for label, val in telemetry_rows:
@@ -535,6 +551,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_smoke_untrained",
             "physics_policy",
             "physics_workbench_qp",
+            "physics_pick_place_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)

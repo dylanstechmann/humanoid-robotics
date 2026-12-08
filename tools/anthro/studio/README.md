@@ -14,7 +14,9 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `SetSceneOptionsEvent`, `SetPlayModeEvent`, `SetPolicyEvent`,
   `RefreshPoliciesEvent`, `ResetPoseEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, `physics_workbench_qp` mode,
+  `bioprinted_skin`), hair/iris pigment tables, `physics_workbench_qp` and
+  `physics_pick_place_qp` modes (with `pick_place_phase` and
+  `pick_place_grasp_retained` telemetry fields),
   and the 416-muscle anatomical group classifier (`All`, `Hand`, `Arm`,
   `Trunk`, `Leg`).
 - `sim_plugin.py` -- `AnthroSimPlugin` running on the simulation thread. Builds
@@ -29,13 +31,16 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   JSON policies (`robots/anthro-01/policies/*.json` and `rl/runs/**/*.json`,
   exposed as repo-relative POSIX labels with zero host path leaks), and drives
   live 71-DOF FISTA Hill-muscle QP workbench tracking via
-  `tools/anthro/workbench_reach_qp.py` in `physics_workbench_qp` mode.
+  `tools/anthro/workbench_reach_qp.py` in `physics_workbench_qp` mode as well
+  as the 7-phase dynamic pick-and-place stepper (`WorkbenchPickPlaceStepper`)
+  in opt-in `physics_pick_place_qp` mode.
 - `viewer_plugin.py` -- `AnthroViewerPlugin` running on the viewer thread.
   Renders the Dear ImGui control panel using the Tables API, `ListClipper`
   with muscle-group (`All`, `Hand`, `Arm`, `Trunk`, `Leg`) and substring search
   filtering for the 416-actuator telemetry view, policy selector
   (`SetPolicyEvent` / `RefreshPoliciesEvent`), covering/pigment/workbench/weld/
-  dynamic-prop scene controls, QP wrist error telemetry, and live ImPlot
+  dynamic-prop scene controls, QP wrist error and pick-and-place phase /
+  grasp-retention telemetry, and live ImPlot
   telemetry traces for COM-Z height (`m`) and bilateral foot contact forces
   (`N`), decoupled from physics execution.
 

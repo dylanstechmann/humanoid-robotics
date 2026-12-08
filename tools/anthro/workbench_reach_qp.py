@@ -24,6 +24,9 @@ kinematics and closed-loop 416-muscle torque allocation under
 3. **Exploratory hover -> pre-grasp -> pinch-close harness** against
    ``dynamic_props=True`` ``calibration_vial``, reporting honest
    ``simulation_only: true`` contact, clearance, and tracking diagnostics.
+4. **Opt-in seven-phase pick/place harness** with typed opposing-finger
+   contact dwell, dynamic-object retention, placement, and strict finite
+   metrics. This remains an exploratory simulation-only workbench core.
 """
 
 from __future__ import annotations
@@ -1380,11 +1383,2243 @@ def run_workbench_manipulation_harness(
     }
 
 
+PICK_PLACE_SCHEMA = "humanoid-robotics/workbench-pick-place-harness/1"
+PICK_PLACE_PHASE_NAMES: tuple[str, ...] = (
+    "hover",
+    "pre_grasp",
+    "pinch_close",
+    "lift",
+    "hold",
+    "transport",
+    "place",
+)
+_PICK_PLACE_CONTACT_GROUPS: tuple[str, ...] = (
+    "thumb",
+    "index",
+    "other_left_hand",
+    "right_hand",
+    "left_hand_table",
+    "right_hand_table",
+    "vial_table",
+    "vial_tote",
+)
+
+
+@dataclass(frozen=True)
+class TypedBodyContact:
+    """One actual MuJoCo body-pair contact and its contact-frame normal force."""
+
+    body_name: str
+    other_body_name: str
+    geom_name: str
+    other_geom_name: str
+    normal_force_n: float
+
+
+@dataclass(frozen=True)
+class PinchContactSample:
+    """Typed per-substep evidence for the two required opposing fingertips."""
+
+    thumb_normal_force_n: float = 0.0
+    index_normal_force_n: float = 0.0
+    other_left_hand_contacts: int = 0
+    right_hand_contacts: int = 0
+    finite: bool = True
+
+
+@dataclass(frozen=True)
+class PickPlaceContactSnapshot:
+    """Separated vial/hand/table contact evidence from one physics substep."""
+
+    thumb: tuple[TypedBodyContact, ...] = ()
+    index: tuple[TypedBodyContact, ...] = ()
+    other_left_hand: tuple[TypedBodyContact, ...] = ()
+    right_hand: tuple[TypedBodyContact, ...] = ()
+    left_hand_table: tuple[TypedBodyContact, ...] = ()
+    right_hand_table: tuple[TypedBodyContact, ...] = ()
+    vial_table: tuple[TypedBodyContact, ...] = ()
+    vial_tote: tuple[TypedBodyContact, ...] = ()
+    finite: bool = True
+
+    def pinch_sample(self) -> PinchContactSample:
+        thumb_force, thumb_finite = _positive_normal_force(self.thumb)
+        index_force, index_finite = _positive_normal_force(self.index)
+        return PinchContactSample(
+            thumb_normal_force_n=thumb_force,
+            index_normal_force_n=index_force,
+            other_left_hand_contacts=len(self.other_left_hand),
+            right_hand_contacts=len(self.right_hand),
+            finite=self.finite and thumb_finite and index_finite,
+        )
+
+
+def _positive_normal_force(records: tuple[TypedBodyContact, ...]) -> tuple[float, bool]:
+    total = 0.0
+    finite = True
+    for record in records:
+        force = float(record.normal_force_n)
+        if not math.isfinite(force):
+            finite = False
+            continue
+        total += max(0.0, force)
+    return total, finite
+
+
+def _nullable_float(value: float, digits: int = 6) -> float | None:
+    value_f = float(value)
+    return round(value_f, digits) if math.isfinite(value_f) else None
+
+
+def _nullable_vector(value: np.ndarray | tuple[float, float, float]) -> list[float] | None:
+    array = np.asarray(value, dtype=np.float64)
+    if array.shape != (3,) or not np.all(np.isfinite(array)):
+        return None
+    return [round(float(x), 6) for x in array]
+
+
+def _required_vector3(value: np.ndarray | tuple[float, float, float], name: str) -> np.ndarray:
+    array = np.asarray(value, dtype=np.float64)
+    if array.shape != (3,) or not np.all(np.isfinite(array)):
+        raise ValueError(f"{name} must be a finite three-vector")
+    return array.copy()
+
+
+def build_pick_place_targets(
+    vial_base_pos: np.ndarray | tuple[float, float, float],
+    cap_top_pos: np.ndarray | tuple[float, float, float],
+    grip_pos: np.ndarray | tuple[float, float, float],
+    prop_zone_pos: np.ndarray | tuple[float, float, float],
+    *,
+    lift_height_m: float = 0.08,
+) -> dict[str, np.ndarray]:
+    """Freeze all object and wrist targets from the initial calibrated scene."""
+    if not math.isfinite(lift_height_m) or lift_height_m <= 0.0:
+        raise ValueError("lift_height_m must be positive and finite")
+    vial = _required_vector3(vial_base_pos, "vial_base_pos")
+    cap = _required_vector3(cap_top_pos, "cap_top_pos")
+    grip = _required_vector3(grip_pos, "grip_pos")
+    zone = _required_vector3(prop_zone_pos, "prop_zone_pos")
+    lift = np.array([0.0, 0.0, float(lift_height_m)], dtype=np.float64)
+    place = np.array([zone[0], zone[1], vial[2]], dtype=np.float64)
+    xy_transport = np.array([place[0] - vial[0], place[1] - vial[1], 0.0])
+    pinch_wrist = grip + np.array([0.02, 0.10, 0.11], dtype=np.float64)
+    return {
+        "hover_wrist": cap + np.asarray(DEFAULT_HOVER_OFFSET, dtype=np.float64),
+        "pre_grasp_wrist": grip + np.array([0.02, 0.10, 0.16], dtype=np.float64),
+        "pinch_wrist": pinch_wrist,
+        "pinch_thumb": grip + np.array([0.03, 0.0, 0.064], dtype=np.float64),
+        "pinch_index": grip + np.array([-0.03, 0.0, 0.064], dtype=np.float64),
+        "lift_wrist": pinch_wrist + lift,
+        "hold_wrist": pinch_wrist + lift,
+        "transport_wrist": pinch_wrist + xy_transport + lift,
+        "place_wrist": pinch_wrist + xy_transport,
+        "lift_object": vial + lift,
+        "transport_object": place + lift,
+        "place_object": place,
+    }
+
+
+def collect_pick_place_contacts(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+) -> PickPlaceContactSnapshot:
+    """Collect typed real contacts and normal forces without inferring attachment."""
+    left_ids = {int(model.body(name).id) for name in HAND_COLLISION_BODIES_L}
+    right_ids = {int(model.body(name).id) for name in HAND_COLLISION_BODIES_R}
+    thumb_id = int(model.body("distal_thumb_l").id)
+    index_id = int(model.body("distph2_l").id)
+    vial_id = int(model.body("prop_calibration_vial").id)
+    table_id = int(model.body("workbench_workbench_table").id)
+    tote_id = int(model.body("tote_calibration_tote").id)
+    grouped: dict[str, list[TypedBodyContact]] = {
+        name: [] for name in _PICK_PLACE_CONTACT_GROUPS
+    }
+    finite = True
+    force = np.zeros(6, dtype=np.float64)
+
+    for contact_index in range(int(data.ncon)):
+        contact = data.contact[contact_index]
+        geom1 = int(contact.geom1)
+        geom2 = int(contact.geom2)
+        body1 = int(model.geom_bodyid[geom1])
+        body2 = int(model.geom_bodyid[geom2])
+        force.fill(0.0)
+        mujoco.mj_contactForce(model, data, contact_index, force)
+        normal_force = float(force[0])
+        if not math.isfinite(normal_force):
+            finite = False
+
+        oriented = (
+            (body1, body2, geom1, geom2),
+            (body2, body1, geom2, geom1),
+        )
+        for body_id, other_id, geom_id, other_geom_id in oriented:
+            group = None
+            record_body = body_id
+            if body_id == thumb_id and other_id == vial_id:
+                group = "thumb"
+            elif body_id == index_id and other_id == vial_id:
+                group = "index"
+            elif body_id in left_ids and other_id == vial_id:
+                group = "other_left_hand"
+            elif body_id in right_ids and other_id == vial_id:
+                group = "right_hand"
+            elif body_id in left_ids and other_id == table_id:
+                group = "left_hand_table"
+            elif body_id in right_ids and other_id == table_id:
+                group = "right_hand_table"
+            elif body_id == vial_id and other_id == table_id:
+                group = "vial_table"
+                record_body = vial_id
+            elif body_id == vial_id and other_id == tote_id:
+                group = "vial_tote"
+                record_body = vial_id
+            if group is None:
+                continue
+            grouped[group].append(
+                TypedBodyContact(
+                    body_name=str(model.body(record_body).name),
+                    other_body_name=str(model.body(other_id).name),
+                    geom_name=str(model.geom(geom_id).name),
+                    other_geom_name=str(model.geom(other_geom_id).name),
+                    normal_force_n=normal_force,
+                )
+            )
+            break
+
+    return PickPlaceContactSnapshot(
+        thumb=tuple(grouped["thumb"]),
+        index=tuple(grouped["index"]),
+        other_left_hand=tuple(grouped["other_left_hand"]),
+        right_hand=tuple(grouped["right_hand"]),
+        left_hand_table=tuple(grouped["left_hand_table"]),
+        right_hand_table=tuple(grouped["right_hand_table"]),
+        vial_table=tuple(grouped["vial_table"]),
+        vial_tote=tuple(grouped["vial_tote"]),
+        finite=finite,
+    )
+
+
+def evaluate_grasp_dwell(
+    samples: list[PinchContactSample] | tuple[PinchContactSample, ...],
+    *,
+    required_dwell_substeps: int = 5,
+    min_normal_force_n: float = 1e-5,
+) -> dict[str, Any]:
+    """Require simultaneous positive thumb/index force for consecutive substeps."""
+    if required_dwell_substeps < 1:
+        raise ValueError("required_dwell_substeps must be >= 1")
+    if not math.isfinite(min_normal_force_n) or min_normal_force_n <= 0.0:
+        raise ValueError("min_normal_force_n must be positive and finite")
+    qualified = 0
+    current_dwell = 0
+    max_dwell = 0
+    for sample in samples:
+        thumb = float(sample.thumb_normal_force_n)
+        index = float(sample.index_normal_force_n)
+        is_qualified = bool(
+            sample.finite
+            and math.isfinite(thumb)
+            and math.isfinite(index)
+            and thumb >= min_normal_force_n
+            and index >= min_normal_force_n
+        )
+        if is_qualified:
+            qualified += 1
+            current_dwell += 1
+            max_dwell = max(max_dwell, current_dwell)
+        else:
+            current_dwell = 0
+    return {
+        "actual_substeps": int(len(samples)),
+        "required_dwell_substeps": int(required_dwell_substeps),
+        "qualified_substeps": int(qualified),
+        "max_consecutive_qualified_substeps": int(max_dwell),
+        "end_consecutive_qualified_substeps": int(current_dwell),
+        "acquired": bool(current_dwell >= required_dwell_substeps),
+    }
+
+
+def pick_place_state_is_finite(data: mujoco.MjData) -> bool:
+    """Check dynamic state and computed actuator/constraint-adjacent arrays."""
+    return bool(
+        np.all(np.isfinite(data.qpos))
+        and np.all(np.isfinite(data.qvel))
+        and np.all(np.isfinite(data.act))
+        and np.all(np.isfinite(data.qacc))
+        and np.all(np.isfinite(data.actuator_force))
+        and np.all(np.isfinite(data.ctrl))
+    )
+
+
+
+def _finite_position_rows(values: Any) -> np.ndarray | None:
+    try:
+        array = np.asarray(values, dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+    if array.ndim != 2 or array.shape[1] != 3 or array.shape[0] < 1:
+        return None
+    return array if np.all(np.isfinite(array)) else None
+
+
+def _speed_rows(positions: np.ndarray, dt_s: float) -> np.ndarray | None:
+    if not math.isfinite(dt_s) or dt_s <= 0.0:
+        return None
+    speeds = np.full(positions.shape[0], np.nan, dtype=np.float64)
+    if positions.shape[0] > 1:
+        speeds[1:] = np.linalg.norm(np.diff(positions, axis=0), axis=1) / float(dt_s)
+    return speeds
+
+
+def compute_wrist_local_offset(
+    object_pos: np.ndarray | tuple[float, float, float],
+    wrist_pos: np.ndarray | tuple[float, float, float],
+    wrist_xmat: np.ndarray | tuple[float, ...],
+) -> np.ndarray:
+    """Express ``object_pos - wrist_pos`` in the wrist body's local frame."""
+    obj = _required_vector3(object_pos, "object_pos")
+    wrist = _required_vector3(wrist_pos, "wrist_pos")
+    mat = np.asarray(wrist_xmat, dtype=np.float64)
+    if mat.shape == (9,):
+        mat = mat.reshape(3, 3)
+    if mat.shape != (3, 3) or not np.all(np.isfinite(mat)):
+        raise ValueError("wrist_xmat must be a finite 3x3 rotation matrix")
+    return mat.T @ (obj - wrist)
+
+
+def compute_wrist_relative_slip_metrics(
+    relative_positions: Any,
+    reference_relative_position: np.ndarray | tuple[float, float, float],
+) -> dict[str, Any]:
+    """Measure object/wrist relative-position change against a frozen grasp anchor."""
+    positions = _finite_position_rows(relative_positions)
+    reference = np.asarray(reference_relative_position, dtype=np.float64)
+    unavailable = {
+        "actual_substeps": 0,
+        "initial_wrist_relative_slip_mm": None,
+        "max_wrist_relative_slip_mm": None,
+        "end_wrist_relative_slip_mm": None,
+    }
+    if positions is None or reference.shape != (3,) or not np.all(np.isfinite(reference)):
+        return unavailable
+    slip_mm = np.linalg.norm(positions - reference[None, :], axis=1) * 1000.0
+    return {
+        "actual_substeps": int(positions.shape[0]),
+        "initial_wrist_relative_slip_mm": _nullable_float(slip_mm[0], 4),
+        "max_wrist_relative_slip_mm": _nullable_float(np.max(slip_mm), 4),
+        "end_wrist_relative_slip_mm": _nullable_float(slip_mm[-1], 4),
+    }
+
+
+def compute_lift_metrics(
+    object_positions: Any,
+    *,
+    initial_base_z_m: float,
+    tabletop_z_m: float,
+    clear_height_m: float,
+) -> dict[str, Any]:
+    """Report actual base-height gains and clear-of-table evidence."""
+    positions = _finite_position_rows(object_positions)
+    scalars = (initial_base_z_m, tabletop_z_m, clear_height_m)
+    unavailable = {
+        "actual_substeps": 0,
+        "initial_height_gain_mm": None,
+        "max_height_gain_mm": None,
+        "end_height_gain_mm": None,
+        "end_base_above_table_mm": None,
+        "end_clear_of_table": None,
+    }
+    if positions is None or not all(math.isfinite(float(v)) for v in scalars):
+        return unavailable
+    if clear_height_m < 0.0:
+        return unavailable
+    gains_mm = (positions[:, 2] - float(initial_base_z_m)) * 1000.0
+    end_above_mm = (float(positions[-1, 2]) - float(tabletop_z_m)) * 1000.0
+    return {
+        "actual_substeps": int(positions.shape[0]),
+        "initial_height_gain_mm": _nullable_float(gains_mm[0], 4),
+        "max_height_gain_mm": _nullable_float(np.max(gains_mm), 4),
+        "end_height_gain_mm": _nullable_float(gains_mm[-1], 4),
+        "end_base_above_table_mm": _nullable_float(end_above_mm, 4),
+        "end_clear_of_table": bool(end_above_mm >= float(clear_height_m) * 1000.0),
+    }
+
+
+def compute_hold_metrics(object_positions: Any, *, dt_s: float) -> dict[str, Any]:
+    """Measure hold drift and finite-difference object speeds over actual samples."""
+    positions = _finite_position_rows(object_positions)
+    unavailable = {
+        "actual_substeps": 0,
+        "max_hold_drift_mm": None,
+        "end_hold_drift_mm": None,
+        "max_object_speed_mps": None,
+        "end_object_speed_mps": None,
+    }
+    if positions is None:
+        return unavailable
+    drift_mm = np.linalg.norm(positions - positions[0][None, :], axis=1) * 1000.0
+    speeds = _speed_rows(positions, dt_s)
+    valid_speeds = None if speeds is None else speeds[np.isfinite(speeds)]
+    return {
+        "actual_substeps": int(positions.shape[0]),
+        "max_hold_drift_mm": _nullable_float(np.max(drift_mm), 4),
+        "end_hold_drift_mm": _nullable_float(drift_mm[-1], 4),
+        "max_object_speed_mps": (
+            _nullable_float(np.max(valid_speeds))
+            if valid_speeds is not None and valid_speeds.size
+            else None
+        ),
+        "end_object_speed_mps": (
+            _nullable_float(speeds[-1])
+            if speeds is not None and math.isfinite(float(speeds[-1]))
+            else None
+        ),
+    }
+
+
+def compute_transport_metrics(
+    object_positions: Any,
+    *,
+    target_position: np.ndarray | tuple[float, float, float],
+    tote_positions: Any,
+    initial_tote_position: np.ndarray | tuple[float, float, float],
+) -> dict[str, Any]:
+    """Measure fixed-target tracking and unwanted dynamic-tote displacement."""
+    positions = _finite_position_rows(object_positions)
+    tote = _finite_position_rows(tote_positions)
+    target = np.asarray(target_position, dtype=np.float64)
+    tote_initial = np.asarray(initial_tote_position, dtype=np.float64)
+    unavailable = {
+        "actual_substeps": 0,
+        "max_target_error_mm": None,
+        "end_target_error_mm": None,
+        "end_xy_target_error_mm": None,
+        "max_tote_displacement_mm": None,
+        "end_tote_displacement_mm": None,
+    }
+    if (
+        positions is None
+        or tote is None
+        or tote.shape != positions.shape
+        or target.shape != (3,)
+        or tote_initial.shape != (3,)
+        or not np.all(np.isfinite(target))
+        or not np.all(np.isfinite(tote_initial))
+    ):
+        return unavailable
+    errors_mm = np.linalg.norm(positions - target[None, :], axis=1) * 1000.0
+    tote_displacement_mm = np.linalg.norm(tote - tote_initial[None, :], axis=1) * 1000.0
+    end_xy_error_mm = float(
+        np.linalg.norm(positions[-1, :2] - target[:2]) * 1000.0
+    )
+    return {
+        "actual_substeps": int(positions.shape[0]),
+        "max_target_error_mm": _nullable_float(np.max(errors_mm), 4),
+        "end_target_error_mm": _nullable_float(errors_mm[-1], 4),
+        "end_xy_target_error_mm": _nullable_float(end_xy_error_mm, 4),
+        "max_tote_displacement_mm": _nullable_float(np.max(tote_displacement_mm), 4),
+        "end_tote_displacement_mm": _nullable_float(tote_displacement_mm[-1], 4),
+    }
+
+
+def compute_placement_metrics(
+    object_positions: Any,
+    upright_cosines: Any,
+    table_supported: Any,
+    hand_released: Any,
+    *,
+    place_target: np.ndarray | tuple[float, float, float],
+    dt_s: float,
+    max_settling_speed_mps: float,
+    required_settle_dwell_substeps: int,
+) -> dict[str, Any]:
+    """Measure final placement, support/release, upright pose, and end-settling dwell."""
+    unavailable = {
+        "actual_substeps": 0,
+        "final_horizontal_error_mm": None,
+        "final_base_height_error_mm": None,
+        "upright_cosine": None,
+        "upright_tilt_deg": None,
+        "table_supported": None,
+        "hand_released": None,
+        "hand_release_dwell_substeps": None,
+        "end_settling_speed_mps": None,
+        "max_settling_speed_mps": None,
+        "settled_dwell_substeps": None,
+        "settled": None,
+    }
+    positions = _finite_position_rows(object_positions)
+    target = np.asarray(place_target, dtype=np.float64)
+    try:
+        cosines = np.asarray(upright_cosines, dtype=np.float64)
+        support = np.asarray(table_supported, dtype=bool)
+        released = np.asarray(hand_released, dtype=bool)
+    except (TypeError, ValueError):
+        return unavailable
+    if (
+        positions is None
+        or target.shape != (3,)
+        or not np.all(np.isfinite(target))
+        or cosines.shape != (positions.shape[0],)
+        or support.shape != (positions.shape[0],)
+        or released.shape != (positions.shape[0],)
+        or not np.all(np.isfinite(cosines))
+        or not math.isfinite(dt_s)
+        or dt_s <= 0.0
+        or not math.isfinite(max_settling_speed_mps)
+        or max_settling_speed_mps < 0.0
+        or required_settle_dwell_substeps < 1
+    ):
+        return unavailable
+
+    speeds = _speed_rows(positions, dt_s)
+    assert speeds is not None
+    valid_speeds = speeds[np.isfinite(speeds)]
+    release_dwell = 0
+    for is_released in released[::-1]:
+        if not bool(is_released):
+            break
+        release_dwell += 1
+    settle_dwell = 0
+    for index in range(positions.shape[0] - 1, -1, -1):
+        if not (
+            bool(support[index])
+            and bool(released[index])
+            and math.isfinite(float(speeds[index]))
+            and float(speeds[index]) <= float(max_settling_speed_mps)
+        ):
+            break
+        settle_dwell += 1
+
+    upright_cosine = float(cosines[-1])
+    horizontal_error_mm = float(
+        np.linalg.norm(positions[-1, :2] - target[:2]) * 1000.0
+    )
+    base_height_error_mm = abs(float(positions[-1, 2] - target[2])) * 1000.0
+    return {
+        "actual_substeps": int(positions.shape[0]),
+        "final_horizontal_error_mm": _nullable_float(horizontal_error_mm, 4),
+        "final_base_height_error_mm": _nullable_float(base_height_error_mm, 4),
+        "upright_cosine": _nullable_float(upright_cosine),
+        "upright_tilt_deg": _nullable_float(
+            math.degrees(math.acos(min(1.0, max(-1.0, upright_cosine)))), 4
+        ),
+        "table_supported": bool(support[-1]),
+        "hand_released": bool(released[-1]),
+        "hand_release_dwell_substeps": int(release_dwell),
+        "end_settling_speed_mps": _nullable_float(speeds[-1]),
+        "max_settling_speed_mps": (
+            _nullable_float(np.max(valid_speeds)) if valid_speeds.size else None
+        ),
+        "settled_dwell_substeps": int(settle_dwell),
+        "settled": bool(settle_dwell >= required_settle_dwell_substeps),
+    }
+
+
+def placement_failure_reasons(
+    metrics: dict[str, Any],
+    thresholds: dict[str, float | int],
+) -> list[str]:
+    """Fail closed on absent or out-of-threshold placement evidence."""
+    required_numbers = (
+        "final_horizontal_error_mm",
+        "final_base_height_error_mm",
+        "upright_cosine",
+        "end_settling_speed_mps",
+    )
+    if any(metrics.get(name) is None for name in required_numbers):
+        return ["placement_metrics_unavailable"]
+    reasons: list[str] = []
+    if float(metrics["final_horizontal_error_mm"]) > float(
+        thresholds["max_place_horizontal_error_m"]
+    ) * 1000.0:
+        reasons.append("place_horizontal_error_above_threshold")
+    if float(metrics["final_base_height_error_mm"]) > float(
+        thresholds["max_place_base_height_error_m"]
+    ) * 1000.0:
+        reasons.append("place_base_height_error_above_threshold")
+    if float(metrics["upright_cosine"]) < float(thresholds["min_upright_cosine"]):
+        reasons.append("place_upright_cosine_below_threshold")
+    if metrics.get("table_supported") is not True:
+        reasons.append("place_table_support_not_confirmed")
+    if metrics.get("hand_released") is not True:
+        reasons.append("place_hand_release_not_confirmed")
+    if float(metrics["end_settling_speed_mps"]) > float(
+        thresholds["max_settling_speed_mps"]
+    ):
+        reasons.append("place_settling_speed_above_threshold")
+    if int(metrics.get("settled_dwell_substeps") or 0) < int(
+        thresholds["settle_dwell_substeps"]
+    ):
+        reasons.append("place_settle_dwell_below_threshold")
+    return reasons
+
+
+def _contact_group_report(records: tuple[TypedBodyContact, ...]) -> dict[str, Any]:
+    force, finite = _positive_normal_force(records)
+    maxima = [
+        max(0.0, float(record.normal_force_n))
+        for record in records
+        if math.isfinite(float(record.normal_force_n))
+    ]
+    return {
+        "contact_count": int(len(records)),
+        "positive_normal_force_sum_n": _nullable_float(force) if finite else None,
+        "max_normal_force_n": _nullable_float(max(maxima)) if maxima else 0.0,
+        "bodies": sorted({record.body_name for record in records}),
+    }
+
+
+def _phase_contact_evidence(
+    snapshots: list[PickPlaceContactSnapshot],
+) -> dict[str, Any]:
+    evidence: dict[str, Any] = {
+        "actual_substeps": int(len(snapshots)),
+    }
+    for group in _PICK_PLACE_CONTACT_GROUPS:
+        records_by_step = [getattr(snapshot, group) for snapshot in snapshots]
+        evidence[f"{group}_contact_substeps"] = sum(
+            bool(records) for records in records_by_step
+        )
+        maxima: list[float] = []
+        forces_finite = True
+        for records in records_by_step:
+            force, finite = _positive_normal_force(records)
+            forces_finite = forces_finite and finite
+            if finite:
+                maxima.append(force)
+        evidence[f"max_{group}_normal_force_n"] = (
+            _nullable_float(max(maxima))
+            if snapshots and forces_finite and maxima
+            else (0.0 if snapshots and forces_finite else None)
+        )
+    evidence["end"] = (
+        {
+            group: _contact_group_report(getattr(snapshots[-1], group))
+            for group in _PICK_PLACE_CONTACT_GROUPS
+        }
+        if snapshots
+        else None
+    )
+    return evidence
+
+
+
+def _new_pick_place_trace() -> dict[str, Any]:
+    return {
+        "grasp": [],
+        "contacts": [],
+        "object": [],
+        "wrist": [],
+        "wrist_local_object": [],
+        "upright": [],
+        "tote": [],
+        "min_hand_clearance_mm": math.inf,
+        "hand_penetration_substeps": 0,
+        "max_hand_penetration_count": 0,
+    }
+
+
+
+def grasp_phase_failure_reasons(
+    phase_name: str,
+    metrics: dict[str, Any],
+    thresholds: dict[str, float | int],
+) -> list[str]:
+    """Gate both phase-long retention and actual opposing contact at phase end."""
+    reasons: list[str] = []
+    retention = metrics.get("grasp_retention_ratio")
+    if retention is None or float(retention) < float(
+        thresholds["min_grasp_retention_ratio"]
+    ):
+        reasons.append(f"{phase_name}_grasp_retention_below_threshold")
+    if metrics.get("end_grasp_retained") is not True:
+        reasons.append(f"{phase_name}_grasp_not_retained_at_end")
+    slip = metrics.get("max_wrist_relative_slip_mm")
+    if slip is None or float(slip) > float(
+        thresholds["max_wrist_relative_slip_m"]
+    ) * 1000.0:
+        reasons.append(f"{phase_name}_wrist_relative_slip_above_threshold")
+    return reasons
+
+
+def evaluate_pick_place_ik_pose(
+    model: mujoco.MjModel,
+    topology: CouplingTopology,
+    targets: dict[str, np.ndarray],
+    qpos: np.ndarray,
+    *,
+    pos_tol_m: float = 2e-4,
+) -> dict[str, Any]:
+    """Recompute IK diagnostics for the actual post-posture target pose."""
+    data_check = mujoco.MjData(model)
+    data_check.qpos[:ANTHRO_NQ] = qpos[:ANTHRO_NQ]
+    mujoco.mj_fwdPosition(model, data_check)
+    target_errors_mm: dict[str, float] = {}
+    for body_name, target in targets.items():
+        error_mm = float(
+            np.linalg.norm(target - data_check.body(body_name).xpos) * 1000.0
+        )
+        target_errors_mm[body_name] = round(error_mm, 4)
+    clearance = compute_hand_tabletop_clearance(
+        model,
+        data_check,
+        tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+        hand_geoms=collect_hand_collision_geoms(model, HAND_COLLISION_BODIES_L),
+        only_over_table=False,
+    )
+    max_error = max(target_errors_mm.values(), default=0.0)
+    return {
+        "converged": bool(
+            max_error <= pos_tol_m * 1000.0 + 1e-6
+            and clearance["penetration_count"] == 0
+        ),
+        "target_errors_mm": target_errors_mm,
+        "max_target_error_mm": round(max_error, 4),
+        "coupling_residual_rad": float(topology.max_coupling_residual(qpos)),
+        "min_hand_clearance_mm": clearance["min_clearance_mm"],
+        "tabletop_penetrations": int(clearance["penetration_count"]),
+        "worst_clearance_body": clearance["worst_body"],
+    }
+
+
+def _phase_hand_table_metrics(trace: dict[str, Any]) -> dict[str, Any]:
+    minimum = float(trace["min_hand_clearance_mm"])
+    return {
+        "min_clearance_mm": _nullable_float(minimum, 4),
+        "penetration_substeps": int(trace["hand_penetration_substeps"]),
+        "max_penetration_count": int(trace["max_hand_penetration_count"]),
+        "contact_policy": (
+            "Hand/table contacts are diagnostic; analytic hand penetration is a pass gate."
+        ),
+    }
+
+
+def _build_pick_place_phase_metrics(
+    phase_name: str,
+    trace: dict[str, Any],
+    *,
+    grasp_dwell_substeps: int,
+    min_normal_force_n: float,
+    slip_reference: np.ndarray | None,
+    lift_initial_base_z_m: float | None,
+    targets: dict[str, np.ndarray],
+    initial_tote_position: np.ndarray,
+    dt_s: float,
+    thresholds: dict[str, float | int],
+) -> dict[str, Any]:
+    grasp_samples: list[PinchContactSample] = trace["grasp"]
+    contacts: list[PickPlaceContactSnapshot] = trace["contacts"]
+    object_positions: list[np.ndarray] = trace["object"]
+    wrist_positions: list[np.ndarray] = trace["wrist"]
+    grasp = evaluate_grasp_dwell(
+        grasp_samples,
+        required_dwell_substeps=grasp_dwell_substeps,
+        min_normal_force_n=min_normal_force_n,
+    )
+    sample_count = len(grasp_samples)
+    if sample_count:
+        last = grasp_samples[-1]
+        end_retained = bool(
+            last.finite
+            and math.isfinite(float(last.thumb_normal_force_n))
+            and math.isfinite(float(last.index_normal_force_n))
+            and float(last.thumb_normal_force_n) >= min_normal_force_n
+            and float(last.index_normal_force_n) >= min_normal_force_n
+        )
+    else:
+        end_retained = None
+    metrics: dict[str, Any] = {
+        "grasp": grasp,
+        "grasp_retention_ratio": (
+            round(float(grasp["qualified_substeps"]) / float(sample_count), 6)
+            if sample_count
+            else None
+        ),
+        "end_grasp_retained": end_retained,
+        "object_displacement_mm": (
+            _nullable_float(
+                np.linalg.norm(object_positions[-1] - object_positions[0]) * 1000.0, 4
+            )
+            if len(object_positions) > 1
+            else (0.0 if object_positions else None)
+        ),
+    }
+
+    if phase_name in ("lift", "hold", "transport"):
+        wrist_local_positions: list[np.ndarray] = trace.get("wrist_local_object", [])
+        if slip_reference is None:
+            relative_positions: list[np.ndarray] = []
+            reference = np.array([math.nan, math.nan, math.nan])
+        elif wrist_local_positions and len(wrist_local_positions) == len(
+            object_positions
+        ):
+            relative_positions = list(wrist_local_positions)
+            reference = slip_reference
+        elif len(object_positions) == len(wrist_positions):
+            relative_positions = [
+                object_pos - wrist_pos
+                for object_pos, wrist_pos in zip(object_positions, wrist_positions)
+            ]
+            reference = slip_reference
+        else:
+            relative_positions = []
+            reference = np.array([math.nan, math.nan, math.nan])
+        metrics.update(compute_wrist_relative_slip_metrics(relative_positions, reference))
+
+    if phase_name == "lift":
+        metrics.update(
+            compute_lift_metrics(
+                object_positions,
+                initial_base_z_m=(
+                    math.nan if lift_initial_base_z_m is None else lift_initial_base_z_m
+                ),
+                tabletop_z_m=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+                clear_height_m=float(thresholds["lift_clear_height_m"]),
+            )
+        )
+    elif phase_name == "hold":
+        metrics.update(compute_hold_metrics(object_positions, dt_s=dt_s))
+    elif phase_name == "transport":
+        metrics.update(
+            compute_transport_metrics(
+                object_positions,
+                target_position=targets["transport_object"],
+                tote_positions=trace["tote"],
+                initial_tote_position=initial_tote_position,
+            )
+        )
+    elif phase_name == "place":
+        support: list[bool] = []
+        released: list[bool] = []
+        for snapshot in contacts:
+            support_force, support_finite = _positive_normal_force(snapshot.vial_table)
+            support.append(
+                bool(support_finite and support_force >= min_normal_force_n)
+            )
+            released.append(
+                not (
+                    snapshot.thumb
+                    or snapshot.index
+                    or snapshot.other_left_hand
+                    or snapshot.right_hand
+                )
+            )
+        metrics.update(
+            compute_placement_metrics(
+                object_positions,
+                trace["upright"],
+                support,
+                released,
+                place_target=targets["place_object"],
+                dt_s=dt_s,
+                max_settling_speed_mps=float(thresholds["max_settling_speed_mps"]),
+                required_settle_dwell_substeps=int(thresholds["settle_dwell_substeps"]),
+            )
+        )
+    return metrics
+
+
+def _pick_place_ik_report(ik_info: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "converged": bool(ik_info["converged"]),
+        "iterations": int(ik_info["iterations"]),
+        "target_error_mm": _nullable_float(ik_info["max_target_error_mm"], 4),
+        "target_errors_mm": {
+            name: _nullable_float(value, 4)
+            for name, value in ik_info.get("target_errors_mm", {}).items()
+        },
+        "coupling_residual_rad": _nullable_float(
+            ik_info["coupling_residual_rad"], 12
+        ),
+        "tabletop_penetrations": int(ik_info["tabletop_penetrations"]),
+    }
+
+
+def _skipped_pick_place_phase(
+    spec: dict[str, Any],
+    *,
+    reason: str,
+    grasp_dwell_substeps: int,
+    min_normal_force_n: float,
+    targets: dict[str, np.ndarray],
+    initial_tote_position: np.ndarray,
+    dt_s: float,
+    thresholds: dict[str, float | int],
+) -> dict[str, Any]:
+    trace = _new_pick_place_trace()
+    return {
+        "phase": str(spec["name"]),
+        "status": "skipped",
+        "skip_reason": reason,
+        "requested_steps": int(spec["steps"]),
+        "requested_substeps": int(spec["steps"] * spec["frame_skip"]),
+        "actual_steps": 0,
+        "actual_substeps": 0,
+        "metric_substeps": 0,
+        "target_wrist_pos_m": _nullable_vector(spec["target"]),
+        "start_wrist_pos_m": None,
+        "end_wrist_pos_m": None,
+        "end_wrist_error_mm": None,
+        "end_thumb_pos_m": None,
+        "end_index_pos_m": None,
+        "thumb_target_error_mm": None,
+        "index_target_error_mm": None,
+        "end_left_arm_hand_q_error_rad": None,
+        "ik": _pick_place_ik_report(spec["ik"]),
+        "object_start_pos_m": None,
+        "object_end_pos_m": None,
+        "object_start_upright_cosine": None,
+        "object_end_upright_cosine": None,
+        "contact_evidence": _phase_contact_evidence([]),
+        "control": {
+            "mode": "not_executed",
+            "feedback_ik_updates": 0,
+            "max_reference_step_rad": None,
+            "last_feedback_ik": None,
+        },
+        "hand_table": _phase_hand_table_metrics(trace),
+        "place_segments": None,
+        "metrics": _build_pick_place_phase_metrics(
+            str(spec["name"]),
+            trace,
+            grasp_dwell_substeps=grasp_dwell_substeps,
+            min_normal_force_n=min_normal_force_n,
+            slip_reference=None,
+            lift_initial_base_z_m=None,
+            targets=targets,
+            initial_tote_position=initial_tote_position,
+            dt_s=dt_s,
+            thresholds=thresholds,
+        ),
+    }
+
+
+class WorkbenchPickPlaceStepper:
+    """Two-stage 416-muscle operational-space QP controller for 7-phase pick/place."""
+
+    R_T = np.array(
+        [
+            [-0.697979, 0.490853, -0.521429],
+            [0.098534, 0.787036, 0.608988],
+            [0.709307, 0.373682, -0.5977],
+        ],
+        dtype=np.float64,
+    )
+    D2 = np.array([-0.035054, -0.044098, -0.002037], dtype=np.float64)
+    D3 = np.array([-0.024709, -0.048200, -0.011318], dtype=np.float64)
+    D_MID_OPEN_TRUE = np.array([-0.100972, -0.038890, -0.041171], dtype=np.float64)
+    D_MID_CLOSE_TRUE = np.array([-0.087718, -0.011903, -0.043533], dtype=np.float64)
+    TI_NAMES: tuple[str, ...] = (
+        "cmc_abduction_l",
+        "cmc_flexion_l",
+        "mp_flexion_l",
+        "ip_flexion_l",
+        "mcp2_flexion_l",
+        "mcp2_abduction_l",
+        "pm2_flexion_l",
+        "md2_flexion_l",
+    )
+    Q_TI_BASE = np.array(
+        [0.766746, -0.067442, -0.709735, 0.015624, 1.212839, -0.015274, 0.177341, 1.552141],
+        dtype=np.float64,
+    )
+    Q_TI_OPEN = np.array(
+        [0.780000, -0.161269, -0.568580, 0.043590, 0.588278, -0.002040, 0.000000, 1.542878],
+        dtype=np.float64,
+    )
+    ARM_Q_BASE: dict[str, float] = {
+        "axial_rotation": -0.015225,
+        "deviation_l": 0.436332,
+        "elbow_flexion_l": 0.922863,
+        "elv_angle_l": 0.958394,
+        "flex_extension": -0.443872,
+        "flexion_l": 0.127033,
+        "lat_bending": -0.005288,
+        "pro_sup_l": 0.254192,
+        "shoulder_elv_l": 1.133784,
+        "shoulder_rot_l": 0.232922,
+    }
+    TH_MUSC_NAMES: tuple[str, ...] = ("OP_l", "APL_l", "EPB_l", "EPL_l", "FPL_l")
+    TH_TARGET = np.array([0.80, 0.65, 0.52, 0.18, 0.50], dtype=np.float64)
+    TH_BL_MAX: float = 0.90
+    SQUEEZE_N: float = 18.0
+    TRIM_XY = np.array([0.04614, -0.01024], dtype=np.float64)
+    DEFAULT_PHASE_STEPS: dict[str, int] = {
+        "hover": 160,
+        "pre_grasp": 140,
+        "pinch_close": 160,
+        "lift": 100,
+        "hold": 60,
+        "transport": 120,
+        "place": 160,
+    }
+
+    def __init__(
+        self,
+        model: mujoco.MjModel,
+        topology: CouplingTopology,
+        *,
+        initial_vial: np.ndarray,
+        place_object: np.ndarray,
+        q_start: np.ndarray | None = None,
+        lift_height_m: float = 0.08,
+        phase_steps: dict[str, int] | None = None,
+        tabletop_z: float | None = compose_anthro_scene.WORKBENCH_SURFACE_Z,
+    ) -> None:
+        self.topology = topology
+        self.wrist_body = "lunate_l"
+        self.wrist_id = int(model.body(self.wrist_body).id)
+        self.th_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "distal_thumb_coll_l")
+        )
+        self.ix_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "distph2_coll_l")
+        )
+        self.phase_steps = dict(
+            self.DEFAULT_PHASE_STEPS if phase_steps is None else phase_steps
+        )
+        self.v0 = np.zeros(3, dtype=np.float64)
+
+        d_init = mujoco.MjData(model)
+        if model.nkey > 0:
+            mujoco.mj_resetDataKeyframe(model, d_init, 0)
+        else:
+            d_init.qpos[:ANTHRO_NQ] = np.array(
+                reference_gait.build_standing_qpos(topology.rig_manifest),
+                dtype=np.float64,
+            )
+        mujoco.mj_forward(model, d_init)
+        q_stand = d_init.qpos[:ANTHRO_NQ].copy()
+
+        self.ti_qadr = np.array(
+            [
+                int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)])
+                for name in self.TI_NAMES
+            ],
+            dtype=np.int32,
+        )
+        f345_names = [
+            name
+            for name in topology.ind_names
+            if any(
+                key in name
+                for key in ("mcp3", "pm3", "md3", "mcp4", "pm4", "md4", "mcp5", "pm5", "md5")
+            )
+            and name.endswith("_l")
+        ]
+        self.f345_qadr = np.array(
+            [
+                int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)])
+                for name in f345_names
+            ],
+            dtype=np.int32,
+        )
+
+        q_sol_base = q_stand.copy()
+        for jn, val in self.ARM_Q_BASE.items():
+            qadr = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, jn)])
+            q_sol_base[qadr] = val
+        q_sol_base[self.ti_qadr] = self.Q_TI_BASE
+        q_sol_base[self.f345_qadr] = 0.05
+        q_sol_base = topology.apply_couplings(q_sol_base, clamp_limits=True)
+
+        prox_names = TRUNK_IND_JOINTS | LEG_IND_JOINTS | ARM_IND_JOINTS_L | ARM_IND_JOINTS_R
+        self.prox_idx = np.array(sorted(topology.subset_indices(prox_names)), dtype=np.int32)
+        self.ti_ind_idx = np.array(
+            [topology.name_to_ind[name] for name in self.TI_NAMES], dtype=np.int32
+        )
+        prox_set = set(self.prox_idx.tolist())
+        fing_all_idx = np.array(
+            [idx for idx in range(topology.n_ind) if idx not in prox_set], dtype=np.int32
+        )
+
+        self._dense_moment = np.zeros((model.nu, model.nv), dtype=np.float64)
+        mujoco.mju_sparse2dense(
+            self._dense_moment,
+            d_init.actuator_moment,
+            d_init.moment_rownnz,
+            d_init.moment_rowadr,
+            d_init.moment_colind,
+        )
+        mr0 = (self._dense_moment[:ANTHRO_NU, :ANTHRO_NV] @ topology.coupling_jacobian(q_stand)).T
+        self.fing_musc = np.nonzero(np.max(np.abs(mr0[fing_all_idx, :]), axis=0) > 1e-6)[0]
+        self.ti_musc = np.nonzero(np.max(np.abs(mr0[self.ti_ind_idx, :]), axis=0) > 1e-6)[0]
+        self.prox_musc = np.nonzero(np.max(np.abs(mr0[fing_all_idx, :]), axis=0) <= 1e-6)[0]
+
+        act_id = {
+            mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, idx): idx
+            for idx in range(ANTHRO_NU)
+        }
+        self.a_f_bg = np.full(ANTHRO_NU, 0.02, dtype=np.float64)
+        for mn in ("EDC3_l", "EDC4_l", "EDC5_l", "EDM_l"):
+            self.a_f_bg[act_id[mn]] = 0.75
+        self.th_musc_ids = np.array(
+            [act_id[name] for name in self.TH_MUSC_NAMES], dtype=np.int32
+        )
+
+        base_ctrl = HillMuscleQPController(topology)
+        self.kp_jnt = base_ctrl.kp[self.prox_idx].copy()
+        self.ki_jnt = base_ctrl.ki[self.prox_idx].copy()
+        self.kd_jnt = base_ctrl.kd[self.prox_idx].copy()
+        self.kp_null = 0.25 * base_ctrl.kp[self.prox_idx].copy()
+        self.kd_null = 0.35 * base_ctrl.kd[self.prox_idx].copy()
+        self.imp_p = base_ctrl.dof_importance[self.prox_idx].copy()
+        self.wrist_mask_prox = np.zeros(len(self.prox_idx), dtype=bool)
+        for k, ind_i in enumerate(self.prox_idx):
+            jn = topology.ind_names[ind_i]
+            if jn in TRUNK_IND_JOINTS:
+                self.kp_jnt[k] = 520.0
+                self.ki_jnt[k] = 180.0
+            elif jn in {"pro_sup_l", "flexion_l", "deviation_l"}:
+                self.wrist_mask_prox[k] = True
+                self.imp_p[k] = 9.0
+                self.kp_null[k] = 40.0
+                self.kd_null[k] = 8.0
+                self.kp_jnt[k] = 65.0
+                self.ki_jnt[k] = 35.0
+                self.kd_jnt[k] = 8.0
+            elif jn in ARM_IND_JOINTS_L:
+                self.kp_jnt[k] = 240.0
+                self.ki_jnt[k] = 95.0
+            elif jn in ARM_IND_JOINTS_R or jn in LEG_IND_JOINTS:
+                self.kp_null[k] = base_ctrl.kp[ind_i]
+                self.kd_null[k] = base_ctrl.kd[ind_i]
+
+        self._jacp = np.zeros((3, model.nv), dtype=np.float64)
+        self._jacr = np.zeros((3, model.nv), dtype=np.float64)
+        self._jac_th = np.zeros((3, model.nv), dtype=np.float64)
+        self._jac_ix = np.zeros((3, model.nv), dtype=np.float64)
+
+        vial_init = _required_vector3(initial_vial, "initial_vial")
+        place_obj = _required_vector3(place_object, "place_object")
+        dz_l = 0.066 * (float(lift_height_m) / 0.08)
+        delta_place_xy = place_obj[:2] - vial_init[:2]
+        sh_xy = np.array(
+            [delta_place_xy[0] - self.TRIM_XY[0], delta_place_xy[1] - self.TRIM_XY[1]],
+            dtype=np.float64,
+        )
+
+        self.w_ho_ref = (
+            vial_init + np.array([-0.018, -0.011, 0.1220], dtype=np.float64) - self.D_MID_OPEN_TRUE
+        ) + np.array([0.0, 0.0, 0.108], dtype=np.float64)
+        tgt_pt = vial_init + np.array([-0.016, -0.010, 0.112], dtype=np.float64)
+        self.w_open = tgt_pt - self.D_MID_OPEN_TRUE
+        self.w_pi = 0.22 * self.w_open + 0.78 * (tgt_pt - self.D_MID_CLOSE_TRUE)
+        self.w_pr = self.w_open + np.array([0.0, 0.0, 0.072], dtype=np.float64)
+        self.w_li = self.w_pi + np.array([0.0, 0.0, dz_l], dtype=np.float64)
+        self.w_tr = self.w_li + np.array([sh_xy[0], sh_xy[1], 0.0], dtype=np.float64)
+        self.w_pl = self.w_pi + np.array([sh_xy[0], sh_xy[1], -0.001], dtype=np.float64)
+        self.w_pl_open = self.w_open + np.array([sh_xy[0], sh_xy[1], 0.022], dtype=np.float64)
+        self.w_ret = self.w_pl_open + np.array([0.045, 0.040, 0.085], dtype=np.float64)
+
+        active_arm = TRUNK_IND_JOINTS | ARM_IND_JOINTS_L
+
+        def _sp_ik(wt: np.ndarray, qs: np.ndarray) -> tuple[dict[str, Any], np.ndarray]:
+            ik_res = solve_coupling_aware_ik(
+                model,
+                topology,
+                {
+                    self.wrist_body: wt,
+                    "secondmc_l": wt + self.D2,
+                    "thirdmc_l": wt + self.D3,
+                },
+                q_init=qs,
+                active_joint_names=active_arm,
+                hand_posture=None,
+                tabletop_z=tabletop_z,
+                clearance_margin_m=0.020,
+                max_iters=140,
+            )
+            return ik_res, topology.apply_couplings(ik_res["qpos"], clamp_limits=True)
+
+        ik_ho_raw, q_ho_ref = _sp_ik(self.w_ho_ref, q_sol_base)
+        self.q_ho_open = q_ho_ref.copy()
+        self.q_ho_open[self.ti_qadr] = self.Q_TI_OPEN
+        self.q_ho_open[self.f345_qadr] = 0.05
+        self.q_ho_open = topology.apply_couplings(self.q_ho_open, clamp_limits=True)
+
+        ik_pi_raw, self.q_pi = _sp_ik(self.w_pi, q_sol_base)
+        _, self.q_op = _sp_ik(self.w_open, self.q_pi)
+        ik_pr_raw, self.q_pr = _sp_ik(self.w_pr, self.q_op)
+        ik_li_raw, self.q_li = _sp_ik(self.w_li, self.q_pi)
+        ik_tr_raw, self.q_tr = _sp_ik(self.w_tr, self.q_li)
+        ik_pl_raw, self.q_pl = _sp_ik(self.w_pl, self.q_tr)
+        _, self.q_pl_op = _sp_ik(self.w_pl_open, self.q_pl)
+        _, self.q_ret = _sp_ik(self.w_ret, self.q_pl_op)
+
+        d_fk = mujoco.MjData(model)
+        d_fk.qpos[:ANTHRO_NQ] = self.q_pi[:ANTHRO_NQ]
+        mujoco.mj_fwdPosition(model, d_fk)
+        self.pinch_thumb_target = d_fk.body("distal_thumb_l").xpos.copy()
+        self.pinch_index_target = d_fk.body("distph2_l").xpos.copy()
+
+        def _make_ik_info(
+            raw: dict[str, Any], target_map: dict[str, np.ndarray], qpos: np.ndarray
+        ) -> dict[str, Any]:
+            info = evaluate_pick_place_ik_pose(model, topology, target_map, qpos)
+            info["iterations"] = int(raw["iterations"])
+            info["qpos"] = qpos.copy()
+            return info
+
+        self.ik_by_name: dict[str, dict[str, Any]] = {
+            "hover": _make_ik_info(ik_ho_raw, {self.wrist_body: self.w_ho_ref}, self.q_ho_open),
+            "pre_grasp": _make_ik_info(ik_pr_raw, {self.wrist_body: self.w_pr}, self.q_pr),
+            "pinch_close": _make_ik_info(
+                ik_pi_raw,
+                {
+                    self.wrist_body: self.w_pi,
+                    "distal_thumb_l": self.pinch_thumb_target,
+                    "distph2_l": self.pinch_index_target,
+                },
+                self.q_pi,
+            ),
+            "lift": _make_ik_info(ik_li_raw, {self.wrist_body: self.w_li}, self.q_li),
+            "hold": _make_ik_info(ik_li_raw, {self.wrist_body: self.w_li}, self.q_li),
+            "transport": _make_ik_info(ik_tr_raw, {self.wrist_body: self.w_tr}, self.q_tr),
+            "place": _make_ik_info(ik_pl_raw, {self.wrist_body: self.w_pl}, self.q_pl),
+        }
+        self.wrist_target_by_phase: dict[str, np.ndarray] = {
+            "hover": self.w_ho_ref,
+            "pre_grasp": self.w_pr,
+            "pinch_close": self.w_pi,
+            "lift": self.w_li,
+            "hold": self.w_li,
+            "transport": self.w_tr,
+            "place": self.w_pl,
+        }
+        self.q_by_phase: dict[str, np.ndarray] = {
+            "hover": self.q_ho_open,
+            "pre_grasp": self.q_pr,
+            "pinch_close": self.q_pi,
+            "lift": self.q_li,
+            "hold": self.q_li,
+            "transport": self.q_tr,
+            "place": self.q_pl,
+        }
+
+        self.q_start = (
+            q_stand.copy()
+            if q_start is None
+            else np.asarray(q_start, dtype=np.float64)[:ANTHRO_NQ].copy()
+        )
+        self.q_via = build_lifted_transit_waypoint(topology, self.q_start, self.q_ho_open)
+        self.ap = self.a_f_bg.copy()
+        self.ipos = np.zeros(3, dtype=np.float64)
+        self.iori = np.zeros(3, dtype=np.float64)
+        self.ijnt = np.zeros(len(self.prox_idx), dtype=np.float64)
+        self.iti = np.zeros(len(self.TI_NAMES), dtype=np.float64)
+        self._w_h_act: np.ndarray | None = None
+        self._q_h_act: np.ndarray | None = None
+
+    @staticmethod
+    def place_segment_counts(n_steps: int) -> tuple[int, int, int]:
+        if n_steps == 160:
+            return 38, 20, 24
+        lower_n = max(1, int(round(n_steps * 38 / 160)))
+        rel_n = max(1, int(round(n_steps * 20 / 160)))
+        if lower_n + rel_n >= n_steps:
+            lower_n = max(1, n_steps - 2)
+            rel_n = 1
+        n_r = max(1, min(n_steps - lower_n - rel_n, int(round(n_steps * 24 / 160))))
+        return lower_n, rel_n, n_r
+
+    def reset_state(self, q_start: np.ndarray | None = None) -> None:
+        if q_start is not None:
+            self.q_start = np.asarray(q_start, dtype=np.float64)[:ANTHRO_NQ].copy()
+            self.q_via = build_lifted_transit_waypoint(
+                self.topology, self.q_start, self.q_ho_open
+            )
+        self.ap[:] = self.a_f_bg
+        self.ipos.fill(0.0)
+        self.iori.fill(0.0)
+        self.ijnt.fill(0.0)
+        self.iti.fill(0.0)
+        self._w_h_act = None
+        self._q_h_act = None
+
+    def resync_from_data(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
+        nu = min(int(model.nu), ANTHRO_NU)
+        self.ap[:nu] = np.clip(data.act[:nu], 0.0, 1.0)
+
+    def _compute_ctrl(
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        w_des: np.ndarray,
+        v_des: np.ndarray,
+        q_p: np.ndarray,
+        q_ti_des: np.ndarray,
+        squeeze_gain_n: float,
+        dt_ctrl: float,
+        *,
+        open_stiff_blend: float = 0.0,
+        th_blend: float = 0.0,
+        use_joint_pid: bool = False,
+        qd_p_ref: np.ndarray | None = None,
+        calm_blend: float = 0.0,
+    ) -> np.ndarray:
+        self._dense_moment.fill(0.0)
+        mujoco.mju_sparse2dense(
+            self._dense_moment,
+            data.actuator_moment,
+            data.moment_rownnz,
+            data.moment_rowadr,
+            data.moment_colind,
+        )
+        m_a = self._dense_moment[:ANTHRO_NU, :ANTHRO_NV]
+        f0, slope = linearize_hill_muscles(model, data)
+        qc = data.qpos[:ANTHRO_NQ]
+        qdc = data.qvel[:ANTHRO_NV]
+        jc = self.topology.coupling_jacobian(qc)
+        mr_t = (m_a @ jc).T
+        tau0 = mr_t @ f0
+        ar = mr_t * slope[None, :]
+        tb = jc.T @ (data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
+
+        q_ti_cur = qc[self.ti_qadr]
+        qd_ti_cur = qdc[self.topology.ind_dofadr[self.ti_ind_idx]]
+        ti_err = np.clip(q_ti_des - q_ti_cur, -0.8, 0.8)
+        kp_eff = 6.5 + 22.0 * open_stiff_blend
+        if open_stiff_blend > 0.0:
+            if open_stiff_blend >= 0.99:
+                self.iti[:] = np.clip(0.995 * self.iti + ti_err * dt_ctrl, -0.45, 0.45)
+            tau_i: Any = (18.0 * open_stiff_blend) * self.iti
+        else:
+            tau_i = 0.0
+        kd_ti_eff = (1.0 - calm_blend) * 0.16 + calm_blend * 0.22
+        tau_des_ti = tb[self.ti_ind_idx] + kp_eff * ti_err + tau_i - kd_ti_eff * qd_ti_cur
+
+        if squeeze_gain_n > 0.0:
+            self._jac_th.fill(0.0)
+            self._jac_ix.fill(0.0)
+            mujoco.mj_jacGeom(model, data, self._jac_th, None, self.th_gid)
+            mujoco.mj_jacGeom(model, data, self._jac_ix, None, self.ix_gid)
+            jc_ti = jc[:, self.ti_ind_idx]
+            d_vec = data.geom_xpos[self.ix_gid] - data.geom_xpos[self.th_gid]
+            u = d_vec.copy()
+            u[2] = 0.0
+            f_th_world = u / max(float(np.linalg.norm(u)), 1e-6)
+            tau_des_ti = (
+                tau_des_ti
+                + (self._jac_th[:, :ANTHRO_NV] @ jc_ti).T @ (squeeze_gain_n * f_th_world)
+                + (self._jac_ix[:, :ANTHRO_NV] @ jc_ti).T @ (-squeeze_gain_n * f_th_world)
+            )
+
+        reg_sm_eff = (1.0 - calm_blend) * 1e-3 + calm_blend * 0.18
+        a_ti_mat = ar[np.ix_(self.ti_ind_idx, self.ti_musc)]
+        b_ti = tau_des_ti - tau0[self.ti_ind_idx]
+        sc_ti = 1.0 / np.maximum(np.linalg.norm(a_ti_mat, axis=1), 0.025)
+        a_ti, _ = solve_fista_box_qp(
+            a_ti_mat * sc_ti[:, None],
+            b_ti * sc_ti,
+            a_prev=self.ap[self.ti_musc],
+            reg_act=2e-4,
+            reg_smooth=reg_sm_eff,
+            max_iters=50,
+        )
+        a_full = self.a_f_bg.copy()
+        a_full[self.ti_musc] = a_ti
+        if th_blend > 0.0:
+            a_full[self.th_musc_ids] = (
+                (1.0 - th_blend) * a_full[self.th_musc_ids] + th_blend * self.TH_TARGET
+            )
+        af = a_full[self.fing_musc]
+
+        qdp = qdc[self.topology.ind_dofadr[self.prox_idx]]
+        qerr_p = q_p[self.topology.ind_qposadr[self.prox_idx]] - qc[
+            self.topology.ind_qposadr[self.prox_idx]
+        ]
+        if use_joint_pid:
+            qerr_c = np.clip(qerr_p, -0.80, 0.80)
+            self.ijnt[:] = np.clip(0.995 * self.ijnt + qerr_c * dt_ctrl, -0.80, 0.80)
+            qdr = (
+                np.zeros_like(qdp)
+                if qd_p_ref is None
+                else qd_p_ref[self.topology.ind_dofadr[self.prox_idx]]
+            )
+            td = (
+                tb[self.prox_idx]
+                + self.kp_jnt * qerr_c
+                + self.ki_jnt * self.ijnt
+                + self.kd_jnt * (qdr - qdp)
+            )
+            imp_eff = self.imp_p
+        else:
+            self._jacp.fill(0.0)
+            self._jacr.fill(0.0)
+            mujoco.mj_jacBody(model, data, self._jacp, self._jacr, self.wrist_id)
+            jcp = jc[:, self.prox_idx]
+            jp = self._jacp[:, :ANTHRO_NV] @ jcp
+            jr = self._jacr[:, :ANTHRO_NV] @ jcp
+            wc = data.body(self.wrist_body).xpos
+            rc = data.body(self.wrist_body).xmat.reshape(3, 3)
+            pe = w_des - wc
+            oe = 0.5 * (
+                np.cross(rc[:, 0], self.R_T[:, 0])
+                + np.cross(rc[:, 1], self.R_T[:, 1])
+                + np.cross(rc[:, 2], self.R_T[:, 2])
+            )
+            self.ipos[:] = np.clip(
+                0.995 * self.ipos + (1.0 - 0.5 * calm_blend) * pe * dt_ctrl, -0.025, 0.025
+            )
+            iori_decay = (1.0 - calm_blend) * 0.995 + calm_blend * 0.96
+            self.iori[:] = np.clip(
+                iori_decay * self.iori + (1.0 - 0.7 * calm_blend) * oe * dt_ctrl,
+                -0.15,
+                0.15,
+            )
+            kp_p = (1.0 - calm_blend) * 2600.0 + calm_blend * 1450.0
+            kd_p = (1.0 - calm_blend) * 230.0 + calm_blend * 115.0
+            kp_r = (1.0 - calm_blend) * 85.0 + calm_blend * 20.0
+            ki_r = (1.0 - calm_blend) * 35.0 + calm_blend * 8.0
+            kd_r = (1.0 - calm_blend) * 8.5 + calm_blend * 2.2
+            ft = kp_p * np.clip(pe, -0.06, 0.06) + 950.0 * self.ipos + kd_p * (v_des - jp @ qdp)
+            mt = kp_r * np.clip(oe, -0.5, 0.5) + ki_r * self.iori - kd_r * (jr @ qdp)
+            kp_n = self.kp_null.copy()
+            kd_n = ((1.0 - calm_blend) + calm_blend * 0.55) * self.kd_null.copy()
+            imp_eff = self.imp_p.copy()
+            if calm_blend > 0.0:
+                kp_n[self.wrist_mask_prox] = (1.0 - calm_blend) * 40.0 + calm_blend * 18.0
+                kd_n[self.wrist_mask_prox] = (1.0 - calm_blend) * 8.0 + calm_blend * 2.5
+                imp_eff[self.wrist_mask_prox] = (1.0 - calm_blend) * 9.0 + calm_blend * 2.5
+            td = tb[self.prox_idx] + jp.T @ ft + jr.T @ mt + kp_n * np.clip(qerr_p, -0.35, 0.35) - kd_n * qdp
+
+        bp = td - tau0[self.prox_idx] - (ar[np.ix_(self.prox_idx, self.fing_musc)] @ af)
+        app = ar[np.ix_(self.prox_idx, self.prox_musc)]
+        sc = imp_eff / np.maximum(np.linalg.norm(app, axis=1), 0.50)
+        ap_prox, _ = solve_fista_box_qp(
+            app * sc[:, None],
+            bp * sc,
+            a_prev=self.ap[self.prox_musc],
+            reg_act=1e-4,
+            reg_smooth=reg_sm_eff,
+            max_iters=50 if use_joint_pid else 40,
+        )
+        a_full[self.prox_musc] = ap_prox
+        if calm_blend > 0.0:
+            a_eff = (1.0 - calm_blend) * 1.0 + calm_blend * 0.35
+            a_full = (1.0 - a_eff) * self.ap + a_eff * a_full
+        self.ap[:] = a_full
+        return a_full
+
+    def step_phase(
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        phase_name: str,
+        step: int,
+        n_steps: int,
+        dt_ctrl: float,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Compute one control step for the named pick/place phase."""
+        if phase_name == "hover":
+            self._w_h_act = None
+            self._q_h_act = None
+            n_m = 115 if n_steps == 160 else max(1, int(round(n_steps * 115 / 160)))
+            a = min(1.0, float(step + 1) / float(n_m))
+            s = a * a * (3.0 - 2.0 * a)
+            dsv = 6.0 * a * (1.0 - a) / (float(n_m) * dt_ctrl) if a < 1.0 else 0.0
+            qr_s, qd_s = interpolate_coupled_transit_pose_and_vel(
+                self.topology, self.q_start, self.q_via, self.q_ho_open, s, dsv
+            )
+            ctrl = self._compute_ctrl(
+                model,
+                data,
+                self.w_ho_ref,
+                self.v0,
+                qr_s,
+                self.Q_TI_OPEN,
+                0.0,
+                dt_ctrl,
+                open_stiff_blend=1.0,
+                use_joint_pid=True,
+                qd_p_ref=qd_s,
+            )
+            return ctrl, self.w_ho_ref
+
+        if phase_name == "pre_grasp":
+            if step == 0 or self._w_h_act is None or self._q_h_act is None:
+                self._w_h_act = data.body(self.wrist_body).xpos.copy()
+                self._q_h_act = self.topology.apply_couplings(
+                    data.qpos[:ANTHRO_NQ], clamp_limits=True
+                )
+                self.ipos.fill(0.0)
+                self.iori.fill(0.0)
+            if n_steps > 15 and step == n_steps - 15:
+                self.ipos.fill(0.0)
+                self.iori.fill(0.0)
+            n_m = 55 if n_steps == 140 else max(1, int(round(n_steps * 55 / 140)))
+            a = min(1.0, float(step + 1) / float(n_m))
+            s = a * a * (3.0 - 2.0 * a)
+            dsv = 6.0 * a * (1.0 - a) / (float(n_m) * dt_ctrl) if a < 1.0 else 0.0
+            wc = (1.0 - s) * self._w_h_act + s * self.w_pr
+            vc = (self.w_pr - self._w_h_act) * dsv
+            qr_s, _ = interpolate_coupled_pose_and_vel(
+                self.topology, self._q_h_act, self.q_pr, s, 0.0
+            )
+            ctrl = self._compute_ctrl(
+                model,
+                data,
+                wc,
+                vc,
+                qr_s,
+                self.Q_TI_OPEN,
+                0.0,
+                dt_ctrl,
+                open_stiff_blend=1.0,
+            )
+            return ctrl, self.w_pr
+
+        if phase_name == "pinch_close":
+            os_bl = 0.0
+            th_bl = 0.0
+            if n_steps == 160:
+                s1_end, s2_end, th_span = 40, 110, 25
+            else:
+                s1_end = max(1, int(round(n_steps * 40 / 160)))
+                s2_end = max(s1_end + 1, int(round(n_steps * 110 / 160)))
+                th_span = max(1, int(round(n_steps * 25 / 160)))
+            s2_span = max(1, s2_end - s1_end)
+            if step < s1_end:
+                a1 = float(step + 1) / float(s1_end)
+                s1 = a1 * a1 * (3.0 - 2.0 * a1)
+                ds1 = 6.0 * a1 * (1.0 - a1) / (float(s1_end) * dt_ctrl)
+                wc = (1.0 - s1) * self.w_pr + s1 * self.w_open
+                vc = (self.w_open - self.w_pr) * ds1
+                qr_s, _ = interpolate_coupled_pose_and_vel(
+                    self.topology, self.q_pr, self.q_op, s1, 0.0
+                )
+                qt_c = self.Q_TI_OPEN
+                sq_c = 0.0
+                os_bl = 1.0
+            elif step < s2_end:
+                a2 = min(1.0, float(step - s1_end + 1) / float(s2_span))
+                s2 = a2 * a2 * (3.0 - 2.0 * a2)
+                ds2 = 6.0 * a2 * (1.0 - a2) / (float(s2_span) * dt_ctrl) if a2 < 1.0 else 0.0
+                wc = (1.0 - s2) * self.w_open + s2 * self.w_pi
+                vc = (self.w_pi - self.w_open) * ds2
+                qr_s, _ = interpolate_coupled_pose_and_vel(
+                    self.topology, self.q_op, self.q_pi, s2, 0.0
+                )
+                qt_c = (1.0 - s2) * self.Q_TI_OPEN + s2 * self.Q_TI_BASE
+                sq_c = self.SQUEEZE_N * s2
+                os_bl = max(0.0, 1.0 - 2.0 * s2)
+            else:
+                ab = min(1.0, float(step - s2_end + 1) / float(th_span))
+                th_bl = self.TH_BL_MAX * ab * ab * (3.0 - 2.0 * ab)
+                wc = self.w_pi
+                vc = self.v0
+                qr_s = self.q_pi
+                qt_c = self.Q_TI_BASE
+                sq_c = self.SQUEEZE_N
+            ctrl = self._compute_ctrl(
+                model,
+                data,
+                wc,
+                vc,
+                qr_s,
+                qt_c,
+                sq_c,
+                dt_ctrl,
+                open_stiff_blend=os_bl,
+                th_blend=th_bl,
+            )
+            return ctrl, self.w_pi
+
+        if phase_name == "lift":
+            a = float(step + 1) / float(n_steps)
+            s = a * a * (3.0 - 2.0 * a)
+            dsv = 6.0 * a * (1.0 - a) / (float(n_steps) * dt_ctrl)
+            cb_span = 20.0 if n_steps == 100 else max(1.0, float(round(n_steps * 0.20)))
+            cb = min(1.0, float(step + 1) / cb_span)
+            wc = (1.0 - s) * self.w_pi + s * self.w_li
+            vc = (self.w_li - self.w_pi) * dsv
+            qr_s, _ = interpolate_coupled_pose_and_vel(
+                self.topology, self.q_pi, self.q_li, s, 0.0
+            )
+            ctrl = self._compute_ctrl(
+                model,
+                data,
+                wc,
+                vc,
+                qr_s,
+                self.Q_TI_BASE,
+                self.SQUEEZE_N,
+                dt_ctrl,
+                th_blend=self.TH_BL_MAX,
+                calm_blend=cb,
+            )
+            return ctrl, self.w_li
+
+        if phase_name == "hold":
+            ctrl = self._compute_ctrl(
+                model,
+                data,
+                self.w_li,
+                self.v0,
+                self.q_li,
+                self.Q_TI_BASE,
+                self.SQUEEZE_N,
+                dt_ctrl,
+                th_blend=self.TH_BL_MAX,
+                calm_blend=1.0,
+            )
+            return ctrl, self.w_li
+
+        if phase_name == "transport":
+            a = float(step + 1) / float(n_steps)
+            s = a * a * (3.0 - 2.0 * a)
+            dsv = 6.0 * a * (1.0 - a) / (float(n_steps) * dt_ctrl)
+            wc = (1.0 - s) * self.w_li + s * self.w_tr
+            vc = (self.w_tr - self.w_li) * dsv
+            qr_s, _ = interpolate_coupled_pose_and_vel(
+                self.topology, self.q_li, self.q_tr, s, 0.0
+            )
+            ctrl = self._compute_ctrl(
+                model,
+                data,
+                wc,
+                vc,
+                qr_s,
+                self.Q_TI_BASE,
+                self.SQUEEZE_N,
+                dt_ctrl,
+                th_blend=self.TH_BL_MAX,
+                calm_blend=1.0,
+            )
+            return ctrl, self.w_tr
+
+        lower_n, rel_n, n_r = self.place_segment_counts(n_steps)
+        os_bl = 0.0
+        th_bl = self.TH_BL_MAX
+        if step < lower_n:
+            a = float(step + 1) / float(lower_n)
+            s = a * a * (3.0 - 2.0 * a)
+            dsv = 6.0 * a * (1.0 - a) / (float(lower_n) * dt_ctrl)
+            wc = (1.0 - s) * self.w_tr + s * self.w_pl
+            vc = (self.w_pl - self.w_tr) * dsv
+            qr_s, _ = interpolate_coupled_pose_and_vel(
+                self.topology, self.q_tr, self.q_pl, s, 0.0
+            )
+            qt_c = self.Q_TI_BASE
+            sq_now = self.SQUEEZE_N
+        elif step < lower_n + rel_n:
+            if step == lower_n:
+                self.iti.fill(0.0)
+            a = float(step - lower_n + 1) / float(rel_n)
+            s = a * a * (3.0 - 2.0 * a)
+            dsv = 6.0 * a * (1.0 - a) / (float(rel_n) * dt_ctrl)
+            wc = (1.0 - s) * self.w_pl + s * self.w_pl_open
+            vc = (self.w_pl_open - self.w_pl) * dsv
+            qr_s, _ = interpolate_coupled_pose_and_vel(
+                self.topology, self.q_pl, self.q_pl_op, s, 0.0
+            )
+            qt_c = (1.0 - s) * self.Q_TI_BASE + s * self.Q_TI_OPEN
+            sq_now = self.SQUEEZE_N * (1.0 - s)
+            th_bl = self.TH_BL_MAX * (1.0 - s)
+            os_bl = s
+        else:
+            a = min(1.0, float(step - lower_n - rel_n + 1) / float(n_r))
+            s = a * a * (3.0 - 2.0 * a)
+            dsv = 6.0 * a * (1.0 - a) / (float(n_r) * dt_ctrl) if a < 1.0 else 0.0
+            wc = (1.0 - s) * self.w_pl_open + s * self.w_ret
+            vc = (self.w_ret - self.w_pl_open) * dsv
+            qr_s, _ = interpolate_coupled_pose_and_vel(
+                self.topology, self.q_pl_op, self.q_ret, s, 0.0
+            )
+            qt_c = self.Q_TI_OPEN
+            sq_now = 0.0
+            th_bl = 0.0
+            os_bl = 1.0
+        ctrl = self._compute_ctrl(
+            model,
+            data,
+            wc,
+            vc,
+            qr_s,
+            qt_c,
+            sq_now,
+            dt_ctrl,
+            open_stiff_blend=os_bl,
+            th_blend=th_bl,
+            calm_blend=1.0,
+        )
+        return ctrl, self.w_pl
+
+    def step_at(
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        global_ctrl_step: int,
+        dt_ctrl: float,
+    ) -> tuple[np.ndarray, str, np.ndarray]:
+        """Map a monotonically increasing control step into the 7-phase sequence."""
+        remaining = max(0, int(global_ctrl_step))
+        chosen_phase = PICK_PLACE_PHASE_NAMES[-1]
+        chosen_step = max(0, int(self.phase_steps[chosen_phase]) - 1)
+        chosen_n = int(self.phase_steps[chosen_phase])
+        for pname in PICK_PLACE_PHASE_NAMES:
+            n_steps = int(self.phase_steps[pname])
+            if remaining < n_steps:
+                chosen_phase = pname
+                chosen_step = remaining
+                chosen_n = n_steps
+                break
+            remaining -= n_steps
+        ctrl, target_wrist = self.step_phase(
+            model, data, chosen_phase, chosen_step, chosen_n, dt_ctrl
+        )
+        return ctrl, chosen_phase, target_wrist
+
+
+def run_workbench_pick_place_harness(
+    *,
+    hover_steps: int = 160,
+    pre_grasp_steps: int = 140,
+    pinch_close_steps: int = 160,
+    lift_steps: int = 100,
+    hold_steps: int = 60,
+    transport_steps: int = 120,
+    place_steps: int = 160,
+    frame_skip: int = 5,
+    grasp_dwell_substeps: int = 5,
+    lift_height_m: float = 0.08,
+    min_normal_force_n: float = 1e-5,
+    pinch_feedback: bool = True,
+) -> dict[str, Any]:
+    """Run the opt-in dynamic-vial seven-phase pick/place workbench core.
+
+    Failure to acquire the qualified opposing pinch fails closed: all downstream
+    phases are reported as skipped and no attachment or object-state reset is used.
+    """
+    del pinch_feedback
+    requested = {
+        "hover": hover_steps,
+        "pre_grasp": pre_grasp_steps,
+        "pinch_close": pinch_close_steps,
+        "lift": lift_steps,
+        "hold": hold_steps,
+        "transport": transport_steps,
+        "place": place_steps,
+    }
+    if any(int(value) < 1 for value in requested.values()) or frame_skip < 1:
+        raise ValueError("all phase steps and frame_skip must be >= 1")
+    if place_steps < 4:
+        raise ValueError("place_steps must be >= 4 for lower, release, and settle")
+    if grasp_dwell_substeps < 1:
+        raise ValueError("grasp_dwell_substeps must be >= 1")
+    if not math.isfinite(lift_height_m) or lift_height_m <= 0.0:
+        raise ValueError("lift_height_m must be positive and finite")
+    if not math.isfinite(min_normal_force_n) or min_normal_force_n <= 0.0:
+        raise ValueError("min_normal_force_n must be positive and finite")
+
+    thresholds: dict[str, float | int] = {
+        "grasp_dwell_substeps": int(grasp_dwell_substeps),
+        "min_normal_force_n": float(min_normal_force_n),
+        "min_lift_height_gain_m": float(lift_height_m) * 0.60,
+        "lift_clear_height_m": float(lift_height_m) * 0.50,
+        "min_grasp_retention_ratio": 0.70,
+        "max_wrist_relative_slip_m": 0.035,
+        "max_hold_drift_m": 0.020,
+        "max_hold_speed_mps": 0.15,
+        "max_hold_end_speed_mps": 0.05,
+        "max_transport_end_target_error_m": 0.045,
+        "max_tote_displacement_m": 0.010,
+        "max_place_horizontal_error_m": 0.030,
+        "max_place_base_height_error_m": 0.010,
+        "min_upright_cosine": 0.95,
+        "max_settling_speed_mps": 0.025,
+        "settle_dwell_substeps": 10,
+    }
+
+    topology = build_coupling_topology()
+    spec = compose_anthro_scene.build_anthro_visual_spec(
+        lod="lod1",
+        covering="none",
+        include_workbench=True,
+        include_tote=True,
+        include_prop=True,
+        dynamic_props=True,
+        pelvis_weld_stand=True,
+    )
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    vial_body = "prop_calibration_vial"
+    tote_body = "tote_calibration_tote"
+    wrist_body = "lunate_l"
+    initial_vial = data.body(vial_body).xpos.copy()
+    initial_tote = data.body(tote_body).xpos.copy()
+    targets = build_pick_place_targets(
+        initial_vial,
+        data.site("prop_cap_top_site").xpos,
+        data.site("prop_grasp_grip_site").xpos,
+        data.site("workbench_prop_zone_site").xpos,
+        lift_height_m=lift_height_m,
+    )
+    active_arm = TRUNK_IND_JOINTS | ARM_IND_JOINTS_L
+    pinch_joint_names = frozenset(WorkbenchPickPlaceStepper.TI_NAMES)
+    active_grip = active_arm | pinch_joint_names
+
+    stepper = WorkbenchPickPlaceStepper(
+        model,
+        topology,
+        initial_vial=initial_vial,
+        place_object=targets["place_object"],
+        q_start=data.qpos[:ANTHRO_NQ].copy(),
+        lift_height_m=lift_height_m,
+        phase_steps=requested,
+        tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+    )
+    targets["hover_wrist"] = stepper.w_ho_ref.copy()
+    targets["pre_grasp_wrist"] = stepper.w_pr.copy()
+    targets["pinch_wrist"] = stepper.w_pi.copy()
+    targets["pinch_thumb"] = stepper.pinch_thumb_target.copy()
+    targets["pinch_index"] = stepper.pinch_index_target.copy()
+    targets["lift_wrist"] = stepper.w_li.copy()
+    targets["hold_wrist"] = stepper.w_li.copy()
+    targets["transport_wrist"] = stepper.w_tr.copy()
+    targets["place_wrist"] = stepper.w_pl.copy()
+
+    phase_specs: list[dict[str, Any]] = []
+    for phase_name in PICK_PLACE_PHASE_NAMES:
+        phase_specs.append(
+            {
+                "name": phase_name,
+                "steps": int(requested[phase_name]),
+                "frame_skip": int(frame_skip),
+                "target": stepper.wrist_target_by_phase[phase_name],
+                "ik": stepper.ik_by_name[phase_name],
+                "q_to": stepper.q_by_phase[phase_name],
+            }
+        )
+
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    dt_s = float(model.opt.timestep)
+    dt_ctrl = dt_s * int(frame_skip)
+    hand_geoms = collect_hand_collision_geoms(model)
+    phase_reports: list[dict[str, Any]] = []
+    nan_free = True
+    grasp_acquired = False
+    slip_reference: np.ndarray | None = None
+    lift_initial_base_z_m: float | None = None
+    skip_reason: str | None = None
+
+    for phase_spec in phase_specs:
+        phase_name = str(phase_spec["name"])
+        if skip_reason is not None:
+            phase_reports.append(
+                _skipped_pick_place_phase(
+                    phase_spec,
+                    reason=skip_reason,
+                    grasp_dwell_substeps=grasp_dwell_substeps,
+                    min_normal_force_n=min_normal_force_n,
+                    targets=targets,
+                    initial_tote_position=initial_tote,
+                    dt_s=dt_s,
+                    thresholds=thresholds,
+                )
+            )
+            continue
+
+        n_steps = int(phase_spec["steps"])
+        q_to = np.asarray(phase_spec["q_to"], dtype=np.float64)
+        target_wrist = np.asarray(phase_spec["target"], dtype=np.float64)
+        start_object = data.body(vial_body).xpos.copy()
+        start_upright = float(data.body(vial_body).xmat[8])
+        start_wrist = data.body(wrist_body).xpos.copy()
+        trace = _new_pick_place_trace()
+        physics_substeps = 0
+        actual_steps = 0
+        aborted = False
+        lower_steps = 0
+        release_steps = 0
+        if phase_name == "place":
+            lower_steps, release_steps, _ = WorkbenchPickPlaceStepper.place_segment_counts(
+                n_steps
+            )
+
+        for step in range(n_steps):
+            actual_steps = step + 1
+            ctrl, _target_wrist = stepper.step_phase(
+                model, data, phase_name, step, n_steps, dt_ctrl
+            )
+            data.ctrl[:ANTHRO_NU] = ctrl[:ANTHRO_NU]
+            for _substep in range(frame_skip):
+                mujoco.mj_step(model, data)
+                physics_substeps += 1
+                if not pick_place_state_is_finite(data):
+                    nan_free = False
+                    aborted = True
+                    break
+                contacts = collect_pick_place_contacts(model, data)
+                if not contacts.finite:
+                    nan_free = False
+                    aborted = True
+                    break
+                clearance = compute_hand_tabletop_clearance(
+                    model,
+                    data,
+                    tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+                    hand_geoms=hand_geoms,
+                    only_over_table=True,
+                )
+                clearance_mm = clearance["min_clearance_mm"]
+                if clearance_mm is not None:
+                    trace["min_hand_clearance_mm"] = min(
+                        float(trace["min_hand_clearance_mm"]), float(clearance_mm)
+                    )
+                penetration_count = int(clearance["penetration_count"])
+                if penetration_count:
+                    trace["hand_penetration_substeps"] += 1
+                    trace["max_hand_penetration_count"] = max(
+                        int(trace["max_hand_penetration_count"]), penetration_count
+                    )
+                trace["contacts"].append(contacts)
+                trace["grasp"].append(contacts.pinch_sample())
+                obj_pos = data.body(vial_body).xpos.copy()
+                wrist_pos = data.body(wrist_body).xpos.copy()
+                trace["object"].append(obj_pos)
+                trace["wrist"].append(wrist_pos)
+                trace["wrist_local_object"].append(
+                    compute_wrist_local_offset(
+                        obj_pos, wrist_pos, data.body(wrist_body).xmat
+                    )
+                )
+                trace["upright"].append(float(data.body(vial_body).xmat[8]))
+                trace["tote"].append(data.body(tote_body).xpos.copy())
+            if aborted:
+                break
+
+        phase_metrics = _build_pick_place_phase_metrics(
+            phase_name,
+            trace,
+            grasp_dwell_substeps=grasp_dwell_substeps,
+            min_normal_force_n=min_normal_force_n,
+            slip_reference=slip_reference,
+            lift_initial_base_z_m=lift_initial_base_z_m,
+            targets=targets,
+            initial_tote_position=initial_tote,
+            dt_s=dt_s,
+            thresholds=thresholds,
+        )
+        state_finite = pick_place_state_is_finite(data) and not aborted
+        end_object = data.body(vial_body).xpos.copy() if state_finite else None
+        end_wrist = data.body(wrist_body).xpos.copy() if state_finite else None
+        end_wrist_error_mm = (
+            _nullable_float(np.linalg.norm(target_wrist - end_wrist) * 1000.0, 4)
+            if end_wrist is not None
+            else None
+        )
+        phase_reports.append(
+            {
+                "phase": phase_name,
+                "status": "failed_nonfinite" if aborted else "completed",
+                "skip_reason": None,
+                "requested_steps": n_steps,
+                "requested_substeps": n_steps * frame_skip,
+                "actual_steps": int(actual_steps),
+                "actual_substeps": int(physics_substeps),
+                "metric_substeps": int(len(trace["object"])),
+                "target_wrist_pos_m": _nullable_vector(target_wrist),
+                "start_wrist_pos_m": _nullable_vector(start_wrist),
+                "end_wrist_pos_m": _nullable_vector(end_wrist)
+                if end_wrist is not None
+                else None,
+                "end_wrist_error_mm": end_wrist_error_mm,
+                "end_thumb_pos_m": (
+                    _nullable_vector(data.body("distal_thumb_l").xpos)
+                    if state_finite
+                    else None
+                ),
+                "end_index_pos_m": (
+                    _nullable_vector(data.body("distph2_l").xpos)
+                    if state_finite
+                    else None
+                ),
+                "thumb_target_error_mm": (
+                    _nullable_float(
+                        np.linalg.norm(
+                            targets["pinch_thumb"] - data.body("distal_thumb_l").xpos
+                        )
+                        * 1000.0,
+                        4,
+                    )
+                    if phase_name == "pinch_close" and state_finite
+                    else None
+                ),
+                "index_target_error_mm": (
+                    _nullable_float(
+                        np.linalg.norm(
+                            targets["pinch_index"] - data.body("distph2_l").xpos
+                        )
+                        * 1000.0,
+                        4,
+                    )
+                    if phase_name == "pinch_close" and state_finite
+                    else None
+                ),
+                "end_left_arm_hand_q_error_rad": (
+                    {
+                        name: _nullable_float(
+                            q_to[topology.ind_qposadr[topology.name_to_ind[name]]]
+                            - data.qpos[topology.ind_qposadr[topology.name_to_ind[name]]]
+                        )
+                        for name in sorted(active_grip)
+                    }
+                    if phase_name == "pinch_close" and state_finite
+                    else None
+                ),
+                "ik": _pick_place_ik_report(phase_spec["ik"]),
+                "object_start_pos_m": _nullable_vector(start_object),
+                "object_end_pos_m": _nullable_vector(end_object)
+                if end_object is not None
+                else None,
+                "object_start_upright_cosine": _nullable_float(start_upright),
+                "object_end_upright_cosine": (
+                    _nullable_float(data.body(vial_body).xmat[8])
+                    if state_finite
+                    else None
+                ),
+                "contact_evidence": _phase_contact_evidence(trace["contacts"]),
+                "control": {
+                    "mode": "two_stage_operational_space_muscle_qp",
+                    "feedback_ik_updates": 0,
+                    "max_reference_step_rad": 0.0,
+                    "last_feedback_ik": None,
+                },
+                "hand_table": _phase_hand_table_metrics(trace),
+                "place_segments": (
+                    {
+                        "lower": {
+                            "requested_steps": int(lower_steps),
+                            "actual_steps": int(min(actual_steps, lower_steps)),
+                        },
+                        "release": {
+                            "requested_steps": int(release_steps),
+                            "actual_steps": int(
+                                min(max(actual_steps - lower_steps, 0), release_steps)
+                            ),
+                        },
+                        "settle": {
+                            "requested_steps": int(
+                                n_steps - lower_steps - release_steps
+                            ),
+                            "actual_steps": int(
+                                max(actual_steps - lower_steps - release_steps, 0)
+                            ),
+                        },
+                    }
+                    if phase_name == "place"
+                    else None
+                ),
+                "metrics": phase_metrics,
+            }
+        )
+
+        if aborted:
+            skip_reason = "nonfinite_state"
+            continue
+        if phase_name == "pinch_close":
+            grasp_acquired = bool(phase_metrics["grasp"]["acquired"])
+            if not grasp_acquired:
+                skip_reason = "grasp_not_acquired"
+            else:
+                slip_reference = compute_wrist_local_offset(
+                    data.body(vial_body).xpos,
+                    data.body(wrist_body).xpos,
+                    data.body(wrist_body).xmat,
+                )
+                lift_initial_base_z_m = float(data.body(vial_body).xpos[2])
+
+    completed = bool(
+        nan_free and skip_reason is None and grasp_acquired and len(phase_reports) == 7
+    )
+    by_phase = {report["phase"]: report for report in phase_reports}
+    failure_reasons: list[str] = []
+    if not nan_free:
+        failure_reasons.append("nonfinite_state")
+    if not grasp_acquired:
+        failure_reasons.append("grasp_not_acquired")
+
+    if completed:
+        lift_metrics = by_phase["lift"]["metrics"]
+        lift_gain = lift_metrics.get("end_height_gain_mm")
+        if lift_gain is None or float(lift_gain) < float(
+            thresholds["min_lift_height_gain_m"]
+        ) * 1000.0:
+            failure_reasons.append("lift_height_gain_below_threshold")
+        if lift_metrics.get("end_clear_of_table") is not True:
+            failure_reasons.append("lift_clear_of_table_not_achieved")
+        lift_contacts = by_phase["lift"]["contact_evidence"]
+        if lift_contacts["vial_table_contact_substeps"] >= int(
+            lift_contacts["actual_substeps"]
+        ) and int(lift_contacts["actual_substeps"]) > 0:
+            failure_reasons.append("lift_table_contact_persisted")
+
+        for phase_name in ("lift", "hold", "transport"):
+            failure_reasons.extend(
+                grasp_phase_failure_reasons(
+                    phase_name, by_phase[phase_name]["metrics"], thresholds
+                )
+            )
+
+        for phase_report in phase_reports:
+            if int(phase_report["hand_table"]["penetration_substeps"]) > 0:
+                failure_reasons.append(
+                    f"{phase_report['phase']}_hand_table_penetration"
+                )
+
+        hold_metrics = by_phase["hold"]["metrics"]
+        hold_drift = hold_metrics.get("max_hold_drift_mm")
+        if hold_drift is None or float(hold_drift) > float(
+            thresholds["max_hold_drift_m"]
+        ) * 1000.0:
+            failure_reasons.append("hold_drift_above_threshold")
+        for metric_name, threshold_name, reason in (
+            ("max_object_speed_mps", "max_hold_speed_mps", "hold_speed_above_threshold"),
+            (
+                "end_object_speed_mps",
+                "max_hold_end_speed_mps",
+                "hold_end_speed_above_threshold",
+            ),
+        ):
+            value = hold_metrics.get(metric_name)
+            if value is None or float(value) > float(thresholds[threshold_name]):
+                failure_reasons.append(reason)
+
+        transport_metrics = by_phase["transport"]["metrics"]
+        transport_error = transport_metrics.get("end_target_error_mm")
+        if transport_error is None or float(transport_error) > float(
+            thresholds["max_transport_end_target_error_m"]
+        ) * 1000.0:
+            failure_reasons.append("transport_end_target_error_above_threshold")
+        tote_displacement = transport_metrics.get("max_tote_displacement_mm")
+        if tote_displacement is None or float(tote_displacement) > float(
+            thresholds["max_tote_displacement_m"]
+        ) * 1000.0:
+            failure_reasons.append("transport_tote_displacement_above_threshold")
+        failure_reasons.extend(
+            placement_failure_reasons(by_phase["place"]["metrics"], thresholds)
+        )
+
+    if not completed and not failure_reasons:
+        failure_reasons.append("sequence_incomplete")
+    passed = bool(completed and nan_free and grasp_acquired and not failure_reasons)
+    total_actual_steps = sum(int(report["actual_steps"]) for report in phase_reports)
+    total_actual_substeps = sum(
+        int(report["actual_substeps"]) for report in phase_reports
+    )
+    summary = {
+        "grasp_acquired": bool(grasp_acquired),
+        "pinch_qualified_substeps": int(
+            by_phase["pinch_close"]["metrics"]["grasp"]["qualified_substeps"]
+        ),
+        "pinch_max_dwell_substeps": int(
+            by_phase["pinch_close"]["metrics"]["grasp"][
+                "max_consecutive_qualified_substeps"
+            ]
+        ),
+        "lift_end_height_gain_mm": by_phase["lift"]["metrics"].get(
+            "end_height_gain_mm"
+        ),
+        "hold_max_drift_mm": by_phase["hold"]["metrics"].get("max_hold_drift_mm"),
+        "transport_end_target_error_mm": by_phase["transport"]["metrics"].get(
+            "end_target_error_mm"
+        ),
+        "transport_max_tote_displacement_mm": by_phase["transport"]["metrics"].get(
+            "max_tote_displacement_mm"
+        ),
+        "place_horizontal_error_mm": by_phase["place"]["metrics"].get(
+            "final_horizontal_error_mm"
+        ),
+        "place_base_height_error_mm": by_phase["place"]["metrics"].get(
+            "final_base_height_error_mm"
+        ),
+        "place_upright_cosine": by_phase["place"]["metrics"].get("upright_cosine"),
+        "place_table_supported": by_phase["place"]["metrics"].get("table_supported"),
+        "place_hand_released": by_phase["place"]["metrics"].get("hand_released"),
+        "place_settled_dwell_substeps": by_phase["place"]["metrics"].get(
+            "settled_dwell_substeps"
+        ),
+    }
+    return {
+        "schema": PICK_PLACE_SCHEMA,
+        "simulation_only": True,
+        "physical_operation_authorized": False,
+        "manufacturing_release": False,
+        "exploratory_note": (
+            "Exploratory agent-run MuJoCo simulation only under pelvis_weld_stand=True. "
+            "A passing report is not physical grasp qualification, operational authorization, "
+            "manufacturing release, or evidence of standing or walking."
+        ),
+        "completed": bool(completed),
+        "passed": passed,
+        "failure_reason": failure_reasons[0] if failure_reasons else None,
+        "failure_reasons": failure_reasons,
+        "phase_order": list(PICK_PLACE_PHASE_NAMES),
+        "fixed_place_target_m": _nullable_vector(targets["place_object"]),
+        "fixed_targets_m": {
+            name: _nullable_vector(value) for name, value in targets.items()
+        },
+        "thresholds": thresholds,
+        "contact_policy": {
+            "required_grasp_bodies": ["distal_thumb_l", "distph2_l"],
+            "normal_force_semantics": (
+                "The tiny min_normal_force_n threshold qualifies positive contact presence "
+                "only; it is not a payload-qualified grip-force or safety threshold."
+            ),
+            "diagnostic_contacts": [
+                "other_left_hand_vial",
+                "right_hand_vial",
+                "hand_table_contact_without_analytic_penetration",
+                "vial_tote",
+            ],
+            "pass_gates": [
+                "qualified_thumb_index_dwell_and_phase_end_retention",
+                "analytic_hand_table_penetration",
+                "persistent_vial_table_support_throughout_lift",
+                "unwanted_tote_displacement",
+                "final_table_support_release_and_settling",
+            ],
+        },
+        "requested_steps": requested,
+        "frame_skip": int(frame_skip),
+        "physics_timestep_s": _nullable_float(dt_s, 9),
+        "actual_steps": int(total_actual_steps),
+        "actual_substeps": int(total_actual_substeps),
+        "sim_time_s": _nullable_float(total_actual_substeps * dt_s, 6),
+        "nan_free": bool(nan_free),
+        "scene": {
+            "lod": "lod1",
+            "covering": "none",
+            "dynamic_props": True,
+            "pelvis_weld_stand": True,
+            "vial_dynamic_under_gravity": True,
+            "attachment_or_object_qpos_rewrite_used": False,
+        },
+        "controller": {
+            "type": "HillMuscleQPController",
+            "persistent_across_phases": True,
+            "shared_coupling_topology": True,
+            "independent_dof_count": int(topology.n_ind),
+        },
+        "summary": summary,
+        "phases": phase_reports,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
-        choices=("reach", "harness", "both"),
+        choices=("reach", "harness", "pick_place", "both"),
         default="both",
     )
     parser.add_argument("--steps", type=int, default=300)
@@ -1396,13 +3631,17 @@ def main(argv: list[str] | None = None) -> int:
         payload = run_workbench_reach_benchmark(steps=args.steps)
     elif args.mode == "harness":
         payload = run_workbench_manipulation_harness()
+    elif args.mode == "pick_place":
+        payload = run_workbench_pick_place_harness()
     else:
         payload = {
             "reach_benchmark": run_workbench_reach_benchmark(steps=args.steps),
             "manipulation_harness": run_workbench_manipulation_harness(),
         }
 
-    text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
+    text = json.dumps(
+        payload, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False
+    ) + "\n"
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="ascii")

@@ -1719,6 +1719,185 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             qp_handle.close()
             viewer_ep.close()
 
+    def test_m14_studio_physics_pick_place_qp_mode_and_ui(self) -> None:
+        from rl import export_policy
+        from tools.anthro import compose_anthro_scene
+
+        imgui = studio_app_plugins.imgui
+        msg_mod, sim_mod, viewer_mod = self._load_studio_modules()
+        self.assertIn("physics_pick_place_qp", msg_mod.PLAY_MODES)
+
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.sent_snapshots: list[object] = []
+                self.reloaded = 0
+                self.model = m
+                self.data = d
+
+            def send_to_viewer(self, msg: object) -> None:
+                self.sent_snapshots.append(msg)
+
+            def reload(self) -> None:
+                self.reloaded += 1
+
+        spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        model = spec.compile()
+        data = mujoco.MjData(model)
+        plugin_inst = sim_mod.AnthroSimPlugin()
+        plugin_inst.kinematic_step_sleep_s = 0.0
+        plugin_inst.include_workbench = True
+        plugin_inst.include_tote = True
+        plugin_inst.include_prop = True
+        plugin_inst.pelvis_weld_stand = True
+        plugin_inst.dynamic_props = True
+        dummy_handle = _DummyHandle(model, data)
+        plugin_inst.handle = dummy_handle
+        plugin_inst.on_post_model(studio_messages.PostModelEvent(model=model, data=data))
+        plugin_inst.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_pick_place_qp")
+        )
+
+        # Step across hover into pre_grasp (> 160 control steps * 5 substeps = 800)
+        # and verify finite controls, OBS_DIM=1515 invariance, and scrub/reset safety.
+        scrub_saved: dict[str, object] | None = None
+        for step_idx in range(825):
+            plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            mujoco.mj_step(model, data)
+            plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+            if step_idx == 100:
+                scrub_saved = {
+                    "qpos": data.qpos.copy(),
+                    "qvel": data.qvel.copy(),
+                    "act": data.act.copy(),
+                    "time": float(data.time),
+                }
+
+        self.assertTrue(np.all(np.isfinite(data.qpos)))
+        self.assertTrue(np.all(np.isfinite(data.ctrl[:416])))
+        self.assertGreaterEqual(float(np.min(data.ctrl[:416])), 0.0)
+        self.assertLessEqual(float(np.max(data.ctrl[:416])), 1.0)
+        obs = plugin_inst._compute_obs_for_policy(model, data)
+        self.assertEqual(obs.shape, (export_policy.OBS_DIM,))
+        self.assertTrue(np.all(np.isfinite(obs)))
+
+        last_snap = dummy_handle.sent_snapshots[-1]
+        self.assertEqual(last_snap.play_mode, "physics_pick_place_qp")
+        self.assertEqual(last_snap.pick_place_phase, "pre_grasp")
+        self.assertIsInstance(last_snap.pick_place_grasp_retained, bool)
+        self.assertGreaterEqual(float(last_snap.qp_wrist_error_mm), 0.0)
+
+        # Backward SimHistory scrub + single step + reset must remain finite and clean.
+        assert scrub_saved is not None
+        data.qpos[:] = scrub_saved["qpos"]
+        data.qvel[:] = scrub_saved["qvel"]
+        data.act[:] = scrub_saved["act"]
+        data.time = float(scrub_saved["time"])
+        mujoco.mj_forward(model, data)
+        plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-10))
+        plugin_inst.on_single_step(studio_messages.SingleStepEvent())
+        plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+        mujoco.mj_step(model, data)
+        plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+        self.assertEqual(dummy_handle.sent_snapshots[-1].pick_place_phase, "hover")
+        plugin_inst.on_step_control(
+            studio_messages.StepControlSnapshot(
+                pause_state=studio_sim.PauseState.UNPAUSED, speed=100.0
+            )
+        )
+        plugin_inst.on_reset(studio_messages.ResetEvent())
+        self.assertIsNone(plugin_inst._pp_stepper)
+        self.assertEqual(plugin_inst._pp_phase, "")
+
+        # Scene without workbench or prop must still step without KeyError.
+        floor_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=False,
+            include_tote=False,
+            include_prop=False,
+            dynamic_props=False,
+            pelvis_weld_stand=True,
+        )
+        floor_m = floor_spec.compile()
+        floor_d = mujoco.MjData(floor_m)
+        floor_plugin = sim_mod.AnthroSimPlugin()
+        floor_plugin.include_workbench = False
+        floor_plugin.include_tote = False
+        floor_plugin.include_prop = False
+        floor_plugin.pelvis_weld_stand = True
+        floor_plugin.handle = _DummyHandle(floor_m, floor_d)
+        floor_plugin.on_post_model(
+            studio_messages.PostModelEvent(model=floor_m, data=floor_d)
+        )
+        floor_plugin.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_pick_place_qp")
+        )
+        for _ in range(10):
+            floor_plugin.on_pre_step(
+                studio_messages.PreStepEvent(model=floor_m, data=floor_d)
+            )
+            mujoco.mj_step(floor_m, floor_d)
+            floor_plugin.on_post_step(
+                studio_messages.PostStepEvent(model=floor_m, data=floor_d)
+            )
+        self.assertEqual(floor_plugin._pp_phase, "hover")
+        self.assertFalse(floor_plugin._pp_grasp_retained)
+
+        # Headless Dear ImGui render pass in physics_pick_place_qp mode.
+        class _DummyViewer:
+            def __init__(self) -> None:
+                self.sent_events: list[object] = []
+
+            def send_to_sim(self, event: object) -> None:
+                self.sent_events.append(event)
+
+        viewer_inst = viewer_mod.AnthroViewerPlugin()
+        viewer_inst.viewer = _DummyViewer()
+        viewer_inst.on_state_snapshot(
+            msg_mod.PlaybackStateSnapshot(
+                play_mode="physics_pick_place_qp",
+                include_workbench=True,
+                include_tote=True,
+                include_prop=True,
+                pelvis_weld_stand=True,
+                dynamic_props=True,
+                qp_wrist_error_mm=4.2,
+                pick_place_phase="lift",
+                pick_place_grasp_retained=True,
+                com_z=0.94,
+                sim_time=5.1,
+                muscle_preview_rows=last_snap.muscle_preview_rows,
+            )
+        )
+        self.assertEqual(
+            viewer_inst.play_mode_idx,
+            msg_mod.PLAY_MODES.index("physics_pick_place_qp"),
+        )
+        ui = studio_headless_ui.HeadlessUi(
+            "AnthroViewerM14", studio_web_viewer._find_assets_dir()
+        )
+        try:
+            ctx = ui.get_context()
+            imgui.SetCurrentContext(ctx)
+            studio_ux.set_imgui_context(ctx)
+            studio_ux.set_implot_context(ui.get_implot_context())
+            studio_implot.set_imgui_context(ctx)
+            studio_implot.set_implot_context(ui.get_implot_context())
+            imgui.NewFrame()
+            viewer_inst.build_gui()
+            imgui.EndFrame()
+        finally:
+            ui.close()
+
 
 if __name__ == "__main__":
     unittest.main()

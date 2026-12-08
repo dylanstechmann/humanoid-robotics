@@ -90,3 +90,56 @@ Both rollouts remain numerically finite and stable without solver blow-up, while
    - Layer all five non-colliding visual covering modes from `robots/anthro-01/coverings.json` (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`, and vascularized `bioprinted_skin` with Anagen hair/iris details) stopping at wrist cuffs so bilateral 5-finger hands remain unobscured (`hands_unobscured: true`) without altering mass, inertia, joints, tendons, or contact physics.
    - Add a grounded `stand_neutral` `<keyframe>` and attach `workbench_table`, handle-aligned `calibration_tote` (`prefix="tote_"`, oriented with `DEFAULT_WORKBENCH_QUAT` when `include_workbench=True` so handles run left-to-right), and `calibration_vial` (`prefix="prop_"`), with opt-in `dynamic_props=True` freejoints and `pelvis_weld_stand=True` (`nq=143, nv=140, neq=52`).
 3. **Coupling-Aware Workbench Reach IK & 71-DOF FISTA QP (`tools/anthro/workbench_reach_qp.py`):** Honors all `51` `mjEQ_JOINT` couplings (`122 - 51 = 71` independent internal scalar DOFs) with an analytic soft tabletop finger-clearance barrier and row-preconditioned exact linearized Hill-muscle (`mju_muscleBias` / `mju_muscleGain`) FISTA QP torque allocation under `pelvis_weld_stand=True` (`simulation_only: true`).
+
+---
+
+## 6. M14 Opt-In Pick/Place Harness Audit (Headless Core & Studio Mode)
+
+`WorkbenchPickPlaceStepper`, `run_workbench_pick_place_harness`, and CLI `--mode pick_place` add schema `humanoid-robotics/workbench-pick-place-harness/1` without changing the M13 reach benchmark, legacy three-phase harness, or default `--mode both` wrapper. The harness composes the existing uncovered LOD1 dynamic-props/pelvis-weld scene and never welds the vial, disables gravity, rewrites object `qpos`, chases runtime moving object state, or fabricates attachment. A qualified grasp requires simultaneous positive normal force from actual `distal_thumb_l` and `distph2_l` contacts with the dynamic vial for `5` consecutive physics substeps. Wrist-relative slip is measured in the wrist-local frame `R_wrist^T (p_object - p_wrist)` via `compute_wrist_local_offset` anchored at `pinch_close` end so pure wrist rotation does not register as false slip. Failed or truncated acquisition fails closed: downstream phases are explicitly `skipped` (`skip_reason: "grasp_not_acquired"` or `"nonfinite_state"`) and cannot produce `passed: true`.
+
+Run from `<repo_root>`:
+
+```sh
+uv run --no-project --with mujoco==4.1.0 --with numpy \
+  python3 tools/anthro/workbench_reach_qp.py --mode pick_place
+```
+
+### 6.1 Measured MuJoCo 4.1.0 Outcome
+
+The agent-run default rollout executed all seven phases across `900` control steps and `4,500` physics substeps (`9.0` simulated seconds, `frame_skip=5`, `dt=0.002` s) on a single continuous dynamic `MjData`, returning `completed: true`, `passed: true`, `failure_reason: null`, `failure_reasons: []`, `nan_free: true`, and `0` analytic hand/table penetrations across all `4,500` substeps:
+
+| Phase | Steps / Substeps | End wrist error (mm) | Qualified substeps | Retention / End retained | Max wrist-local slip (mm) | Min hand clearance (mm) | Penetrations |
+| :--- | ---: | ---: | ---: | :---: | ---: | ---: | ---: |
+| `hover` | 160 / 800 | 42.3174 | 0 / 800 | 0.0 / false | n/a | 142.123 | 0 |
+| `pre_grasp` | 140 / 700 | 4.1120 | 0 / 700 | 0.0 / false | n/a | 140.177 | 0 |
+| `pinch_close` | 160 / 800 | 4.5560 | 86 / 800 (end dwell 39) | 0.1075 / true | n/a | 73.521 | 0 |
+| `lift` | 100 / 500 | 9.3394 | 500 / 500 | 1.0 / true | 28.2822 | 73.947 | 0 |
+| `hold` | 60 / 300 | 8.3923 | 300 / 300 | 1.0 / true | 32.0019 | 137.265 | 0 |
+| `transport` | 120 / 600 | 8.3495 | 600 / 600 | 1.0 / true | 33.5255 | 137.307 | 0 |
+| `place` | 160 / 800 | 139.5619 (retracted) | 240 / 800 (released 380) | 0.3 / false | n/a | 66.697 | 0 |
+
+Peak positive fingertip normal forces during `pinch_close` reached `5.381334` N (`distal_thumb_l`) and `24.53504` N (`distph2_l`), acquiring the pinch with `39` consecutive qualified substeps at phase end (`>= 5`). Downstream summary metrics on the fixed place target `[0.155, -0.460, 0.800]` m (`63.2456` mm initial XY separation from `[0.175, -0.400, 0.800]` m):
+
+- `lift`: end height gain `75.7397` mm (`>= 48.0` mm), `end_clear_of_table: true` (`>= 40.0` mm), non-persistent table contact.
+- `hold`: max drift `18.479` mm (`<= 20.0` mm), max / end object speed `0.050338` / `0.010195` m/s (`<= 0.15` / `0.05` m/s).
+- `transport`: end 3D target error `40.9021` mm (`<= 45.0` mm to `[0.155, -0.460, 0.880]` m), max tote displacement `0.0009` mm (`<= 10.0` mm).
+- `place` (`lower=38`, `release=20`, `settle=102` steps): final horizontal error `23.2863` mm (`<= 30.0` mm), base-height error `0.0007` mm (`<= 10.0` mm), upright cosine `1.0` (`>= 0.95`), `table_supported: true`, `hand_released: true`, end settling speed `0.0` m/s (`<= 0.025` m/s), settled dwell `120` substeps (`>= 10`).
+
+### 6.2 Pass Gates, Contact Policy, and Studio Mode
+
+Every phase-level threshold is enforced in `run_workbench_pick_place_harness` without weakening:
+
+| Gate | Enforced threshold | Measured default rollout |
+| :--- | :--- | :--- |
+| Opposing contact presence / acquisition dwell | `1e-5` N on each required fingertip / `5` consecutive substeps | `39` consecutive substeps |
+| Lift end gain / clear-of-table | `>= 48` mm / `>= 40` mm above table | `75.7397` mm / `true` |
+| Lift / hold / transport retention | ratio `>= 0.70` and opposing contact at phase end | `1.0` / `1.0` / `1.0` (all `true`) |
+| Maximum wrist-local slip (`R_wrist^T (p_obj - p_wrist)`) | `<= 35` mm | `28.2822` / `32.0019` / `33.5255` mm |
+| Hold drift / max speed / end speed | `<= 20` mm / `0.15` / `0.05` m/s | `18.479` mm / `0.050338` / `0.010195` m/s |
+| Transport end target error / tote displacement | `<= 45` / `10` mm | `40.9021` / `0.0009` mm |
+| Place horizontal / base-height error | `<= 30` / `10` mm | `23.2863` / `0.0007` mm |
+| Place upright cosine / settling speed / settle dwell | `>= 0.95` / `<= 0.025` m/s / `10` substeps | `1.0` / `0.0` m/s / `120` substeps |
+
+The tiny `1e-5` N value is a numerical positive-contact-presence threshold only. It is not a payload-qualified grip-force, actuator-capability, or safety threshold. Palm, wrist, non-required finger, other-hand, vial/tote, and non-penetrating hand/table contacts are retained as diagnostics rather than grasp evidence or automatic failures. Analytic hand/table penetration is a pass gate (`0` measured across all 7 phases), persistent vial/table support throughout lift is a failure, and unwanted tote displacement is gated. Final table support, hand release, upright pose, and settling dwell are required for placement success.
+
+MuJoCo Studio (`tools/anthro/studio/`) also exposes an additive opt-in `physics_pick_place_qp` mode wired to `WorkbenchPickPlaceStepper` with `pick_place_phase`, `pick_place_grasp_retained`, and `qp_wrist_error_mm` telemetry in `PlaybackStateSnapshot` while keeping `physics_workbench_qp`, `OBS_DIM=1515`, canonical assets, manifests, examples, settlement intake, benchmarks, and RL unchanged. All report serialization uses strict `allow_nan=False`, and nonfinite state fails closed. These agent-run simulation results remain exploratory hobby verification only (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`) and do not claim owner-reviewed sign-off, physical qualification, or standing/walking capability.
