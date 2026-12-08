@@ -1619,14 +1619,17 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
 
     def test_m16_reactive_grasp_7_of_7_tabletop_and_vial_to_tote_gauntlet(self) -> None:
         from contextlib import redirect_stdout
+        import hashlib
         import io
+        import os
+        import subprocess
         from unittest import mock
 
         from tools.anthro import compose_anthro_scene
         from tools.anthro import workbench_reach_qp as wqp
 
-        # 1. Pure robot-internal tactile feedback helper works on both workbench
-        #    and bare scenes (no workbench/tote/prop) without raising KeyError.
+        # 1. Pure robot-internal tactile feedback helper works on workbench,
+        #    bare Anthro-01 scenes, and minimal non-Anthro XML without KeyError.
         model_wb, data_wb, _ = wqp._build_perturbed_pick_place_scene()
         fb_wb = wqp.read_hand_tactile_feedback(model_wb, data_wb)
         self.assertTrue(fb_wb.finite)
@@ -1653,6 +1656,17 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertEqual(fb_bare.thumb_normal_force_n, 0.0)
         self.assertEqual(fb_bare.index_normal_force_n, 0.0)
         self.assertGreater(fb_bare.fingertip_gap_m, 0.01)
+
+        tiny_m = mujoco.MjModel.from_xml_string(
+            "<mujoco><worldbody><body name='b1'><geom type='sphere' size='0.1'/></body></worldbody></mujoco>"
+        )
+        tiny_d = mujoco.MjData(tiny_m)
+        mujoco.mj_forward(tiny_m, tiny_d)
+        fb_tiny = wqp.read_hand_tactile_feedback(tiny_m, tiny_d)
+        self.assertTrue(fb_tiny.finite)
+        self.assertEqual(fb_tiny.thumb_normal_force_n, 0.0)
+        self.assertEqual(fb_tiny.index_normal_force_n, 0.0)
+        self.assertEqual(fb_tiny.fingertip_gap_m, 0.0)
 
         # 2. Full default 7-trial tabletop perturbation gauntlet passes 7/7 with
         #    zero hand/table penetrations and active tactile/proprioceptive feedback.
@@ -1698,7 +1712,8 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertTrue(extreme_mass["failure_reasons"])
 
         # 4. Opt-in dynamic vial-into-tote perturbation gauntlet input validation,
-        #    passing perturbed subset, fail-closed trials, and CLI dispatch.
+        #    full default 7/7 pass, fail-closed trials, cross-CPU determinism, and
+        #    CLI dispatch.
         with self.assertRaises(ValueError):
             wqp.run_workbench_vial_to_tote_gauntlet(trials=[])
         with self.assertRaises(ValueError):
@@ -1708,13 +1723,7 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
                 trials=[{"name": "bad_xy", "vial_xy_offset_m": (0.0,)}]
             )
 
-        v2t_pass_trials = (
-            {"name": "nominal"},
-            {"name": "xy_plus_8_0", "vial_xy_offset_m": (0.008, 0.0)},
-            {"name": "mass_light_0p95", "vial_mass_scale": 0.95},
-            {"name": "friction_low_0p90", "vial_friction_scale": 0.90},
-        )
-        v2t_pass = wqp.run_workbench_vial_to_tote_gauntlet(trials=v2t_pass_trials)
+        v2t_pass = wqp.run_workbench_vial_to_tote_gauntlet()
         json.dumps(v2t_pass, allow_nan=False)
         self.assertEqual(v2t_pass["schema"], wqp.VIAL_TO_TOTE_GAUNTLET_SCHEMA)
         self.assertTrue(v2t_pass["simulation_only"])
@@ -1722,16 +1731,30 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertFalse(v2t_pass["manufacturing_release"])
         self.assertTrue(v2t_pass["nan_free"])
         self.assertTrue(v2t_pass["passed"])
-        self.assertEqual(v2t_pass["total_trials"], 4)
-        self.assertEqual(v2t_pass["passed_trials"], 4)
+        self.assertEqual(v2t_pass["total_trials"], 7)
+        self.assertEqual(v2t_pass["passed_trials"], 7)
         self.assertEqual(v2t_pass["failed_trials"], 0)
         self.assertAlmostEqual(v2t_pass["pass_rate"], 1.0, places=6)
         self.assertEqual(v2t_pass["failure_reasons"], [])
+        self.assertIsNone(v2t_pass["failure_reason"])
         self.assertEqual(v2t_pass["worst_case"]["total_hand_table_penetration_substeps"], 0)
         self.assertEqual(v2t_pass["worst_case"]["total_hand_tote_penetration_substeps"], 0)
+        self.assertEqual(v2t_pass["worst_case"]["total_hand_tote_contact_substeps"], 0)
+        self.assertLessEqual(v2t_pass["worst_case"]["max_wrist_relative_slip_mm"], 35.0)
         self.assertGreaterEqual(v2t_pass["worst_case"]["min_lift_end_rim_clearance_mm"], 15.0)
         self.assertGreaterEqual(v2t_pass["worst_case"]["min_transport_rim_clearance_mm"], 5.0)
         self.assertGreaterEqual(v2t_pass["worst_case"]["min_place_wall_margin_mm"], 25.0)
+        self.assertGreaterEqual(v2t_pass["worst_case"]["min_place_upright_cosine"], 0.95)
+        self.assertGreaterEqual(v2t_pass["worst_case"]["min_tote_upright_cosine"], 0.95)
+        for trial in v2t_pass["trials"]:
+            self.assertTrue(
+                trial["passed"],
+                msg=f"vial_to_tote {trial['name']} failed: {trial['failure_reasons']}",
+            )
+            self.assertEqual(trial["hand_table_penetration_substeps"], 0)
+            self.assertEqual(trial["hand_tote_penetration_substeps"], 0)
+            self.assertEqual(trial["hand_tote_contact_substeps"], 0)
+            self.assertGreater(trial["reactive_telemetry"]["reactive_active_steps"], 0)
 
         v2t_fail = wqp.run_workbench_vial_to_tote_gauntlet(
             trials=(
@@ -1759,7 +1782,33 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             )
         )
 
-        # 5. CLI --mode vial_to_tote_gauntlet dispatch preserves legacy --mode both.
+        # 5. Cross-CPU determinism: reactive pick-and-place emits bit-for-bit
+        #    identical JSON across OPENBLAS_CORETYPE architectures.
+        det_hashes: list[str] = []
+        for coretype in ("PRESCOTT", "Haswell"):
+            env = dict(os.environ)
+            env["OPENBLAS_CORETYPE"] = coretype
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(REPO_ROOT / "tools" / "anthro" / "workbench_reach_qp.py"),
+                    "--mode",
+                    "pick_place",
+                ],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            parsed = json.loads(proc.stdout)
+            self.assertTrue(parsed["passed"])
+            det_hashes.append(hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest())
+        self.assertEqual(det_hashes[0], det_hashes[1])
+
+        # 6. CLI --mode vial_to_tote_gauntlet dispatch preserves legacy --mode both.
         with (
             mock.patch.object(
                 wqp,

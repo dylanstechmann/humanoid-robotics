@@ -640,7 +640,10 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                         )
                     )
                     if r_active and sq_boost is not None:
-                        reactive_label = f"active (+{float(sq_boost):.2f} N)"
+                        if float(sq_boost) > 0.005:
+                            reactive_label = f"active (+{float(sq_boost):.2f} N)"
+                        else:
+                            reactive_label = "active (thumb opp.)"
                     elif sq_boost is not None:
                         reactive_label = "standby"
                     else:

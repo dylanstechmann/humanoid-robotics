@@ -703,15 +703,18 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 boost_val = 0.0
             self._pp_reactive_squeeze_boost_n = boost_val
             self._pp_reactive_active = active_val
+            # Control is computed in on_pre_step before mj_step advances data.time,
+            # so stamp the reactive sample at the post-step time where it first takes effect.
+            sample_t = sim_t + float(model.opt.timestep)
             if self._pp_reactive_samples is None:
                 self._pp_reactive_samples = []
             if (
                 self._pp_reactive_samples
-                and abs(self._pp_reactive_samples[-1][0] - sim_t) <= 1e-9
+                and abs(self._pp_reactive_samples[-1][0] - sample_t) <= 1e-9
             ):
-                self._pp_reactive_samples[-1] = (sim_t, boost_val, active_val)
+                self._pp_reactive_samples[-1] = (sample_t, boost_val, active_val)
             else:
-                self._pp_reactive_samples.append((sim_t, boost_val, active_val))
+                self._pp_reactive_samples.append((sample_t, boost_val, active_val))
         else:
             if self._pp_reactive_samples:
                 _, boost_val, active_val = self._pp_reactive_samples[-1]
@@ -730,7 +733,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._reset_pp_slip_state()
             if stepper is not None:
                 stepper._q_ti_seated = None
-                if not record_sample and hasattr(stepper, "_clear_reactive_state"):
+                if (
+                    not record_sample
+                    and phase_name in ("hover", "pre_grasp")
+                    and hasattr(stepper, "_clear_reactive_state")
+                ):
                     stepper._clear_reactive_state()
                 if phase_name == "hover":
                     stepper._w_h_act = None

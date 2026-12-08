@@ -2332,6 +2332,8 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
 
         # Step through hover, pre_grasp, pinch_close, and into lift (2500 substeps = 5.0 s).
         hover_frame: dict[str, object] | None = None
+        pinch_frame: dict[str, object] | None = None
+        pre_interval_frame: dict[str, object] | None = None
         early_lift_frame: dict[str, object] | None = None
         saw_reactive_active = False
         peak_thumb_seen = 0.0
@@ -2360,6 +2362,24 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                     "act": data.act.copy(),
                     "time": float(data.time),
                 }
+            elif step_idx == 2175:
+                pinch_frame = {
+                    "qpos": data.qpos.copy(),
+                    "qvel": data.qvel.copy(),
+                    "act": data.act.copy(),
+                    "time": float(data.time),
+                    "boost": snap.pick_place_reactive_squeeze_boost_n,
+                    "active": snap.pick_place_reactive_active,
+                }
+            elif step_idx == 2314:
+                pre_interval_frame = {
+                    "qpos": data.qpos.copy(),
+                    "qvel": data.qvel.copy(),
+                    "act": data.act.copy(),
+                    "time": float(data.time),
+                    "boost": snap.pick_place_reactive_squeeze_boost_n,
+                    "active": snap.pick_place_reactive_active,
+                }
             elif step_idx == 2315:
                 early_lift_frame = {
                     "qpos": data.qpos.copy(),
@@ -2367,6 +2387,7 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                     "act": data.act.copy(),
                     "time": float(data.time),
                     "boost": snap.pick_place_reactive_squeeze_boost_n,
+                    "active": snap.pick_place_reactive_active,
                 }
 
         obs = plugin_inst._compute_obs_for_policy(model, data)
@@ -2385,25 +2406,60 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         self.assertIsNotNone(lift_snap.pick_place_reactive_squeeze_boost_n)
         self.assertGreaterEqual(float(lift_snap.pick_place_max_shear_ratio), 0.0)
 
-        # Paused backward SimHistory scrub within lift restores earlier reactive
-        # sample and recomputes live contact forces immediately.
+        # Paused backward SimHistory scrub within lift restores exact reactive
+        # samples at both start (step 2315) and end (step 2314) of a control interval.
         assert early_lift_frame is not None
-        data.qpos[:] = early_lift_frame["qpos"]
-        data.qvel[:] = early_lift_frame["qvel"]
-        data.act[:] = early_lift_frame["act"]
-        data.time = float(early_lift_frame["time"])
+        assert pre_interval_frame is not None
+        for idx_offset, frame_ref in ((-185, early_lift_frame), (-186, pre_interval_frame)):
+            data.qpos[:] = frame_ref["qpos"]
+            data.qvel[:] = frame_ref["qvel"]
+            data.act[:] = frame_ref["act"]
+            data.time = float(frame_ref["time"])
+            mujoco.mj_forward(model, data)
+            plugin_inst.on_sim_history_scrub(
+                studio_sim_history.SimHistorySnapshot(index=idx_offset)
+            )
+            plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+            plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+            mid_scrub_snap = dummy_handle.sent_snapshots[-1]
+            self.assertEqual(mid_scrub_snap.pick_place_phase, "lift")
+            self.assertIsNotNone(mid_scrub_snap.pick_place_thumb_force_n)
+            self.assertIsNotNone(mid_scrub_snap.pick_place_index_force_n)
+            self.assertEqual(
+                mid_scrub_snap.pick_place_reactive_squeeze_boost_n,
+                frame_ref["boost"],
+            )
+            self.assertEqual(
+                mid_scrub_snap.pick_place_reactive_active,
+                frame_ref["active"],
+            )
+
+        # Backward scrub into late pinch_close (step 2175) and unpausing preserves
+        # seated thumb opposition without collapsing thumb muscle activation.
+        assert pinch_frame is not None
+        data.qpos[:] = pinch_frame["qpos"]
+        data.qvel[:] = pinch_frame["qvel"]
+        data.act[:] = pinch_frame["act"]
+        data.time = float(pinch_frame["time"])
         mujoco.mj_forward(model, data)
-        plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-185))
+        plugin_inst.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-325))
         plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
         plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
-        mid_scrub_snap = dummy_handle.sent_snapshots[-1]
-        self.assertEqual(mid_scrub_snap.pick_place_phase, "lift")
-        self.assertIsNotNone(mid_scrub_snap.pick_place_thumb_force_n)
-        self.assertIsNotNone(mid_scrub_snap.pick_place_index_force_n)
-        self.assertEqual(
-            mid_scrub_snap.pick_place_reactive_squeeze_boost_n,
-            early_lift_frame["boost"],
+        plugin_inst.on_pause(
+            studio_messages.RequestPauseEvent(pause_state=studio_sim.PauseState.UNPAUSED)
         )
+        min_th_ctrl_resumed = 1.0
+        for resume_i in range(250):
+            plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            mujoco.mj_step(model, data)
+            plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+            if resume_i < 50:
+                min_th_ctrl_resumed = min(
+                    min_th_ctrl_resumed,
+                    float(np.mean(data.ctrl[plugin_inst._pp_stepper.th_musc_ids])),
+                )
+        self.assertGreater(min_th_ctrl_resumed, 0.45)
 
         # Backward scrub to hover while paused immediately zeros tactile contact
         # forces, clears reactive status, and resets stepper reactive boosts.
@@ -2432,6 +2488,30 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         self.assertEqual(float(data.time), 0.0)
         self.assertIsNone(plugin_inst._pp_thumb_force_n)
         self.assertFalse(plugin_inst._pp_reactive_active)
+
+        # Vial-into-tote preset also emits live tactile contact and reactive telemetry.
+        plugin_inst.on_apply_preset(
+            msg_mod.ApplyPresetEvent(preset="pick_place_vial_to_tote")
+        )
+        v2t_peak_thumb = 0.0
+        v2t_peak_index = 0.0
+        v2t_saw_active = False
+        for _ in range(2400):
+            plugin_inst.on_pre_step(studio_messages.PreStepEvent(model=model, data=data))
+            plugin_inst.on_step(studio_messages.StepEvent(model=model, data=data))
+            mujoco.mj_step(model, data)
+            plugin_inst.on_post_step(studio_messages.PostStepEvent(model=model, data=data))
+            v2t_snap = dummy_handle.sent_snapshots[-1]
+            if v2t_snap.pick_place_thumb_force_n is not None:
+                v2t_peak_thumb = max(v2t_peak_thumb, float(v2t_snap.pick_place_thumb_force_n))
+            if v2t_snap.pick_place_index_force_n is not None:
+                v2t_peak_index = max(v2t_peak_index, float(v2t_snap.pick_place_index_force_n))
+            if v2t_snap.pick_place_reactive_active:
+                v2t_saw_active = True
+        self.assertEqual(dummy_handle.sent_snapshots[-1].play_mode, "physics_vial_to_tote_qp")
+        self.assertGreater(v2t_peak_thumb, 0.5)
+        self.assertGreater(v2t_peak_index, 1.0)
+        self.assertTrue(v2t_saw_active)
 
         # Bare scene without workbench/tote/prop steps safely without KeyError.
         bare_spec = compose_anthro_scene.build_anthro_visual_spec(
@@ -2512,6 +2592,26 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                     pick_place_reactive_active=True,
                     com_z=0.94,
                     sim_time=5.0,
+                    muscle_preview_rows=lift_snap.muscle_preview_rows,
+                ),
+                msg_mod.PlaybackStateSnapshot(
+                    play_mode="physics_pick_place_qp",
+                    active_preset="pick_place_tabletop",
+                    include_workbench=True,
+                    include_tote=True,
+                    include_prop=True,
+                    pelvis_weld_stand=True,
+                    dynamic_props=True,
+                    qp_wrist_error_mm=3.8,
+                    pick_place_phase="pinch_close",
+                    pick_place_grasp_retained=True,
+                    pick_place_thumb_force_n=2.10,
+                    pick_place_index_force_n=14.50,
+                    pick_place_max_shear_ratio=0.220,
+                    pick_place_reactive_squeeze_boost_n=0.0,
+                    pick_place_reactive_active=True,
+                    com_z=0.94,
+                    sim_time=4.35,
                     muscle_preview_rows=lift_snap.muscle_preview_rows,
                 ),
                 msg_mod.PlaybackStateSnapshot(

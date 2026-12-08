@@ -1549,6 +1549,17 @@ class HandTactileFeedback:
     finite: bool = True
 
 
+def _robot_body_ids(model: mujoco.MjModel) -> frozenset[int]:
+    """Return body IDs belonging to the Anthro-01 kinematic tree."""
+    root_body = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "Full Body"))
+    if root_body >= 1:
+        root_id = int(model.body_rootid[root_body])
+        return frozenset(
+            bid for bid in range(1, int(model.nbody)) if int(model.body_rootid[bid]) == root_id
+        )
+    return frozenset(range(1, min(int(model.nbody), 104)))
+
+
 def read_hand_tactile_feedback(
     model: mujoco.MjModel,
     data: mujoco.MjData,
@@ -1562,12 +1573,9 @@ def read_hand_tactile_feedback(
     force_buf: np.ndarray | None = None,
 ) -> HandTactileFeedback:
     """Sample fingertip normal/shear tactile forces and proprioceptive gap."""
-    if robot_body_ids is None:
-        robot_ids: frozenset[int] | set[int] = frozenset(
-            range(1, min(int(model.nbody), 104))
-        )
-    else:
-        robot_ids = robot_body_ids
+    robot_ids: frozenset[int] | set[int] = (
+        _robot_body_ids(model) if robot_body_ids is None else robot_body_ids
+    )
     if table_body_id is None:
         try:
             tbl_id = int(model.body("workbench_workbench_table").id)
@@ -2582,12 +2590,12 @@ class WorkbenchPickPlaceStepper:
     TH_BL_MAX: float = 0.89
     SQUEEZE_N: float = 18.0
     SQUEEZE_HOLD_N: float = 18.0
-    LOCK_BLEND: float = 0.80
+    LOCK_BLEND: float = 0.88
     OPEN_STRADDLE_DY_M: float = 0.008
     CALM_KP_P: float = 1920.0
     CALM_KD_P: float = 195.0
     CALM_KI_P: float = 680.0
-    CALM_KP_TI: float = 15.0
+    CALM_KP_TI: float = 17.0
     CALM_KD_TI: float = 0.28
     REACTIVE_INDEX_TRIGGER_N: float = 2.0
     REACTIVE_INDEX_TRIGGER_STEPS: int = 15
@@ -2657,9 +2665,7 @@ class WorkbenchPickPlaceStepper:
         self.ix_gid = int(
             mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "distph2_coll_l")
         )
-        self.robot_body_ids: frozenset[int] = frozenset(
-            range(1, min(int(model.nbody), 104))
-        )
+        self.robot_body_ids: frozenset[int] = _robot_body_ids(model)
         try:
             self.table_body_id = int(model.body("workbench_workbench_table").id)
         except KeyError:
@@ -3086,12 +3092,21 @@ class WorkbenchPickPlaceStepper:
         self._epl_boost = 0.0
         self._sq_th_boost = 0.0
         self._sq_ix_boost = 0.0
-        self._ix_contact_steps = 0
-        self._th_ramp_step = 0
-        self.last_tactile_feedback = self.read_tactile_feedback(model, data)
-        self.last_reactive_telemetry = self._build_reactive_telemetry(
-            self.last_tactile_feedback
-        )
+        fb = self.read_tactile_feedback(model, data)
+        if fb.index_normal_force_n >= self.REACTIVE_INDEX_TRIGGER_N:
+            self._ix_contact_steps = self.REACTIVE_INDEX_TRIGGER_STEPS
+        else:
+            self._ix_contact_steps = 0
+        if (
+            fb.index_normal_force_n >= self.REACTIVE_INDEX_TRIGGER_N
+            and fb.thumb_normal_force_n >= 0.5
+        ):
+            self._th_ramp_step = max(self._th_ramp_step, 25)
+        else:
+            self._th_ramp_step = 0
+            self._seated_gap_m = None
+        self.last_tactile_feedback = fb
+        self.last_reactive_telemetry = self._build_reactive_telemetry(fb)
 
     def _compute_ctrl(
         self,
@@ -3415,6 +3430,8 @@ class WorkbenchPickPlaceStepper:
                     self.reactive_grasp
                     and self._ix_contact_steps >= self.REACTIVE_INDEX_TRIGGER_STEPS
                 ):
+                    if step >= s2_end and self._th_ramp_step < step - s2_end:
+                        self._th_ramp_step = step - s2_end
                     self._th_ramp_step += 1
                     ab = min(1.0, float(self._th_ramp_step) / float(th_span))
                     th_bl = self.TH_BL_MAX * ab * ab * (3.0 - 2.0 * ab)
