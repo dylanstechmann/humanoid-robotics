@@ -206,7 +206,7 @@ class CouplingTopology:
             q[self.ind_qposadr] = clamped
 
         # Normalize root quaternion.
-        qn = float(np.linalg.norm(q[3:7]))
+        qn = _det_norm(q[3:7])
         if qn < 1e-12:
             q[3:7] = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
         else:
@@ -432,6 +432,88 @@ def compute_hand_tabletop_clearance(
     }
 
 
+def _det_matmat(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """CPU-deterministic matrix product via MuJoCo C loops (independent of OpenBLAS SIMD)."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    b = np.ascontiguousarray(B, dtype=np.float64)
+    out = np.empty((a.shape[0], b.shape[1]), dtype=np.float64)
+    mujoco.mju_mulMatMat(out, a, b)
+    return out
+
+
+def _det_matmatt(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """CPU-deterministic ``A @ B.T`` via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    b = np.ascontiguousarray(B, dtype=np.float64)
+    out = np.empty((a.shape[0], b.shape[0]), dtype=np.float64)
+    mujoco.mju_mulMatMatT(out, a, b)
+    return out
+
+
+def _det_mattmat(A: np.ndarray, B: np.ndarray) -> np.ndarray:
+    """CPU-deterministic ``A.T @ B`` via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    b = np.ascontiguousarray(B, dtype=np.float64)
+    out = np.empty((a.shape[1], b.shape[1]), dtype=np.float64)
+    mujoco.mju_mulMatTMat(out, a, b)
+    return out
+
+
+def _det_matvec(A: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """CPU-deterministic ``A @ x`` via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    xv = np.ascontiguousarray(x, dtype=np.float64)
+    out = np.empty(a.shape[0], dtype=np.float64)
+    mujoco.mju_mulMatVec(out, a, xv)
+    return out
+
+
+def _det_mattvec(A: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """CPU-deterministic ``A.T @ x`` via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    xv = np.ascontiguousarray(x, dtype=np.float64)
+    out = np.empty(a.shape[1], dtype=np.float64)
+    mujoco.mju_mulMatTVec(out, a, xv)
+    return out
+
+
+def _det_dot(u: np.ndarray, v: np.ndarray) -> float:
+    """CPU-deterministic dot product via MuJoCo C loops."""
+    return float(
+        mujoco.mju_dot(
+            np.ascontiguousarray(u, dtype=np.float64),
+            np.ascontiguousarray(v, dtype=np.float64),
+        )
+    )
+
+
+def _det_norm(u: np.ndarray) -> float:
+    """CPU-deterministic Euclidean norm via MuJoCo C loops."""
+    uv = np.ascontiguousarray(u, dtype=np.float64)
+    return math.sqrt(max(float(mujoco.mju_dot(uv, uv)), 0.0))
+
+
+def _det_row_norms(A: np.ndarray) -> np.ndarray:
+    """CPU-deterministic row-wise Euclidean norms via MuJoCo C loops."""
+    a = np.ascontiguousarray(A, dtype=np.float64)
+    out = np.empty(a.shape[0], dtype=np.float64)
+    for i in range(a.shape[0]):
+        out[i] = math.sqrt(max(float(mujoco.mju_dot(a[i], a[i])), 0.0))
+    return out
+
+
+def _det_chol_solve(H: np.ndarray, rhs: np.ndarray) -> np.ndarray:
+    """CPU-deterministic SPD linear solve via MuJoCo C Cholesky factorization."""
+    n = int(H.shape[0])
+    chol = np.ascontiguousarray(H, dtype=np.float64).copy()
+    rank = int(mujoco.mju_cholFactor(chol, 0.0))
+    if rank != n:
+        return np.linalg.solve(H, rhs)
+    x = np.empty(n, dtype=np.float64)
+    mujoco.mju_cholSolve(x, chol, np.ascontiguousarray(rhs, dtype=np.float64))
+    return x
+
+
 def solve_coupling_aware_ik(
     model: mujoco.MjModel,
     topology: CouplingTopology,
@@ -537,12 +619,12 @@ def solve_coupling_aware_ik(
 
         for _bname, bid, t_vec, weight in target_entries:
             err = t_vec - data_ik.body(bid).xpos
-            enorm = float(np.linalg.norm(err))
+            enorm = _det_norm(err)
             if enorm > max_err_m:
                 max_err_m = enorm
             jacp.fill(0.0)
             mujoco.mj_jacBody(model, data_ik, jacp, None, bid)
-            J_act = jacp[:, :ANTHRO_NV] @ C_act
+            J_act = _det_matmat(jacp[:, :ANTHRO_NV], C_act)
             rows_J.append(weight * J_act)
             rows_e.append(weight * err)
 
@@ -558,7 +640,7 @@ def solve_coupling_aware_ik(
                         has_clearance_violation = True
                     jacp.fill(0.0)
                     mujoco.mj_jac(model, data_ik, jacp, None, pt, bid)
-                    Jz_act = jacp[2:3, :ANTHRO_NV] @ C_act
+                    Jz_act = _det_matmat(jacp[2:3, :ANTHRO_NV], C_act)
                     barrier_w = 20.0 if z_bot < float(tabletop_z) else 6.0
                     rows_J.append(barrier_w * Jz_act)
                     rows_e.append(np.array([barrier_w * deficit], dtype=np.float64))
@@ -573,9 +655,11 @@ def solve_coupling_aware_ik(
 
         J_stack = np.vstack(rows_J)
         e_stack = np.concatenate(rows_e)
-        H = J_stack.T @ J_stack + (damping * damping) * np.eye(n_act, dtype=np.float64)
-        rhs = J_stack.T @ e_stack
-        dq_act = np.linalg.solve(H, rhs)
+        H = _det_mattmat(J_stack, J_stack) + (damping * damping) * np.eye(
+            n_act, dtype=np.float64
+        )
+        rhs = _det_mattvec(J_stack, e_stack)
+        dq_act = _det_chol_solve(H, rhs)
 
         step_max = float(np.max(np.abs(dq_act))) if dq_act.size else 0.0
         if step_max > max_step_rad:
@@ -660,18 +744,34 @@ def solve_fista_box_qp(
     tol: float = 1e-5,
 ) -> tuple[np.ndarray, dict[str, float | int]]:
     """Solve ``min_{a in [0,1]^nu} 0.5||A a - b||^2 + 0.5*reg_s||a-a_prev||^2 + 0.5*reg_a||a||^2``."""
-    n_dof, nu = A.shape
+    A_c = np.ascontiguousarray(A, dtype=np.float64)
+    b_c = np.ascontiguousarray(b, dtype=np.float64)
+    n_dof, nu = A_c.shape
     a_prev_vec = (
         np.zeros(nu, dtype=np.float64)
         if a_prev is None
-        else np.clip(np.asarray(a_prev, dtype=np.float64), 0.0, 1.0)
+        else np.clip(np.ascontiguousarray(a_prev, dtype=np.float64), 0.0, 1.0)
     )
     a = a_prev_vec.copy()
     y = a.copy()
 
-    # Exact spectral norm via small (n_dof x n_dof) Gram matrix A @ A.T (71 x 71).
-    gram = A @ A.T
-    eig_max = float(np.linalg.eigvalsh(gram)[-1]) if n_dof > 0 else 0.0
+    # Deterministic spectral-norm upper bound via small (n_dof x n_dof) Gram matrix
+    # using MuJoCo C matrix ops (immune to OpenBLAS SIMD differences across CPUs).
+    if n_dof > 0:
+        gram = _det_matmatt(A_c, A_c)
+        v = np.ones(n_dof, dtype=np.float64) / math.sqrt(float(n_dof))
+        eig_max = 0.0
+        for _ in range(30):
+            gv = _det_matvec(gram, v)
+            nrm = _det_norm(gv)
+            if nrm <= 1e-18:
+                eig_max = 0.0
+                break
+            v = gv / nrm
+            eig_max = _det_dot(v, _det_matvec(gram, v))
+        eig_max *= 1.01
+    else:
+        eig_max = 0.0
     L = max(eig_max + reg_act + reg_smooth, 1e-6)
     inv_L = 1.0 / L
 
@@ -679,8 +779,8 @@ def solve_fista_box_qp(
     iters_done = 0
     for it in range(1, max_iters + 1):
         iters_done = it
-        res = A @ y - b
-        grad = A.T @ res + reg_act * y + reg_smooth * (y - a_prev_vec)
+        res = _det_matvec(A_c, y) - b_c
+        grad = _det_mattvec(A_c, res) + reg_act * y + reg_smooth * (y - a_prev_vec)
         a_next = np.clip(y - inv_L * grad, 0.0, 1.0)
 
         diff = a_next - a
@@ -689,7 +789,7 @@ def solve_fista_box_qp(
             break
 
         # Adaptive gradient restart prevents Nesterov oscillations on active box constraints.
-        if float(np.dot(y - a_next, diff)) > 0.0:
+        if _det_dot(y - a_next, diff) > 0.0:
             t = 1.0
             y = a_next.copy()
         else:
@@ -699,11 +799,11 @@ def solve_fista_box_qp(
             t = t_next
         a = a_next
 
-    final_res = A @ a - b
+    final_res = _det_matvec(A_c, a) - b_c
     return a, {
         "fista_iters": int(iters_done),
         "lipschitz": float(L),
-        "weighted_residual_norm": float(np.linalg.norm(final_res)),
+        "weighted_residual_norm": _det_norm(final_res),
     }
 
 
@@ -816,8 +916,8 @@ class HillMuscleQPController:
         C = self.topology.coupling_jacobian(q_cur)  # (128, 71)
 
         # Reduced-coordinate muscle torque map: tau_ind(a) = tau0 + A_raw @ a.
-        M_red = M_anthro @ C  # (416, 71)
-        tau0 = M_red.T @ f0  # (71,)
+        M_red = _det_matmat(M_anthro, C)  # (416, 71)
+        tau0 = _det_mattvec(M_red, f0)  # (71,)
         A_raw = M_red.T * slope[None, :]  # (71, 416)
 
         q_ind = q_cur[self.topology.ind_qposadr]
@@ -840,7 +940,7 @@ class HillMuscleQPController:
             )
 
         # Compensate bias (gravity + Coriolis) minus passive joint torques in independent coords.
-        tau_bias_ind = C.T @ (data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
+        tau_bias_ind = _det_mattvec(C, data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
         tau_des = (
             tau_bias_ind
             + self.kp * q_err
@@ -851,7 +951,7 @@ class HillMuscleQPController:
 
         # Jacobi row normalization drops condition number from ~1e5 to O(1),
         # ensuring trunk, arm, and finger DOFs converge uniformly in FISTA.
-        row_norms = np.maximum(np.linalg.norm(A_raw, axis=1), 0.5)
+        row_norms = np.maximum(_det_row_norms(A_raw), 0.5)
         imp = (
             self.dof_importance
             if extra_dof_weights is None
@@ -870,7 +970,7 @@ class HillMuscleQPController:
             max_iters=self.fista_iters,
         )
         self._a_prev[:nu] = a_opt
-        torque_res_nm = float(np.linalg.norm(A_raw @ a_opt - b_raw))
+        torque_res_nm = _det_norm(_det_matvec(A_raw, a_opt) - b_raw)
         solve_ms = (time.perf_counter() - t0) * 1000.0
         return a_opt.copy(), {
             "fista_iters": int(qp_info["fista_iters"]),
@@ -912,7 +1012,7 @@ def interpolate_coupled_pose_and_vel(
     qt = np.asarray(q_to[:ANTHRO_NQ], dtype=np.float64)
     q_interp = topology.apply_couplings((1.0 - s_f) * qf + s_f * qt)
     dq_ind = (qt[topology.ind_qposadr] - qf[topology.ind_qposadr]) * float(ds_dt)
-    qd_ref = topology.coupling_jacobian(q_interp) @ dq_ind
+    qd_ref = _det_matvec(topology.coupling_jacobian(q_interp), dq_ind)
     return q_interp, qd_ref
 
 
@@ -988,7 +1088,7 @@ def interpolate_coupled_transit_pose_and_vel(
         2.0 * one_m_s * (qv[topology.ind_qposadr] - qf[topology.ind_qposadr])
         + 2.0 * s_f * (qt[topology.ind_qposadr] - qv[topology.ind_qposadr])
     )
-    qd_ref = topology.coupling_jacobian(q_interp) @ (dq_ds * float(ds_dt))
+    qd_ref = _det_matvec(topology.coupling_jacobian(q_interp), dq_ds * float(ds_dt))
     return q_interp, qd_ref
 
 
@@ -2345,14 +2445,14 @@ class WorkbenchPickPlaceStepper:
     }
     TH_MUSC_NAMES: tuple[str, ...] = ("OP_l", "APL_l", "EPB_l", "EPL_l", "FPL_l")
     TH_TARGET = np.array([0.80, 0.65, 0.52, 0.18, 0.50], dtype=np.float64)
-    TH_BL_MAX: float = 0.90
+    TH_BL_MAX: float = 0.89
     SQUEEZE_N: float = 18.0
-    SQUEEZE_HOLD_N: float = 22.0
-    LOCK_BLEND: float = 0.80
+    SQUEEZE_HOLD_N: float = 18.0
+    LOCK_BLEND: float = 0.76
     CALM_KP_P: float = 1800.0
     CALM_KD_P: float = 195.0
     CALM_KI_P: float = 600.0
-    CALM_KP_TI: float = 12.0
+    CALM_KP_TI: float = 15.0
     CALM_KD_TI: float = 0.28
     TRIM_XY = np.array([0.04614, -0.032], dtype=np.float64)
     PLACE_EXTRA_XY = np.array([0.042, 0.012], dtype=np.float64)
@@ -2471,7 +2571,10 @@ class WorkbenchPickPlaceStepper:
             d_init.moment_rowadr,
             d_init.moment_colind,
         )
-        mr0 = (self._dense_moment[:ANTHRO_NU, :ANTHRO_NV] @ topology.coupling_jacobian(q_stand)).T
+        mr0 = _det_matmat(
+            self._dense_moment[:ANTHRO_NU, :ANTHRO_NV],
+            topology.coupling_jacobian(q_stand),
+        ).T
         self.fing_musc = np.nonzero(np.max(np.abs(mr0[fing_all_idx, :]), axis=0) > 1e-6)[0]
         self.ti_musc = np.nonzero(np.max(np.abs(mr0[self.ti_ind_idx, :]), axis=0) > 1e-6)[0]
         self.prox_musc = np.nonzero(np.max(np.abs(mr0[fing_all_idx, :]), axis=0) <= 1e-6)[0]
@@ -2777,10 +2880,10 @@ class WorkbenchPickPlaceStepper:
         qc = data.qpos[:ANTHRO_NQ]
         qdc = data.qvel[:ANTHRO_NV]
         jc = self.topology.coupling_jacobian(qc)
-        mr_t = (m_a @ jc).T
-        tau0 = mr_t @ f0
+        mr_t = _det_matmat(m_a, jc).T
+        tau0 = _det_matvec(mr_t, f0)
         ar = mr_t * slope[None, :]
-        tb = jc.T @ (data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
+        tb = _det_mattvec(jc, data.qfrc_bias[:ANTHRO_NV] - data.qfrc_passive[:ANTHRO_NV])
 
         q_ti_cur = qc[self.ti_qadr]
         qd_ti_cur = qdc[self.topology.ind_dofadr[self.ti_ind_idx]]
@@ -2805,17 +2908,19 @@ class WorkbenchPickPlaceStepper:
             d_vec = data.geom_xpos[self.ix_gid] - data.geom_xpos[self.th_gid]
             u = d_vec.copy()
             u[2] = 0.0
-            f_th_world = u / max(float(np.linalg.norm(u)), 1e-6)
+            f_th_world = u / max(_det_norm(u), 1e-6)
+            j_th_ti = _det_matmat(self._jac_th[:, :ANTHRO_NV], jc_ti)
+            j_ix_ti = _det_matmat(self._jac_ix[:, :ANTHRO_NV], jc_ti)
             tau_des_ti = (
                 tau_des_ti
-                + (self._jac_th[:, :ANTHRO_NV] @ jc_ti).T @ (squeeze_gain_n * f_th_world)
-                + (self._jac_ix[:, :ANTHRO_NV] @ jc_ti).T @ (-squeeze_gain_n * f_th_world)
+                + _det_mattvec(j_th_ti, squeeze_gain_n * f_th_world)
+                + _det_mattvec(j_ix_ti, -squeeze_gain_n * f_th_world)
             )
 
         reg_sm_eff = (1.0 - calm_blend) * 1e-3 + calm_blend * 0.18
         a_ti_mat = ar[np.ix_(self.ti_ind_idx, self.ti_musc)]
         b_ti = tau_des_ti - tau0[self.ti_ind_idx]
-        sc_ti = 1.0 / np.maximum(np.linalg.norm(a_ti_mat, axis=1), 0.025)
+        sc_ti = 1.0 / np.maximum(_det_row_norms(a_ti_mat), 0.025)
         a_ti, _ = solve_fista_box_qp(
             a_ti_mat * sc_ti[:, None],
             b_ti * sc_ti,
@@ -2856,8 +2961,8 @@ class WorkbenchPickPlaceStepper:
             self._jacr.fill(0.0)
             mujoco.mj_jacBody(model, data, self._jacp, self._jacr, self.wrist_id)
             jcp = jc[:, self.prox_idx]
-            jp = self._jacp[:, :ANTHRO_NV] @ jcp
-            jr = self._jacr[:, :ANTHRO_NV] @ jcp
+            jp = _det_matmat(self._jacp[:, :ANTHRO_NV], jcp)
+            jr = _det_matmat(self._jacr[:, :ANTHRO_NV], jcp)
             wc = data.body(self.wrist_body).xpos
             rc = data.body(self.wrist_body).xmat.reshape(3, 3)
             pe = w_des - wc
@@ -2881,8 +2986,16 @@ class WorkbenchPickPlaceStepper:
             kp_r = (1.0 - calm_blend) * 85.0 + calm_blend * 20.0
             ki_r = (1.0 - calm_blend) * 35.0 + calm_blend * 8.0
             kd_r = (1.0 - calm_blend) * 8.5 + calm_blend * 2.2
-            ft = kp_p * np.clip(pe, -0.06, 0.06) + ki_p * self.ipos + kd_p * (v_des - jp @ qdp)
-            mt = kp_r * np.clip(oe, -0.5, 0.5) + ki_r * self.iori - kd_r * (jr @ qdp)
+            ft = (
+                kp_p * np.clip(pe, -0.06, 0.06)
+                + ki_p * self.ipos
+                + kd_p * (v_des - _det_matvec(jp, qdp))
+            )
+            mt = (
+                kp_r * np.clip(oe, -0.5, 0.5)
+                + ki_r * self.iori
+                - kd_r * _det_matvec(jr, qdp)
+            )
             kp_n = self.kp_null.copy()
             kd_n = ((1.0 - calm_blend) + calm_blend * 0.55) * self.kd_null.copy()
             imp_eff = self.imp_p.copy()
@@ -2890,11 +3003,19 @@ class WorkbenchPickPlaceStepper:
                 kp_n[self.wrist_mask_prox] = (1.0 - calm_blend) * 40.0 + calm_blend * 18.0
                 kd_n[self.wrist_mask_prox] = (1.0 - calm_blend) * 8.0 + calm_blend * 2.5
                 imp_eff[self.wrist_mask_prox] = (1.0 - calm_blend) * 9.0 + calm_blend * 2.5
-            td = tb[self.prox_idx] + jp.T @ ft + jr.T @ mt + kp_n * np.clip(qerr_p, -0.35, 0.35) - kd_n * qdp
+            td = (
+                tb[self.prox_idx]
+                + _det_mattvec(jp, ft)
+                + _det_mattvec(jr, mt)
+                + kp_n * np.clip(qerr_p, -0.35, 0.35)
+                - kd_n * qdp
+            )
 
-        bp = td - tau0[self.prox_idx] - (ar[np.ix_(self.prox_idx, self.fing_musc)] @ af)
+        bp = td - tau0[self.prox_idx] - _det_matvec(
+            ar[np.ix_(self.prox_idx, self.fing_musc)], af
+        )
         app = ar[np.ix_(self.prox_idx, self.prox_musc)]
-        sc = imp_eff / np.maximum(np.linalg.norm(app, axis=1), 0.50)
+        sc = imp_eff / np.maximum(_det_row_norms(app), 0.50)
         ap_prox, _ = solve_fista_box_qp(
             app * sc[:, None],
             bp * sc,
