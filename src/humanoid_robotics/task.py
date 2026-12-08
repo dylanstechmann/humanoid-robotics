@@ -5,10 +5,11 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import math
 from pathlib import Path, PurePosixPath
 import re
+
+from .strict_json import loads_strict
 
 
 SCHEMA = "humanoid-robotics/task-rehearsal/1"
@@ -99,11 +100,7 @@ def _pinned_inputs(document, workspace):
 
 
 def _json(raw, field):
-    try:
-        value = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TaskContractError(f"{field} is not valid JSON: {error}") from error
-    return _object(value, field)
+    return _object(loads_strict(raw, field, TaskContractError), field)
 
 
 def _storyboard_checks(storyboard, source_name):

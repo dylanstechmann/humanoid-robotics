@@ -1,0 +1,1315 @@
+"""Acceptance tests for Anthro-01 model audit, calibration_tote, and MjSpec composer (R2).
+
+Stdlib tests execute under ``PYTHONPATH=src python3 -B -m unittest discover -s tests``
+with zero third-party dependencies. MuJoCo 4.1.0 tests run automatically whenever
+``mujoco`` and ``numpy`` are importable.
+"""
+
+from __future__ import annotations
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import re
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+import xml.etree.ElementTree as ET
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+try:
+    import mujoco  # type: ignore[import-not-found]
+    import numpy as np  # type: ignore[import-not-found]
+    from tools.anthro.compose_anthro_scene import (
+        COVERING_MODES,
+        DEFAULT_COVERINGS_JSON,
+        DEFAULT_PHYSICS_XML,
+        DEFAULT_PROP_XML,
+        DEFAULT_TOTE_XML,
+        DEFAULT_WORKBENCH_XML,
+        HAIR_PIGMENTS,
+        IRIS_PIGMENTS,
+        WORKBENCH_SURFACE_Z,
+        build_anthro_visual_spec,
+        write_composed_xml,
+    )
+
+    HAS_MUJOCO = True
+except ImportError:
+    mujoco = None
+    np = None
+    COVERING_MODES = (
+        "none",
+        "legacy_printed_shell",
+        "printed_polymer",
+        "printed_metal",
+        "bioprinted_skin",
+    )
+    HAIR_PIGMENTS = ()
+    IRIS_PIGMENTS = ()
+    WORKBENCH_SURFACE_Z = 0.800
+    DEFAULT_COVERINGS_JSON = REPO_ROOT / "robots" / "anthro-01" / "coverings.json"
+    DEFAULT_PHYSICS_XML = (
+        REPO_ROOT / "robots" / "anthro-01" / "model" / "anthro01_physics.xml"
+    )
+    DEFAULT_TOTE_XML = (
+        REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_tote" / "model.xml"
+    )
+    DEFAULT_WORKBENCH_XML = (
+        REPO_ROOT / "robots" / "anthro-01" / "assets" / "workbench_table" / "model.xml"
+    )
+    DEFAULT_PROP_XML = (
+        REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_vial" / "model.xml"
+    )
+    build_anthro_visual_spec = None
+    write_composed_xml = None
+    HAS_MUJOCO = False
+
+AUDIT_DOC_PATH = REPO_ROOT / "docs" / "anthro-01-model-audit.md"
+WORKBENCH_BUILDER_PATH = REPO_ROOT / "tools" / "anthro" / "build_anthro_workbench_asset.py"
+WORKBENCH_PROP_BUILDER_PATH = (
+    REPO_ROOT / "tools" / "anthro" / "build_workbench_and_prop_assets.py"
+)
+COMPOSER_PATH = REPO_ROOT / "tools" / "anthro" / "compose_anthro_scene.py"
+WORKBENCH_QP_PATH = REPO_ROOT / "tools" / "anthro" / "workbench_reach_qp.py"
+TOTE_DIR = REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_tote"
+TOTE_XML_PATH = TOTE_DIR / "model.xml"
+TOTE_MESHES_DIR = TOTE_DIR / "meshes"
+TOTE_TEXTURES_DIR = TOTE_DIR / "textures"
+
+WORKBENCH_DIR = REPO_ROOT / "robots" / "anthro-01" / "assets" / "workbench_table"
+WORKBENCH_XML_PATH = WORKBENCH_DIR / "model.xml"
+WORKBENCH_MESHES_DIR = WORKBENCH_DIR / "meshes"
+WORKBENCH_TEXTURES_DIR = WORKBENCH_DIR / "textures"
+
+VIAL_DIR = REPO_ROOT / "robots" / "anthro-01" / "assets" / "calibration_vial"
+VIAL_XML_PATH = VIAL_DIR / "model.xml"
+VIAL_MESHES_DIR = VIAL_DIR / "meshes"
+VIAL_TEXTURES_DIR = VIAL_DIR / "textures"
+
+FORBIDDEN_PATH_RE = re.compile(
+    "|".join(
+        (
+            "/work" + "space/",
+            "/ho" + "me/",
+            "/Us" + "ers/",
+            r"[A-Za-z]:\\",
+        )
+    )
+)
+
+
+class AnthroAssetsStdlibTests(unittest.TestCase):
+    def test_required_files_exist_pure_ascii_and_zero_host_paths(self) -> None:
+        required_files = [
+            AUDIT_DOC_PATH,
+            WORKBENCH_BUILDER_PATH,
+            COMPOSER_PATH,
+            WORKBENCH_QP_PATH,
+            TOTE_XML_PATH,
+            TOTE_TEXTURES_DIR / "tote_basecolor.png",
+            TOTE_TEXTURES_DIR / "tote_roughness.png",
+            TOTE_TEXTURES_DIR / "tote_normal.png",
+        ]
+        for path in required_files:
+            self.assertTrue(path.is_file(), f"Missing expected M2 artifact: {path}")
+
+        obj_files = sorted(TOTE_MESHES_DIR.glob("*.obj"))
+        self.assertGreaterEqual(len(obj_files), 12)
+        self.assertTrue((TOTE_MESHES_DIR / "tote_vis.obj").is_file())
+
+        text_paths = [
+            AUDIT_DOC_PATH,
+            WORKBENCH_BUILDER_PATH,
+            COMPOSER_PATH,
+            WORKBENCH_QP_PATH,
+            TOTE_XML_PATH,
+            *obj_files,
+            Path(__file__).resolve(),
+        ]
+        for path in text_paths:
+            raw = path.read_text(encoding="utf-8")
+            self.assertTrue(raw.isascii(), f"Non-ASCII character in {path.name}")
+            match = FORBIDDEN_PATH_RE.search(raw)
+            self.assertIsNone(
+                match, f"Forbidden host path substring in {path.name}: {match}"
+            )
+
+    def test_audit_doc_records_safety_non_mutation_and_numeric_findings(self) -> None:
+        text = AUDIT_DOC_PATH.read_text(encoding="utf-8")
+        required_tokens = (
+            "simulation_only: true",
+            "physical_operation_authorized: false",
+            "manufacturing_release: false",
+            "robots/anthro-01/model/",
+            "build_anthro_model.py check",
+            "261",
+            "103",
+            "104",
+            "310",
+            "416",
+            "424",
+            "51",
+            "r_foot",
+            "r_toes",
+            "l_foot",
+            "l_toes",
+            "500",
+            "1.000",
+        )
+        for token in required_tokens:
+            self.assertIn(
+                token,
+                text,
+                f"docs/anthro-01-model-audit.md missing expected audit token: {token}",
+            )
+
+    def test_calibration_tote_xml_structure_and_collision_vertex_budgets(self) -> None:
+        root = ET.fromstring(TOTE_XML_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(root.tag, "mujoco")
+        self.assertEqual(root.get("model"), "calibration_tote")
+        self.assertEqual(root.findall(".//freejoint"), [])
+
+        bodies = root.findall("./worldbody/body")
+        self.assertEqual(len(bodies), 1)
+        tote_body = bodies[0]
+        self.assertEqual(tote_body.get("name"), "calibration_tote")
+
+        geoms = tote_body.findall("geom")
+        vis_geoms = [g for g in geoms if g.get("class") == "visual"]
+        col_geoms = [g for g in geoms if g.get("class") == "collision"]
+        self.assertEqual(len(vis_geoms), 1)
+        self.assertEqual(len(col_geoms), 11)
+
+        sites = {s.get("name"): s for s in tote_body.findall("site")}
+        for sname in ("left_handle_site", "right_handle_site", "interior_center_site"):
+            self.assertIn(sname, sites)
+            self.assertEqual(sites[sname].get("group"), "4")
+
+        for col_obj in sorted(TOTE_MESHES_DIR.glob("*_col.obj")):
+            vertex_count = sum(
+                1
+                for line in col_obj.read_text(encoding="utf-8").splitlines()
+                if line.startswith("v ")
+            )
+            self.assertGreater(vertex_count, 0, col_obj.name)
+            self.assertLessEqual(vertex_count, 64, col_obj.name)
+
+    def test_workbench_table_and_calibration_vial_assets_structure_and_hygiene(self) -> None:
+        required_files = [
+            WORKBENCH_PROP_BUILDER_PATH,
+            WORKBENCH_XML_PATH,
+            WORKBENCH_TEXTURES_DIR / "workbench_top_basecolor.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_top_roughness.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_top_normal.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_frame_basecolor.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_frame_roughness.png",
+            WORKBENCH_TEXTURES_DIR / "workbench_frame_normal.png",
+            VIAL_XML_PATH,
+            VIAL_TEXTURES_DIR / "vial_body_basecolor.png",
+            VIAL_TEXTURES_DIR / "vial_body_roughness.png",
+            VIAL_TEXTURES_DIR / "vial_body_normal.png",
+            VIAL_TEXTURES_DIR / "vial_cap_basecolor.png",
+            VIAL_TEXTURES_DIR / "vial_cap_roughness.png",
+            VIAL_TEXTURES_DIR / "vial_cap_normal.png",
+        ]
+        for path in required_files:
+            self.assertTrue(path.is_file(), f"Missing expected M12 asset file: {path}")
+
+        wb_objs = sorted(WORKBENCH_MESHES_DIR.glob("*.obj"))
+        vial_objs = sorted(VIAL_MESHES_DIR.glob("*.obj"))
+        self.assertGreaterEqual(len(wb_objs), 14)
+        self.assertGreaterEqual(len(vial_objs), 5)
+
+        for path in (
+            WORKBENCH_PROP_BUILDER_PATH,
+            WORKBENCH_XML_PATH,
+            VIAL_XML_PATH,
+            *wb_objs,
+            *vial_objs,
+        ):
+            raw = path.read_text(encoding="utf-8")
+            self.assertTrue(raw.isascii(), f"Non-ASCII character in {path.name}")
+            self.assertIsNone(
+                FORBIDDEN_PATH_RE.search(raw),
+                f"Forbidden host path substring in {path.name}",
+            )
+
+        # Verify workbench_table XML structure & <=64-vert collision hulls
+        wb_root = ET.fromstring(WORKBENCH_XML_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(wb_root.get("model"), "workbench_table")
+        self.assertEqual(wb_root.findall(".//freejoint"), [])
+        wb_body = wb_root.findall("./worldbody/body")[0]
+        self.assertEqual(wb_body.get("name"), "workbench_table")
+        self.assertEqual(len([g for g in wb_body.findall("geom") if g.get("class") == "visual"]), 2)
+        self.assertEqual(len([g for g in wb_body.findall("geom") if g.get("class") == "collision"]), 12)
+        for col_obj in sorted(WORKBENCH_MESHES_DIR.glob("*_col.obj")):
+            vcount = sum(
+                1 for line in col_obj.read_text(encoding="utf-8").splitlines() if line.startswith("v ")
+            )
+            self.assertGreater(vcount, 0, col_obj.name)
+            self.assertLessEqual(vcount, 64, col_obj.name)
+
+        # Verify calibration_vial XML structure & <=64-vert collision hulls
+        vial_root = ET.fromstring(VIAL_XML_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(vial_root.get("model"), "calibration_vial")
+        self.assertEqual(vial_root.findall(".//freejoint"), [])
+        vial_body = vial_root.findall("./worldbody/body")[0]
+        self.assertEqual(vial_body.get("name"), "calibration_vial")
+        self.assertEqual(len([g for g in vial_body.findall("geom") if g.get("class") == "visual"]), 2)
+        self.assertEqual(len([g for g in vial_body.findall("geom") if g.get("class") == "collision"]), 3)
+        for col_obj in sorted(VIAL_MESHES_DIR.glob("*_col.obj")):
+            vcount = sum(
+                1 for line in col_obj.read_text(encoding="utf-8").splitlines() if line.startswith("v ")
+            )
+            self.assertGreater(vcount, 0, col_obj.name)
+            self.assertLessEqual(vcount, 64, col_obj.name)
+
+
+@unittest.skipUnless(HAS_MUJOCO, "mujoco and numpy are required")
+class AnthroAssetsMuJoCoTests(unittest.TestCase):
+    def test_calibration_tote_compiles_with_expected_groups_mass_and_sites(self) -> None:
+        model = mujoco.MjModel.from_xml_path(str(TOTE_XML_PATH))
+        data = mujoco.MjData(model)
+
+        self.assertEqual(model.nbody, 2)
+        self.assertEqual(model.njnt, 0)
+        self.assertAlmostEqual(float(np.sum(model.body_mass)), 1.20, places=2)
+
+        vis_gid = model.geom("tote_visual").id
+        self.assertEqual(int(model.geom_group[vis_gid]), 2)
+        self.assertEqual(int(model.geom_contype[vis_gid]), 0)
+        self.assertEqual(int(model.geom_conaffinity[vis_gid]), 0)
+
+        col_count = 0
+        for gid in range(model.ngeom):
+            gname = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid)
+            if gname and gname.endswith("_col"):
+                col_count += 1
+                self.assertEqual(int(model.geom_group[gid]), 3, gname)
+                self.assertEqual(int(model.geom_contype[gid]), 1, gname)
+                self.assertEqual(int(model.geom_conaffinity[gid]), 1, gname)
+        self.assertEqual(col_count, 11)
+
+        for sname in ("left_handle_site", "right_handle_site", "interior_center_site"):
+            sid = model.site(sname).id
+            self.assertEqual(int(model.site_group[sid]), 4, sname)
+
+        mujoco.mj_forward(model, data)
+        for _ in range(10):
+            mujoco.mj_step(model, data)
+        self.assertTrue(np.all(np.isfinite(data.xpos)))
+
+    def test_compose_anthro_scene_modes_compile_and_preserve_kinematics(self) -> None:
+        canon_m = mujoco.MjModel.from_xml_path(str(DEFAULT_PHYSICS_XML))
+        canon_d = mujoco.MjData(canon_m)
+        mujoco.mj_fwdPosition(canon_m, canon_d)
+
+        for covering in ("none", "printed_polymer"):
+            spec = build_anthro_visual_spec(lod="lod1", covering=covering)
+            m = spec.compile()
+            d = mujoco.MjData(m)
+            mujoco.mj_fwdPosition(m, d)
+
+            self.assertEqual(m.nbody, 104)
+            self.assertEqual(m.nu, 416)
+            self.assertEqual(m.nq, canon_m.nq)
+            self.assertEqual(m.nv, canon_m.nv)
+            self.assertEqual(m.neq, canon_m.neq)
+            np.testing.assert_allclose(m.body_mass, canon_m.body_mass, atol=1e-9, rtol=0.0)
+            np.testing.assert_allclose(d.xpos, canon_d.xpos, atol=1e-12, rtol=0.0)
+
+            canon_names = {
+                mujoco.mj_id2name(canon_m, mujoco.mjtObj.mjOBJ_GEOM, gid)
+                for gid in range(canon_m.ngeom)
+            }
+            added_vis = 0
+            added_polymer = 0
+            for gid in range(m.ngeom):
+                gname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gid)
+                if gname not in canon_names:
+                    self.assertEqual(int(m.geom_group[gid]), 2, gname)
+                    self.assertEqual(int(m.geom_contype[gid]), 0, gname)
+                    self.assertEqual(int(m.geom_conaffinity[gid]), 0, gname)
+                    if gname and gname.endswith("_visual"):
+                        added_vis += 1
+                    elif gname and (
+                        gname.endswith("_polymer_shell")
+                        or gname.endswith("_polymer_collar")
+                    ):
+                        added_polymer += 1
+
+            self.assertEqual(added_vis, 86)
+            if covering == "none":
+                self.assertEqual(m.ngeom, canon_m.ngeom + 86)
+                self.assertEqual(added_polymer, 0)
+            else:
+                self.assertGreater(added_polymer, 0)
+                self.assertEqual(m.ngeom, canon_m.ngeom + 86 + added_polymer)
+
+    def test_compose_anthro_scene_with_tote_and_write_composed_xml_portability(self) -> None:
+        canon_m = mujoco.MjModel.from_xml_path(str(DEFAULT_PHYSICS_XML))
+
+        custom_tote_pos = (0.12, -0.55, 0.03)
+        spec = build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_tote=True,
+            tote_pos=custom_tote_pos,
+        )
+        m = spec.compile()
+        d = mujoco.MjData(m)
+        mujoco.mj_fwdPosition(m, d)
+        self.assertEqual(m.nbody, 105)
+        self.assertEqual(m.nu, 416)
+        self.assertGreaterEqual(m.body("tote_calibration_tote").id, 1)
+        np.testing.assert_allclose(
+            d.body("tote_calibration_tote").xpos,
+            custom_tote_pos,
+            atol=1e-9,
+            rtol=0.0,
+        )
+
+        # Verify lod0 and lod2 compile cleanly with full visual mesh counts.
+        for lod_name in ("lod0", "lod2"):
+            lod_m = build_anthro_visual_spec(lod=lod_name, covering="none").compile()
+            self.assertEqual(lod_m.nbody, 104, lod_name)
+            self.assertEqual(lod_m.nu, 416, lod_name)
+            self.assertEqual(lod_m.ngeom, canon_m.ngeom + 86, lod_name)
+
+        # Verify include_floor=False + strip_freejoint=True removes floor and freejoint.
+        tt_m = build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_floor=False,
+            strip_freejoint=True,
+        ).compile()
+        with self.assertRaises(KeyError):
+            tt_m.geom("floor")
+        self.assertEqual(tt_m.njnt, 122)
+        self.assertEqual(tt_m.nq, 122)
+        self.assertEqual(tt_m.nv, 122)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_xml = Path(tmpdir) / "composed_anthro.xml"
+            written = write_composed_xml(
+                out_xml,
+                lod="lod1",
+                covering="printed_polymer",
+                include_tote=True,
+                pelvis_weld_stand=True,
+            )
+            self.assertEqual(written, out_xml.resolve())
+            self.assertTrue(written.is_file())
+            assets_dir = written.parent / "assets"
+            self.assertTrue(assets_dir.is_dir())
+            self.assertTrue(any(assets_dir.glob("*.obj")))
+            self.assertTrue((assets_dir / "tote_basecolor.png").is_file())
+
+            xml_text = written.read_text(encoding="utf-8")
+            self.assertTrue(xml_text.isascii())
+            self.assertIsNone(FORBIDDEN_PATH_RE.search(xml_text))
+
+            loaded_m = mujoco.MjModel.from_xml_path(str(written))
+            loaded_d = mujoco.MjData(loaded_m)
+            self.assertEqual(loaded_m.nbody, 105)
+            self.assertEqual(loaded_m.nu, 416)
+            self.assertEqual(loaded_m.neq, canon_m.neq + 1)
+            loaded_d.ctrl[:] = 0.05
+            for _ in range(5):
+                mujoco.mj_step(loaded_m, loaded_d)
+            self.assertTrue(np.all(np.isfinite(loaded_d.qpos)))
+            self.assertTrue(np.all(np.isfinite(loaded_d.qvel)))
+
+    def test_workbench_table_and_calibration_vial_compile_and_step(self) -> None:
+        wb_m = mujoco.MjModel.from_xml_path(str(WORKBENCH_XML_PATH))
+        wb_d = mujoco.MjData(wb_m)
+        self.assertEqual(wb_m.nbody, 2)
+        self.assertEqual(wb_m.njnt, 0)
+        self.assertAlmostEqual(float(np.sum(wb_m.body_mass)), 24.0, places=2)
+        for sname in ("tabletop_surface_site", "tote_zone_site", "prop_zone_site"):
+            self.assertEqual(int(wb_m.site_group[wb_m.site(sname).id]), 4)
+        mujoco.mj_forward(wb_m, wb_d)
+        for _ in range(5):
+            mujoco.mj_step(wb_m, wb_d)
+        self.assertTrue(np.all(np.isfinite(wb_d.xpos)))
+
+        vial_m = mujoco.MjModel.from_xml_path(str(VIAL_XML_PATH))
+        vial_d = mujoco.MjData(vial_m)
+        self.assertEqual(vial_m.nbody, 2)
+        self.assertEqual(vial_m.njnt, 0)
+        self.assertAlmostEqual(float(np.sum(vial_m.body_mass)), 0.220, places=3)
+        for sname in ("grasp_grip_site", "cap_top_site"):
+            self.assertEqual(int(vial_m.site_group[vial_m.site(sname).id]), 4)
+        mujoco.mj_forward(vial_m, vial_d)
+        for _ in range(5):
+            mujoco.mj_step(vial_m, vial_d)
+        self.assertTrue(np.all(np.isfinite(vial_d.xpos)))
+
+    def test_compose_all_five_coverings_hands_unobscured_keyframe_and_clamped_tendons(
+        self,
+    ) -> None:
+        import json
+
+        coverings_spec = json.loads(DEFAULT_COVERINGS_JSON.read_text(encoding="utf-8"))
+        self.assertEqual(set(COVERING_MODES), set(coverings_spec["coverings"].keys()))
+
+        canon_m = mujoco.MjModel.from_xml_path(str(DEFAULT_PHYSICS_XML))
+        canon_d = mujoco.MjData(canon_m)
+        mujoco.mj_fwdPosition(canon_m, canon_d)
+        canon_names = {
+            mujoco.mj_id2name(canon_m, mujoco.mjtObj.mjOBJ_GEOM, gid)
+            for gid in range(canon_m.ngeom)
+        }
+
+        hand_body_prefixes = (
+            "lunate_",
+            "scaphoid_",
+            "pisiform_",
+            "triquetrum_",
+            "capitate_",
+            "trapezium_",
+            "trapezoid_",
+            "hamate_",
+            "firstmc_",
+            "secondmc_",
+            "thirdmc_",
+            "fourthmc_",
+            "fifthmc_",
+            "proximal_thumb_",
+            "distal_thumb_",
+            "2proxph_",
+            "3proxph_",
+            "4proxph_",
+            "5proxph_",
+            "midph",
+            "distph",
+        )
+
+        for covering in COVERING_MODES:
+            spec = build_anthro_visual_spec(
+                lod="lod1",
+                covering=covering,
+                hair_pigment="auburn_copper",
+                iris_pigment="emerald_green",
+            )
+            m = spec.compile()
+            d = mujoco.MjData(m)
+
+            # Canonical physics, mass, actuators, and tendon count remain identical.
+            self.assertEqual(m.nbody, 104, covering)
+            self.assertEqual(m.nu, 416, covering)
+            self.assertEqual(m.nq, canon_m.nq, covering)
+            self.assertEqual(m.nv, canon_m.nv, covering)
+            self.assertEqual(m.ntendon, canon_m.ntendon, covering)
+            np.testing.assert_allclose(m.body_mass, canon_m.body_mass, atol=1e-9, rtol=0.0)
+
+            # Upstream myoarm tendon alpha (41.0) is clamped <= 1.0 in composed spec.
+            self.assertLessEqual(float(np.max(m.tendon_rgba[:, 3])), 1.0, covering)
+            self.assertGreaterEqual(float(np.min(m.tendon_rgba)), 0.0, covering)
+
+            # Grounded stand_neutral keyframe exists and places pelvis at standing height.
+            self.assertGreaterEqual(m.nkey, 1, covering)
+            self.assertEqual(
+                mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_KEY, 0),
+                "stand_neutral",
+                covering,
+            )
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_fwdPosition(m, d)
+            self.assertAlmostEqual(float(d.body("pelvis").xpos[2]), 0.9455, delta=0.002)
+
+            # Every added geom is strictly non-colliding group="2", and no covering
+            # geom attaches to any hand/wrist/finger body (hands_unobscured: true).
+            extra_covering = 0
+            for gid in range(m.ngeom):
+                gname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gid)
+                if gname in canon_names:
+                    continue
+                self.assertEqual(int(m.geom_group[gid]), 2, gname)
+                self.assertEqual(int(m.geom_contype[gid]), 0, gname)
+                self.assertEqual(int(m.geom_conaffinity[gid]), 0, gname)
+                if gname and not gname.endswith("_visual"):
+                    extra_covering += 1
+                    bname = mujoco.mj_id2name(
+                        m, mujoco.mjtObj.mjOBJ_BODY, int(m.geom_bodyid[gid])
+                    )
+                    self.assertFalse(
+                        bname.startswith(hand_body_prefixes),
+                        f"Covering geom {gname} attached to hand body {bname} ({covering})",
+                    )
+
+            if covering == "none":
+                self.assertEqual(extra_covering, 0)
+            else:
+                self.assertGreater(extra_covering, 0, covering)
+
+            if covering == "bioprinted_skin":
+                for expected_geom in (
+                    "ulna_r_skin_cuff",
+                    "ulna_l_skin_cuff",
+                    "head_anagen_hair_crown",
+                    "head_iris_r",
+                    "head_iris_l",
+                    "torso_arterial_thoracic",
+                    "torso_venous_thoracic",
+                ):
+                    self.assertGreaterEqual(m.geom(expected_geom).id, 0)
+
+        with self.assertRaises(ValueError):
+            build_anthro_visual_spec(covering="invalid_covering")
+        with self.assertRaises(ValueError):
+            build_anthro_visual_spec(covering="bioprinted_skin", hair_pigment="neon_pink")
+        with self.assertRaises(ValueError):
+            build_anthro_visual_spec(covering="bioprinted_skin", iris_pigment="ultraviolet")
+
+    def test_compose_workbench_waist_height_tote_and_grasp_prop_portability(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_xml = Path(tmpdir) / "workbench_scene.xml"
+            written = write_composed_xml(
+                out_xml,
+                lod="lod1",
+                covering="bioprinted_skin",
+                hair_pigment=HAIR_PIGMENTS[0],
+                iris_pigment=IRIS_PIGMENTS[0],
+                include_workbench=True,
+                include_tote=True,
+                include_prop=True,
+            )
+            xml_text = written.read_text(encoding="utf-8")
+            self.assertTrue(xml_text.isascii())
+            self.assertIsNone(FORBIDDEN_PATH_RE.search(xml_text))
+            self.assertNotIn(' 41"', xml_text)
+            self.assertIn('name="stand_neutral"', xml_text)
+
+            m = mujoco.MjModel.from_xml_path(str(written))
+            d = mujoco.MjData(m)
+            self.assertEqual(m.nbody, 107)
+            self.assertEqual(m.nu, 416)
+            self.assertLessEqual(float(np.max(m.tendon_rgba[:, 3])), 1.0)
+
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_fwdPosition(m, d)
+            self.assertAlmostEqual(
+                float(d.body("tote_calibration_tote").xpos[2]),
+                WORKBENCH_SURFACE_Z,
+                places=4,
+            )
+            self.assertAlmostEqual(
+                float(d.body("prop_calibration_vial").xpos[2]),
+                WORKBENCH_SURFACE_Z,
+                places=4,
+            )
+            self.assertAlmostEqual(
+                float(d.body("workbench_workbench_table").xpos[2]),
+                0.0,
+                places=4,
+            )
+            # Tote orientation aligns with workbench_table so handles run left-to-right along X.
+            np.testing.assert_allclose(
+                d.body("tote_calibration_tote").xquat,
+                d.body("workbench_workbench_table").xquat,
+                atol=1e-6,
+                rtol=0.0,
+            )
+            lh = d.site("tote_left_handle_site").xpos
+            rh = d.site("tote_right_handle_site").xpos
+            self.assertAlmostEqual(float(lh[1]), float(rh[1]), places=5)
+            self.assertAlmostEqual(abs(float(rh[0] - lh[0])), 0.248, places=3)
+
+    def test_dynamic_props_with_pelvis_weld_and_stand_keyframe(self) -> None:
+        spec = build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        m = spec.compile()
+        d = mujoco.MjData(m)
+        self.assertEqual(m.nq, 143)
+        self.assertEqual(m.nv, 140)
+        self.assertEqual(m.nu, 416)
+        self.assertEqual(m.neq, 52)
+        self.assertGreaterEqual(m.nkey, 1)
+
+        mujoco.mj_resetDataKeyframe(m, d, 0)
+        mujoco.mj_forward(m, d)
+        self.assertAlmostEqual(float(d.body("pelvis").xpos[2]), 0.9455, delta=0.002)
+        self.assertAlmostEqual(float(d.body("tote_calibration_tote").xpos[2]), WORKBENCH_SURFACE_Z, places=4)
+        self.assertAlmostEqual(float(d.body("prop_calibration_vial").xpos[2]), WORKBENCH_SURFACE_Z, places=4)
+        np.testing.assert_allclose(
+            d.body("tote_calibration_tote").xquat,
+            d.body("workbench_workbench_table").xquat,
+            atol=1e-6,
+            rtol=0.0,
+        )
+
+        d.ctrl[:] = 0.05
+        for _ in range(50):
+            mujoco.mj_step(m, d)
+        self.assertTrue(np.all(np.isfinite(d.qpos)))
+        self.assertTrue(np.all(np.isfinite(d.qvel)))
+        self.assertAlmostEqual(float(d.body("prop_calibration_vial").xpos[2]), WORKBENCH_SURFACE_Z, delta=0.005)
+        self.assertAlmostEqual(float(d.body("tote_calibration_tote").xpos[2]), WORKBENCH_SURFACE_Z, delta=0.005)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_xml = Path(tmpdir) / "dyn_workbench.xml"
+            written = write_composed_xml(
+                out_xml,
+                lod="lod1",
+                covering="none",
+                include_workbench=True,
+                include_tote=True,
+                include_prop=True,
+                dynamic_props=True,
+                pelvis_weld_stand=True,
+            )
+            loaded_m = mujoco.MjModel.from_xml_path(str(written))
+            self.assertEqual(loaded_m.nq, 143)
+            self.assertEqual(loaded_m.nv, 140)
+
+    def test_workbench_reach_ik_71dof_fista_qp_and_exploratory_harness(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        topo = wqp.build_coupling_topology()
+        self.assertEqual(topo.n_ind, 71)
+        self.assertEqual(len(topo.couplings), 51)
+
+        reach = wqp.run_workbench_reach_benchmark(steps=260, frame_skip=5)
+        self.assertTrue(reach["simulation_only"])
+        self.assertFalse(reach["physical_operation_authorized"])
+        self.assertFalse(reach["manufacturing_release"])
+        self.assertTrue(reach["nan_free"])
+        self.assertLess(reach["ik_target_error_mm"], 1.0)
+        self.assertLess(reach["ik_coupling_residual_rad"], 1e-12)
+        self.assertEqual(reach["ik_tabletop_penetrations"], 0)
+        self.assertEqual(reach["tabletop_penetrations"], 0)
+        self.assertLessEqual(reach["closed_loop_wrist_error_mm"], 10.0)
+        self.assertGreater(reach["min_hand_clearance_mm"], 0.0)
+        self.assertTrue(reach["vial_upright"])
+        self.assertEqual(reach["hand_vial_contact_samples"], 0)
+        self.assertLess(reach["vial_displacement_mm"], 1.0)
+        self.assertTrue(reach["tote_upright"])
+        self.assertEqual(reach["hand_tote_contact_samples"], 0)
+
+        # Right-hand reach toward aligned calibration_tote handle and short-step clearance.
+        reach_r = wqp.run_workbench_reach_benchmark(
+            steps=300, frame_skip=5, hand_side="r"
+        )
+        self.assertTrue(reach_r["nan_free"])
+        self.assertLess(reach_r["ik_target_error_mm"], 1.0)
+        self.assertEqual(reach_r["tabletop_penetrations"], 0)
+        self.assertLessEqual(reach_r["closed_loop_wrist_error_mm"], 10.0)
+        self.assertGreater(reach_r["min_hand_clearance_mm"], 0.0)
+        self.assertTrue(reach_r["vial_upright"])
+        self.assertEqual(reach_r["hand_vial_contact_samples"], 0)
+        self.assertTrue(reach_r["tote_upright"])
+        self.assertEqual(reach_r["hand_tote_contact_samples"], 0)
+        self.assertLess(reach_r["tote_displacement_mm"], 1.0)
+
+        reach_short = wqp.run_workbench_reach_benchmark(
+            steps=100, frame_skip=5, hand_side="l", min_ramp_s=0.5
+        )
+        self.assertTrue(reach_short["nan_free"])
+        self.assertEqual(reach_short["tabletop_penetrations"], 0)
+        self.assertGreater(reach_short["min_hand_clearance_mm"], 0.0)
+        self.assertTrue(reach_short["vial_upright"])
+        self.assertEqual(reach_short["hand_vial_contact_samples"], 0)
+        self.assertLess(reach_short["vial_displacement_mm"], 1.0)
+
+        # Bimanual coupling-aware IK reaches both vial and tote handle with 0 penetrations.
+        bi_spec = build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        bi_m = bi_spec.compile()
+        bi_d = mujoco.MjData(bi_m)
+        mujoco.mj_resetDataKeyframe(bi_m, bi_d, 0)
+        mujoco.mj_forward(bi_m, bi_d)
+        q_stand_bi = bi_d.qpos[: wqp.ANTHRO_NQ].copy()
+        bi_ik = wqp.solve_coupling_aware_ik(
+            bi_m,
+            topo,
+            {
+                "lunate_l": bi_d.site("prop_cap_top_site").xpos + np.array([0.0, 0.08, 0.11]),
+                "lunate_r": bi_d.site("tote_left_handle_site").xpos + np.array([0.0, 0.08, 0.11]),
+            },
+            tabletop_z=WORKBENCH_SURFACE_Z,
+            clearance_margin_m=0.045,
+        )
+        self.assertTrue(bi_ik["converged"])
+        self.assertLess(bi_ik["max_target_error_mm"], 1.0)
+        self.assertLess(bi_ik["coupling_residual_rad"], 1e-12)
+        self.assertEqual(bi_ik["tabletop_penetrations"], 0)
+
+        # Lifted transit waypoint and Bezier interpolation preserve couplings,
+        # endpoints, retraction lift symmetry, and full dynamic-props qpos slicing.
+        q_via_bi = wqp.build_lifted_transit_waypoint(topo, q_stand_bi, bi_ik["qpos"])
+        q_via_retract = wqp.build_lifted_transit_waypoint(topo, bi_ik["qpos"], q_stand_bi)
+        self.assertLess(topo.max_coupling_residual(q_via_bi), 1e-12)
+        self.assertLess(topo.max_coupling_residual(q_via_retract), 1e-12)
+        for lift_jnt in ("shoulder_elv_l", "shoulder_elv_r", "elbow_flexion_l", "elbow_flexion_r"):
+            qa = int(topo.ind_qposadr[topo.name_to_ind[lift_jnt]])
+            mid_val = 0.5 * (float(q_stand_bi[qa]) + float(bi_ik["qpos"][qa]))
+            self.assertGreaterEqual(float(q_via_bi[qa]), mid_val - 1e-12, lift_jnt)
+            self.assertGreaterEqual(float(q_via_retract[qa]), mid_val - 1e-12, lift_jnt)
+            self.assertAlmostEqual(float(q_via_bi[qa]), float(q_via_retract[qa]), places=12)
+        q0_check, qd0_check = wqp.interpolate_coupled_transit_pose_and_vel(
+            topo, q_stand_bi, q_via_bi, bi_ik["qpos"], 0.0, 0.0
+        )
+        qmid_check, _ = wqp.interpolate_coupled_transit_pose_and_vel(
+            topo, q_stand_bi, q_via_bi, bi_ik["qpos"], 0.5, 1.0
+        )
+        q1_check, qd1_check = wqp.interpolate_coupled_transit_pose_and_vel(
+            topo, q_stand_bi, q_via_bi, bi_ik["qpos"], 1.0, 0.0
+        )
+        self.assertLess(topo.max_coupling_residual(qmid_check), 1e-12)
+        np.testing.assert_allclose(q0_check, topo.apply_couplings(q_stand_bi), atol=1e-12)
+        np.testing.assert_allclose(q1_check, topo.apply_couplings(bi_ik["qpos"]), atol=1e-12)
+        np.testing.assert_allclose(qd0_check, 0.0, atol=1e-12)
+        np.testing.assert_allclose(qd1_check, 0.0, atol=1e-12)
+        # Full 143-DOF dynamic_props qpos slices cleanly without broadcast errors.
+        q_dyn_tr, qd_dyn_tr = wqp.interpolate_coupled_transit_pose_and_vel(
+            topo, bi_d.qpos, q_via_bi, bi_ik["qpos"], 0.5, 1.0
+        )
+        q_dyn_lin, qd_dyn_lin = wqp.interpolate_coupled_pose_and_vel(
+            topo, bi_d.qpos, bi_ik["qpos"], 0.5, 1.0
+        )
+        self.assertEqual(q_dyn_tr.shape, (wqp.ANTHRO_NQ,))
+        self.assertEqual(qd_dyn_tr.shape, (wqp.ANTHRO_NV,))
+        self.assertEqual(q_dyn_lin.shape, (wqp.ANTHRO_NQ,))
+        self.assertEqual(qd_dyn_lin.shape, (wqp.ANTHRO_NV,))
+        self.assertLess(topo.max_coupling_residual(q_dyn_tr), 1e-12)
+        self.assertLess(topo.max_coupling_residual(q_dyn_lin), 1e-12)
+        with self.assertRaises(ValueError):
+            wqp.build_lifted_transit_waypoint(topo, q_stand_bi, bi_ik["qpos"], lift_lead=1.5)
+        with self.assertRaises(ValueError):
+            wqp.build_lifted_transit_waypoint(topo, q_stand_bi, bi_ik["qpos"], trunk_lag=-0.1)
+        with self.assertRaises(ValueError):
+            wqp.run_workbench_manipulation_harness(hover_steps=0)
+
+        # Tabletop footprint check accounts for geom XY half-extents near table edge.
+        edge_geoms = wqp.collect_hand_collision_geoms(bi_m, ("distph4_l",))
+        self.assertGreater(len(edge_geoms), 0)
+        edge_gid = edge_geoms[0][0]
+        edge_pos = bi_d.geom_xpos[edge_gid].copy()
+        _, edge_dy, _ = wqp._geom_world_half_extents(bi_m, bi_d, edge_gid)
+        self.assertGreater(edge_dy, 0.0)
+        edge_clr = wqp.compute_hand_tabletop_clearance(
+            bi_m,
+            bi_d,
+            tabletop_z=WORKBENCH_SURFACE_Z,
+            hand_geoms=edge_geoms,
+            only_over_table=True,
+            table_x_bounds=(float(edge_pos[0]) - 0.5, float(edge_pos[0]) + 0.5),
+            table_y_bounds=(
+                float(edge_pos[1]) - 0.5,
+                float(edge_pos[1]) - 0.5 * edge_dy,
+            ),
+        )
+        self.assertEqual(edge_clr["evaluated_geom_count"], 1)
+
+        # Verify contact counter detects genuine hand-vial overlap (non-vacuous 0-contact gate).
+        bi_d.qpos[: wqp.ANTHRO_NQ] = bi_ik["qpos"]
+        mujoco.mj_forward(bi_m, bi_d)
+        all_hand_ids = {
+            int(bi_m.body(b).id)
+            for b in (wqp.HAND_COLLISION_BODIES_L + wqp.HAND_COLLISION_BODIES_R)
+        }
+        vial_ids = {int(bi_m.body("prop_calibration_vial").id)}
+        self.assertGreater(
+            wqp._count_body_contacts(bi_m, bi_d, all_hand_ids, vial_ids), 0
+        )
+
+        harness = wqp.run_workbench_manipulation_harness(
+            hover_steps=60, pregrasp_steps=70, pinch_steps=60, frame_skip=5
+        )
+        self.assertTrue(harness["simulation_only"])
+        self.assertFalse(harness["physical_operation_authorized"])
+        self.assertFalse(harness["manufacturing_release"])
+        self.assertTrue(harness["nan_free"])
+        self.assertTrue(harness["vial_upright"])
+        self.assertEqual(len(harness["phases"]), 3)
+        self.assertEqual(harness["phases"][0]["phase"], "hover")
+        self.assertTrue(harness["phases"][0]["vial_upright"])
+        self.assertEqual(harness["phases"][0]["hand_vial_contact_samples"], 0)
+        self.assertLess(harness["phases"][0]["vial_displacement_mm"], 1.0)
+        self.assertEqual(
+            sum(p["hand_vial_contact_samples"] for p in harness["phases"]),
+            harness["total_hand_vial_contact_samples"],
+        )
+        for phase in harness["phases"]:
+            self.assertLess(phase["ik_target_error_mm"], 1.0, phase["phase"])
+            self.assertLess(phase["ik_coupling_residual_rad"], 1e-12, phase["phase"])
+            self.assertEqual(phase["ik_tabletop_penetrations"], 0, phase["phase"])
+            self.assertEqual(phase["tabletop_penetrations"], 0, phase["phase"])
+
+
+    def test_m14_cli_backward_compatibility_and_strict_json(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        with (
+            mock.patch.object(
+                wqp, "run_workbench_reach_benchmark", return_value={"kind": "reach"}
+            ) as reach,
+            mock.patch.object(
+                wqp, "run_workbench_manipulation_harness", return_value={"kind": "legacy"}
+            ) as legacy,
+            mock.patch.object(
+                wqp, "run_workbench_pick_place_harness", return_value={"kind": "m14"}
+            ) as pick_place,
+        ):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(wqp.main([]), 0)
+            payload = json.loads(output.getvalue())
+            self.assertEqual(
+                set(payload), {"reach_benchmark", "manipulation_harness"}
+            )
+            self.assertEqual(payload["reach_benchmark"], {"kind": "reach"})
+            self.assertEqual(payload["manipulation_harness"], {"kind": "legacy"})
+            reach.assert_called_once_with(steps=300)
+            legacy.assert_called_once_with()
+            pick_place.assert_not_called()
+
+        with (
+            mock.patch.object(wqp, "run_workbench_reach_benchmark") as reach,
+            mock.patch.object(wqp, "run_workbench_manipulation_harness") as legacy,
+            mock.patch.object(
+                wqp,
+                "run_workbench_pick_place_harness",
+                return_value={"schema": wqp.PICK_PLACE_SCHEMA},
+            ) as pick_place,
+        ):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(wqp.main(["--mode", "pick_place"]), 0)
+            self.assertEqual(
+                json.loads(output.getvalue())["schema"], wqp.PICK_PLACE_SCHEMA
+            )
+            pick_place.assert_called_once_with()
+            reach.assert_not_called()
+            legacy.assert_not_called()
+
+        with mock.patch.object(
+            wqp,
+            "run_workbench_pick_place_harness",
+            return_value={"invalid": float("nan")},
+        ):
+            with self.assertRaises(ValueError):
+                wqp.main(["--mode", "pick_place"])
+
+    def test_m14_frozen_targets_and_typed_grasp_dwell(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        vial = np.array([0.175, -0.400, 0.800])
+        cap = np.array([0.175, -0.400, 0.940])
+        grip = np.array([0.175, -0.400, 0.866])
+        zone = np.array([0.155, -0.460, 0.803])
+        targets_a = wqp.build_pick_place_targets(vial, cap, grip, zone)
+        targets_b = wqp.build_pick_place_targets(vial, cap, grip, zone)
+        self.assertEqual(
+            wqp.PICK_PLACE_PHASE_NAMES,
+            ("hover", "pre_grasp", "pinch_close", "lift", "hold", "transport", "place"),
+        )
+        for name in targets_a:
+            np.testing.assert_array_equal(targets_a[name], targets_b[name])
+        np.testing.assert_allclose(targets_a["place_object"], [0.155, -0.460, 0.800])
+        self.assertAlmostEqual(
+            float(np.linalg.norm(targets_a["place_object"][:2] - vial[:2])),
+            0.0632455532,
+            places=9,
+        )
+        vial[:] = 9.0
+        zone[:] = -9.0
+        np.testing.assert_allclose(targets_a["place_object"], [0.155, -0.460, 0.800])
+        with self.assertRaises(ValueError):
+            wqp.build_pick_place_targets(cap, cap, grip, zone, lift_height_m=0.0)
+
+        def sample(thumb=0.0, index=0.0, other=0, right=0, finite=True):
+            return wqp.PinchContactSample(
+                thumb_normal_force_n=thumb,
+                index_normal_force_n=index,
+                other_left_hand_contacts=other,
+                right_hand_contacts=right,
+                finite=finite,
+            )
+
+        self.assertFalse(wqp.evaluate_grasp_dwell([sample()] * 6)["acquired"])
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(other=3)] * 6)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(right=2)] * 6)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(thumb=2.0)] * 6)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(index=2.0)] * 6)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(2.0, 2.0)] * 4)["acquired"]
+        )
+        genuine = wqp.evaluate_grasp_dwell([sample(2.0, 2.0)] * 5)
+        self.assertTrue(genuine["acquired"])
+        self.assertEqual(genuine["qualified_substeps"], 5)
+        self.assertEqual(genuine["end_consecutive_qualified_substeps"], 5)
+
+        reset = wqp.evaluate_grasp_dwell(
+            [sample(2.0, 2.0)] * 5 + [sample()] + [sample(2.0, 2.0)] * 4
+        )
+        self.assertFalse(reset["acquired"])
+        self.assertEqual(reset["max_consecutive_qualified_substeps"], 5)
+        self.assertEqual(reset["actual_substeps"], 10)
+        self.assertEqual(reset["qualified_substeps"], 9)
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(1e-6, 1e-6)] * 8)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(float("nan"), 2.0)] * 8)["acquired"]
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([sample(2.0, 2.0, finite=False)] * 8)[
+                "acquired"
+            ]
+        )
+        table_only = wqp.PickPlaceContactSnapshot(
+            vial_table=(
+                wqp.TypedBodyContact(
+                    "prop_calibration_vial",
+                    "workbench_workbench_table",
+                    "prop_vial_lower_col",
+                    "workbench_top_col",
+                    5.0,
+                ),
+            )
+        )
+        self.assertFalse(
+            wqp.evaluate_grasp_dwell([table_only.pinch_sample()] * 8)["acquired"]
+        )
+        with self.assertRaises(ValueError):
+            wqp.evaluate_grasp_dwell([], required_dwell_substeps=0)
+
+    def test_m14_metric_helpers_invalid_inputs_and_failure_gates(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        thresholds = {
+            "min_grasp_retention_ratio": 0.70,
+            "max_wrist_relative_slip_m": 0.035,
+            "max_place_horizontal_error_m": 0.030,
+            "max_place_base_height_error_m": 0.010,
+            "min_upright_cosine": 0.95,
+            "max_settling_speed_mps": 0.025,
+            "settle_dwell_substeps": 2,
+        }
+        ratio_pass_end_lost = wqp.grasp_phase_failure_reasons(
+            "lift",
+            {
+                "grasp_retention_ratio": 1.0,
+                "end_grasp_retained": False,
+                "max_wrist_relative_slip_mm": 0.0,
+            },
+            thresholds,
+        )
+        self.assertIn("lift_grasp_not_retained_at_end", ratio_pass_end_lost)
+        self.assertNotIn(
+            "lift_grasp_retention_below_threshold", ratio_pass_end_lost
+        )
+
+        slip = wqp.compute_wrist_relative_slip_metrics(
+            [[0.0, 0.0, 0.0], [0.001, 0.0, 0.0]], [0.0, 0.0, 0.0]
+        )
+        self.assertEqual(slip["actual_substeps"], 2)
+        self.assertEqual(slip["max_wrist_relative_slip_mm"], 1.0)
+
+        # Wrist-local offset is invariant to pure wrist rotation and measures
+        # exact local translation under rotated wrist frames.
+        r_id = np.eye(3, dtype=np.float64)
+        r_rot90 = np.array(
+            [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64
+        )
+        local_ref = np.array([-0.08, -0.10, 0.09], dtype=np.float64)
+        wrist_p = np.array([0.25, -0.39, 0.95], dtype=np.float64)
+        off_0 = wqp.compute_wrist_local_offset(wrist_p + r_id @ local_ref, wrist_p, r_id)
+        off_rot = wqp.compute_wrist_local_offset(
+            wrist_p + r_rot90 @ local_ref, wrist_p, r_rot90.reshape(9)
+        )
+        rot_slip = wqp.compute_wrist_relative_slip_metrics([off_0, off_rot], off_0)
+        self.assertAlmostEqual(rot_slip["max_wrist_relative_slip_mm"], 0.0, places=6)
+        local_shifted = local_ref + np.array([0.0125, 0.0, 0.0], dtype=np.float64)
+        off_shift = wqp.compute_wrist_local_offset(
+            wrist_p + r_rot90 @ local_shifted, wrist_p, r_rot90
+        )
+        shift_slip = wqp.compute_wrist_relative_slip_metrics([off_0, off_shift], off_0)
+        self.assertAlmostEqual(shift_slip["max_wrist_relative_slip_mm"], 12.5, places=4)
+        lift = wqp.compute_lift_metrics(
+            [[0.175, -0.4, 0.8], [0.175, -0.4, 0.84], [0.175, -0.4, 0.88]],
+            initial_base_z_m=0.8,
+            tabletop_z_m=0.8,
+            clear_height_m=0.04,
+        )
+        self.assertEqual(lift["initial_height_gain_mm"], 0.0)
+        self.assertEqual(lift["max_height_gain_mm"], 80.0)
+        self.assertEqual(lift["end_height_gain_mm"], 80.0)
+        self.assertTrue(lift["end_clear_of_table"])
+        hold = wqp.compute_hold_metrics(
+            [[0.0, 0.0, 0.8], [0.001, 0.0, 0.8], [0.001, 0.0, 0.8]],
+            dt_s=0.01,
+        )
+        self.assertEqual(hold["end_hold_drift_mm"], 1.0)
+        self.assertAlmostEqual(hold["max_object_speed_mps"], 0.1)
+        self.assertEqual(hold["end_object_speed_mps"], 0.0)
+        transport = wqp.compute_transport_metrics(
+            [[0.0, 0.0, 0.9], [0.01, 0.0, 0.88]],
+            target_position=[0.0, 0.0, 0.88],
+            tote_positions=[[0.0, 0.0, 0.8], [0.002, 0.0, 0.8]],
+            initial_tote_position=[0.0, 0.0, 0.8],
+        )
+        self.assertEqual(transport["end_target_error_mm"], 10.0)
+        self.assertEqual(transport["end_tote_displacement_mm"], 2.0)
+
+        target = [0.155, -0.460, 0.800]
+        positions = [target, target, target, target]
+        placement = wqp.compute_placement_metrics(
+            positions,
+            [1.0, 1.0, 1.0, 1.0],
+            [True, True, True, True],
+            [False, True, True, True],
+            place_target=target,
+            dt_s=0.01,
+            max_settling_speed_mps=0.025,
+            required_settle_dwell_substeps=2,
+        )
+        self.assertEqual(placement["final_horizontal_error_mm"], 0.0)
+        self.assertEqual(placement["final_base_height_error_mm"], 0.0)
+        self.assertEqual(placement["upright_cosine"], 1.0)
+        self.assertTrue(placement["table_supported"])
+        self.assertTrue(placement["hand_released"])
+        self.assertEqual(placement["hand_release_dwell_substeps"], 3)
+        self.assertEqual(placement["settled_dwell_substeps"], 3)
+        self.assertTrue(placement["settled"])
+        self.assertEqual(wqp.placement_failure_reasons(placement, thresholds), [])
+
+        bad_placement = wqp.compute_placement_metrics(
+            positions,
+            [1.0, 1.0, 1.0, 0.5],
+            [True, True, True, False],
+            [False, True, True, False],
+            place_target=target,
+            dt_s=0.01,
+            max_settling_speed_mps=0.025,
+            required_settle_dwell_substeps=2,
+        )
+        bad_reasons = wqp.placement_failure_reasons(bad_placement, thresholds)
+        self.assertIn("place_upright_cosine_below_threshold", bad_reasons)
+        self.assertIn("place_table_support_not_confirmed", bad_reasons)
+        self.assertIn("place_hand_release_not_confirmed", bad_reasons)
+        self.assertIn("place_settle_dwell_below_threshold", bad_reasons)
+
+        invalid_lift = wqp.compute_lift_metrics(
+            [[float("nan"), 0.0, 0.8]],
+            initial_base_z_m=0.8,
+            tabletop_z_m=0.8,
+            clear_height_m=0.04,
+        )
+        self.assertIsNone(invalid_lift["end_height_gain_mm"])
+        self.assertIsNone(invalid_lift["end_clear_of_table"])
+        invalid_slip = wqp.compute_wrist_relative_slip_metrics(
+            [[float("inf"), 0.0, 0.0]], [0.0, 0.0, 0.0]
+        )
+        self.assertIsNone(invalid_slip["max_wrist_relative_slip_mm"])
+        invalid_place = wqp.compute_placement_metrics(
+            [[float("nan"), 0.0, 0.8]],
+            [1.0],
+            [True],
+            [True],
+            place_target=target,
+            dt_s=0.01,
+            max_settling_speed_mps=0.025,
+            required_settle_dwell_substeps=2,
+        )
+        self.assertIsNone(invalid_place["settled"])
+        self.assertIsNone(invalid_place["settled_dwell_substeps"])
+        self.assertEqual(
+            wqp.placement_failure_reasons(invalid_place, thresholds),
+            ["placement_metrics_unavailable"],
+        )
+        json.dumps(
+            {
+                "lift": invalid_lift,
+                "slip": invalid_slip,
+                "place": invalid_place,
+                "grasp": wqp.evaluate_grasp_dwell([]),
+            },
+            allow_nan=False,
+        )
+
+        arrays = {
+            name: np.zeros(3)
+            for name in ("qpos", "qvel", "act", "qacc", "actuator_force", "ctrl")
+        }
+        fake_data = SimpleNamespace(**arrays)
+        self.assertTrue(wqp.pick_place_state_is_finite(fake_data))
+        fake_data.qacc[0] = float("nan")
+        self.assertFalse(wqp.pick_place_state_is_finite(fake_data))
+
+    def test_m14_real_bounded_pick_place_rollout_and_fail_closed_contract(self) -> None:
+        from tools.anthro import workbench_reach_qp as wqp
+
+        report = wqp.run_workbench_pick_place_harness()
+        json.dumps(report, allow_nan=False)
+        self.assertEqual(report["schema"], wqp.PICK_PLACE_SCHEMA)
+        self.assertTrue(report["simulation_only"])
+        self.assertFalse(report["physical_operation_authorized"])
+        self.assertFalse(report["manufacturing_release"])
+        self.assertTrue(report["nan_free"])
+        self.assertEqual(report["phase_order"], list(wqp.PICK_PLACE_PHASE_NAMES))
+        self.assertEqual(len(report["phases"]), 7)
+        self.assertEqual(
+            [phase["phase"] for phase in report["phases"]],
+            list(wqp.PICK_PLACE_PHASE_NAMES),
+        )
+        self.assertEqual(report["fixed_place_target_m"], [0.155, -0.46, 0.8])
+        self.assertIn("not a payload-qualified grip-force", report["contact_policy"][
+            "normal_force_semantics"
+        ])
+        self.assertEqual(
+            report["actual_steps"],
+            sum(phase["actual_steps"] for phase in report["phases"]),
+        )
+        self.assertEqual(
+            report["actual_substeps"],
+            sum(phase["actual_substeps"] for phase in report["phases"]),
+        )
+
+        for phase in report["phases"]:
+            self.assertEqual(phase["requested_substeps"], phase["requested_steps"] * 5)
+            self.assertLessEqual(phase["metric_substeps"], phase["actual_substeps"])
+            self.assertEqual(
+                phase["metrics"]["grasp"]["actual_substeps"],
+                phase["metric_substeps"],
+            )
+            self.assertEqual(
+                phase["contact_evidence"]["actual_substeps"],
+                phase["metric_substeps"],
+            )
+            if phase["metric_substeps"]:
+                expected_ratio = (
+                    phase["metrics"]["grasp"]["qualified_substeps"]
+                    / phase["metric_substeps"]
+                )
+                self.assertAlmostEqual(
+                    phase["metrics"]["grasp_retention_ratio"], expected_ratio, places=6
+                )
+            else:
+                self.assertIsNone(phase["metrics"]["grasp_retention_ratio"])
+            if phase["status"] == "completed":
+                self.assertEqual(phase["actual_steps"], phase["requested_steps"])
+                self.assertEqual(phase["actual_substeps"], phase["requested_substeps"])
+            elif phase["status"] == "skipped":
+                self.assertEqual(phase["actual_steps"], 0)
+                self.assertEqual(phase["actual_substeps"], 0)
+                self.assertIsNone(phase["object_start_upright_cosine"])
+                self.assertIsNone(phase["object_end_upright_cosine"])
+            if phase["phase"] == "place" and phase["place_segments"] is not None:
+                segments = phase["place_segments"]
+                self.assertEqual(
+                    sum(segment["requested_steps"] for segment in segments.values()),
+                    phase["requested_steps"],
+                )
+                self.assertEqual(
+                    sum(segment["actual_steps"] for segment in segments.values()),
+                    phase["actual_steps"],
+                )
+
+        # (A) Default 7-phase dynamic rollout must acquire the opposing pinch,
+        # complete all 7 phases without hand/table penetration, and satisfy all gates.
+        self.assertTrue(report["summary"]["grasp_acquired"])
+        self.assertGreaterEqual(report["summary"]["pinch_max_dwell_substeps"], 5)
+        self.assertTrue(report["completed"])
+        self.assertTrue(report["passed"])
+        self.assertIsNone(report["failure_reason"])
+        self.assertEqual(report["failure_reasons"], [])
+        self.assertEqual(report["actual_steps"], 900)
+        self.assertEqual(report["actual_substeps"], 4500)
+        self.assertEqual(
+            [phase["status"] for phase in report["phases"]],
+            ["completed"] * 7,
+        )
+        for phase in report["phases"]:
+            self.assertEqual(phase["hand_table"]["penetration_substeps"], 0)
+        self.assertGreaterEqual(report["summary"]["lift_end_height_gain_mm"], 48.0)
+        self.assertTrue(report["phases"][3]["metrics"]["end_clear_of_table"])
+        for idx in (3, 4, 5):
+            phase_m = report["phases"][idx]["metrics"]
+            self.assertGreaterEqual(phase_m["grasp_retention_ratio"], 0.70)
+            self.assertTrue(phase_m["end_grasp_retained"])
+            self.assertLessEqual(phase_m["max_wrist_relative_slip_mm"], 35.0)
+        self.assertLessEqual(report["summary"]["hold_max_drift_mm"], 20.0)
+        self.assertLessEqual(
+            report["phases"][4]["metrics"]["max_object_speed_mps"], 0.15
+        )
+        self.assertLessEqual(
+            report["phases"][4]["metrics"]["end_object_speed_mps"], 0.05
+        )
+        self.assertLessEqual(report["summary"]["transport_end_target_error_mm"], 45.0)
+        self.assertLessEqual(
+            report["summary"]["transport_max_tote_displacement_mm"], 10.0
+        )
+        self.assertLessEqual(report["summary"]["place_horizontal_error_mm"], 30.0)
+        self.assertLessEqual(report["summary"]["place_base_height_error_mm"], 10.0)
+        self.assertGreaterEqual(report["summary"]["place_upright_cosine"], 0.95)
+        self.assertTrue(report["summary"]["place_table_supported"])
+        self.assertTrue(report["summary"]["place_hand_released"])
+        self.assertGreaterEqual(report["summary"]["place_settled_dwell_substeps"], 10)
+        pinch = report["phases"][2]
+        ik_errors = pinch["ik"]["target_errors_mm"]
+        self.assertEqual(set(ik_errors), {"lunate_l", "distal_thumb_l", "distph2_l"})
+        self.assertAlmostEqual(
+            pinch["ik"]["target_error_mm"], max(ik_errors.values()), places=4
+        )
+
+        # (B) Fail-closed contract: truncated acquisition must skip lift..place
+        # instead of fabricating grasp/lift/place success.
+        failed = wqp.run_workbench_pick_place_harness(
+            hover_steps=5, pre_grasp_steps=5, pinch_close_steps=1
+        )
+        json.dumps(failed, allow_nan=False)
+        self.assertFalse(failed["summary"]["grasp_acquired"])
+        self.assertFalse(failed["completed"])
+        self.assertFalse(failed["passed"])
+        self.assertIn("grasp_not_acquired", failed["failure_reasons"])
+        self.assertEqual(
+            [phase["status"] for phase in failed["phases"][:3]],
+            ["completed", "completed", "completed"],
+        )
+        self.assertTrue(
+            all(phase["status"] == "skipped" for phase in failed["phases"][3:])
+        )
+        self.assertTrue(
+            all(
+                phase["skip_reason"] == "grasp_not_acquired"
+                for phase in failed["phases"][3:]
+            )
+        )
+        self.assertIsNone(failed["summary"]["lift_end_height_gain_mm"])
+        self.assertIsNone(failed["summary"]["place_horizontal_error_mm"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -63,15 +63,27 @@ WINDOWS_RESERVED_STEMS = frozenset(
 )
 
 FORBIDDEN_TRUE_FLAGS = frozenset(CUSTODY_FORBIDDEN_TRUE_FLAGS) | frozenset((
-    "physical_operation_authorized",
-    "manufacturing_release",
-    "robotActuationAuthorized",
+    "biological_material_present",
+    "claimsTissueViability",
+    "claims_tissue_viability",
+    "claimsPrintability",
+    "claims_printability",
     "robot_actuation_authorized",
-    "clinicalOrSurgicalRelease",
-    "biologicalMaterialPresent",
-    "human_intervention_authorized",
-    "resolves_human_gate",
+    "humanInterventionAuthorized",
+    "clinical_or_surgical_release",
+    "clinical_or_therapeutic_authorized",
+    "clinical_or_cosmetic_intervention_authorized",
+    "physical_or_clinical_authorization",
     "physical_operation_allowed",
+    "resolves_human_gate",
+    "guide_rna_sequences_included",
+    "authorizing",
+    "trial_phase_upgraded",
+    "approval_upgraded",
+    "clinic_pricing_claim",
+    "missing_strata_coerced_to_zero",
+    "coerced_unknown_denominator_to_zero",
+    "pooled_across_scenarios",
 ))
 
 RAW_SAVE_BLOCK_KEYS = frozenset((
@@ -83,7 +95,19 @@ RAW_SAVE_BLOCK_KEYS = frozenset((
     "agents",
     "inventory",
     "autosave",
+    "fleet",
+    "colonists",
+    "crops",
+    "hydroponics",
+    "hazards",
+    "bioprinted_skin_batches",
+    "fabricated_coverings_history",
+    "covering_inventory",
+    "fabricated_coverings_total",
+    "grid",
+    "structures",
 ))
+RAW_SAVE_TOP_KEYS = RAW_SAVE_BLOCK_KEYS | frozenset(("robots",))
 
 FORBIDDEN_HOST_PATH_RE = re.compile(
     "|".join(
@@ -101,24 +125,42 @@ def _is_ascii_printable(text: str) -> bool:
     return all(32 <= ord(ch) <= 126 for ch in text)
 
 
-def _has_c1_control(text: str) -> bool:
-    return any(0x80 <= ord(ch) <= 0x9F for ch in text)
+def _has_disallowed_control(text: str, *, allow_newline: bool = False) -> bool:
+    for ch in text:
+        if allow_newline and ch == "\n":
+            continue
+        code = ord(ch)
+        if code < 32 or code == 127 or 0x80 <= code <= 0x9F or unicodedata.category(ch).startswith("C"):
+            return True
+    return False
+
+
+def _is_reserved_contribution_id(cid: str) -> bool:
+    low = cid.strip().lower()
+    return (
+        not low
+        or low in ("schema", "readme")
+        or low.startswith(("schema.", "schema_", "example_", "readme."))
+    )
 
 
 def _scan_recursive(node: Any, path: str) -> None:
     if isinstance(node, dict):
         for key, val in node.items():
-            if isinstance(key, str):
-                if key.lower() in PROTOTYPE_POLLUTION_KEYS:
-                    raise TaskContractError(f"forbidden prototype-pollution key at {path}.{key}")
-                if "\x00" in key:
-                    raise TaskContractError(f"NUL byte in key at {path}.{key}")
-                if _has_c1_control(key):
-                    raise TaskContractError(f"disallowed C1 control character in key at {path}.{key}")
-                if FORBIDDEN_HOST_PATH_RE.search(key):
-                    raise TaskContractError(f"forbidden host path in key at {path}.{key}")
+            if not isinstance(key, str):
+                raise TaskContractError(f"JSON object key must be a string at {path}")
+            if key.lower() in PROTOTYPE_POLLUTION_KEYS:
+                raise TaskContractError(f"forbidden prototype-pollution key at {path}.{key}")
+            if _has_disallowed_control(key, allow_newline=False):
+                raise TaskContractError(f"disallowed control character in key at {path}.{key}")
+            if FORBIDDEN_HOST_PATH_RE.search(key):
+                raise TaskContractError(f"forbidden host path in key at {path}.{key}")
+            if key in RAW_SAVE_BLOCK_KEYS or (key == "robots" and isinstance(val, dict)):
+                raise TaskContractError(f"raw save-state block key {key!r} forbidden at {path}.{key}")
             if key in FORBIDDEN_TRUE_FLAGS and val is True:
                 raise TaskContractError(f"forbidden true flag at {path}.{key}")
+            if key == "schema" and isinstance(val, str) and val.startswith("living-settlement-sim/save/"):
+                raise TaskContractError(f"raw save schema forbidden at {path}.{key}")
             _scan_recursive(val, f"{path}.{key}")
     elif isinstance(node, list):
         for idx, item in enumerate(node):
@@ -127,10 +169,9 @@ def _scan_recursive(node: Any, path: str) -> None:
         if not math.isfinite(node):
             raise TaskContractError(f"non-finite number at {path}")
     elif isinstance(node, str):
-        if "\x00" in node:
-            raise TaskContractError(f"NUL byte in string at {path}")
-        if _has_c1_control(node):
-            raise TaskContractError(f"disallowed C1 control character in string at {path}")
+        allow_nl = path == "$.notes"
+        if _has_disallowed_control(node, allow_newline=allow_nl):
+            raise TaskContractError(f"disallowed control character in string at {path}")
         if FORBIDDEN_HOST_PATH_RE.search(node):
             raise TaskContractError(f"forbidden host path in string at {path}")
 
@@ -185,7 +226,7 @@ def validate_contribution_doc(doc: Any, *, raw_bytes: bytes | None = None) -> di
     raw_schema = doc.get("schema")
     if isinstance(raw_schema, str) and raw_schema.startswith("living-settlement-sim/save/"):
         raise TaskContractError("raw living-settlement-sim/save/* payloads are rejected")
-    if any(k in doc for k in RAW_SAVE_BLOCK_KEYS):
+    if any(k in doc for k in RAW_SAVE_TOP_KEYS):
         raise TaskContractError("raw save-state blocks are rejected from settlement intake")
 
     _scan_recursive(doc, "$")
@@ -205,8 +246,12 @@ def validate_contribution_doc(doc: Any, *, raw_bytes: bytes | None = None) -> di
         raise TaskContractError("contribution_id must not contain '..'")
     if not CONTRIBUTION_ID_RE.fullmatch(contribution_id):
         raise TaskContractError("contribution_id must match ^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$")
-    if contribution_id.split(".", 1)[0].upper() in WINDOWS_RESERVED_STEMS:
-        raise TaskContractError("contribution_id must not use a Windows reserved device name")
+    if (
+        contribution_id.lower() in PROTOTYPE_POLLUTION_KEYS
+        or contribution_id.split(".", 1)[0].upper() in WINDOWS_RESERVED_STEMS
+        or _is_reserved_contribution_id(contribution_id)
+    ):
+        raise TaskContractError("contribution_id must not use a reserved or forbidden stem")
 
     created_at = _text(doc.get("created_at"), "created_at")
     if not CREATED_AT_RE.fullmatch(created_at):
@@ -260,14 +305,8 @@ def validate_contribution_doc(doc: Any, *, raw_bytes: bytes | None = None) -> di
         raise TaskContractError("notes must be a string")
     if len(notes) > 4096:
         raise TaskContractError("notes must be <= 4096 chars")
-    for ch in notes:
-        if ch != "\n" and (
-            ord(ch) < 32
-            or ord(ch) == 127
-            or 0x80 <= ord(ch) <= 0x9F
-            or unicodedata.category(ch).startswith("C")
-        ):
-            raise TaskContractError("notes contains disallowed control character")
+    if _has_disallowed_control(notes, allow_newline=True):
+        raise TaskContractError("notes contains disallowed control character")
 
     if doc.get("simulation_only") is not True:
         raise TaskContractError("simulation_only must be boolean true")

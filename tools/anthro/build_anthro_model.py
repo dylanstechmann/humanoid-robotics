@@ -25,6 +25,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -240,8 +241,24 @@ def _assert_clean_ascii_and_no_host_paths(text: str, label: str) -> None:
         raise ValueError(f"{label} contains forbidden host path substring: {match.group(0)!r}")
 
 
+@contextlib.contextmanager
+def _redirect_mujoco_warnings():
+    """Route MuJoCo C warnings away from MUJOCO_LOG.TXT in the working directory."""
+    def _handler(message: str) -> None:
+        if "empty prefix" in message:
+            return
+        print(f"MuJoCo warning: {message}", file=sys.stderr)
+
+    prev = mujoco.get_mju_user_warning()
+    mujoco.set_mju_user_warning(_handler)
+    try:
+        yield
+    finally:
+        mujoco.set_mju_user_warning(prev)
+
+
 def _compile_reference_model() -> tuple[mujoco.MjSpec, mujoco.MjModel]:
-    with warnings.catch_warnings():
+    with _redirect_mujoco_warnings(), warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         spec = build_spec("myofullbody")
         ref_model = spec.compile()
@@ -1682,14 +1699,15 @@ def _sha256_bytes(payload: bytes) -> str:
 
 def emit_all(out_dir: Path) -> dict[str, object]:
     """Build and write all deterministic Anthro-01 model assets into out_dir."""
-    spec, ref_model = _compile_reference_model()
-    physics_xml, compiled_model = build_physics_xml(spec, ref_model)
-    obj_files, body_lod_tris, orig_aabb_manifest, lod_totals, z_min, z_max = build_visual_meshes(
-        ref_model
-    )
-    rig_manifest = build_rig_manifest(
-        spec, compiled_model, body_lod_tris, orig_aabb_manifest, z_min, z_max
-    )
+    with _redirect_mujoco_warnings():
+        spec, ref_model = _compile_reference_model()
+        physics_xml, compiled_model = build_physics_xml(spec, ref_model)
+        obj_files, body_lod_tris, orig_aabb_manifest, lod_totals, z_min, z_max = build_visual_meshes(
+            ref_model
+        )
+        rig_manifest = build_rig_manifest(
+            spec, compiled_model, body_lod_tris, orig_aabb_manifest, z_min, z_max
+        )
 
     rig_json = json.dumps(
         rig_manifest,

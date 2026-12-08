@@ -9,7 +9,6 @@ are importable.
 from __future__ import annotations
 
 import contextlib
-import importlib
 import io
 import json
 import math
@@ -33,6 +32,12 @@ from benchmarks import run_all  # noqa: E402
 from benchmarks import thermal_wear_stress  # noqa: E402
 from benchmarks import vascular_skin_flex  # noqa: E402
 from humanoid_robotics.anthro_specs import FORBIDDEN_HOST_PATH_RE  # noqa: E402
+from humanoid_robotics.settlement_intake import (  # noqa: E402
+    CONTRIBUTION_SCHEMA,
+    RAW_SAVE_TOP_KEYS,
+    audit_settlement_run,
+    validate_contribution_doc,
+)
 from humanoid_robotics.strict_json import load_strict  # noqa: E402
 
 try:
@@ -167,6 +172,219 @@ class BenchmarkStdlibTests(unittest.TestCase):
             BENCHMARK_IDS,
         )
         self.assertEqual(bench_common.FRAME_SKIP, 5)
+
+    def test_selection_list_parsing_and_fail_closed_export_cli(self) -> None:
+        self.assertEqual(
+            run_all.parse_selection_list("all", bench_common.EXPECTED_COVERINGS, "coverings"),
+            bench_common.EXPECTED_COVERINGS,
+        )
+        self.assertEqual(
+            run_all.parse_selection_list(
+                "none, bioprinted_skin, none",
+                bench_common.EXPECTED_COVERINGS,
+                "coverings",
+            ),
+            ("none", "bioprinted_skin"),
+        )
+        for bad_sel in ("", " , ", "none,titanium_armor", "unknown"):
+            with self.assertRaises(ValueError):
+                run_all.parse_selection_list(bad_sel, bench_common.EXPECTED_COVERINGS, "coverings")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "contrib.json"
+            valid_sha = "a" * 40
+            # Missing --sim-sha (and no --discover-sim-sha) fails closed exit 2 before MuJoCo.
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_missing = run_all.main(
+                    ["--steps", "5", "--export-contribution", str(out_path)]
+                )
+            self.assertEqual(rc_missing, 2)
+            self.assertFalse(out_path.exists())
+
+            # Zero SHA fails closed exit 2.
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_zero = run_all.main(
+                    [
+                        "--steps",
+                        "5",
+                        "--sim-sha",
+                        "0" * 40,
+                        "--repo-sha",
+                        valid_sha,
+                        "--export-contribution",
+                        str(out_path),
+                    ]
+                )
+            self.assertEqual(rc_zero, 2)
+            self.assertFalse(out_path.exists())
+
+            # Reserved contribution_id fails closed exit 2.
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_reserved = run_all.main(
+                    [
+                        "--steps",
+                        "5",
+                        "--sim-sha",
+                        valid_sha,
+                        "--repo-sha",
+                        valid_sha,
+                        "--contribution-id",
+                        "schema.v1",
+                        "--export-contribution",
+                        str(out_path),
+                    ]
+                )
+            self.assertEqual(rc_reserved, 2)
+            self.assertFalse(out_path.exists())
+
+            # Invalid --coverings fails closed exit 2.
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_bad_cov = run_all.main(["--coverings", "none,bad_shell", "--steps", "5"])
+            self.assertEqual(rc_bad_cov, 2)
+
+            # Non-repo subdirectory inside a git repo must fail closed (no parent walk-up).
+            with self.assertRaises(ValueError):
+                run_all.resolve_git_head_sha(REPO_ROOT / "docs", "sim_sha")
+
+            # --discover-sim-sha when sibling living-settlement-sim is absent fails closed exit 2.
+            isolated_repo = Path(tmp) / "isolated_repo"
+            isolated_repo.mkdir()
+            orig_root = run_all.REPO_ROOT
+            try:
+                run_all.REPO_ROOT = isolated_repo
+                with contextlib.redirect_stderr(io.StringIO()):
+                    rc_no_sibling = run_all.main(
+                        [
+                            "--steps",
+                            "5",
+                            "--discover-sim-sha",
+                            "--repo-sha",
+                            valid_sha,
+                            "--export-contribution",
+                            str(out_path),
+                        ]
+                    )
+                self.assertEqual(rc_no_sibling, 2)
+                self.assertFalse(out_path.exists())
+            finally:
+                run_all.REPO_ROOT = orig_root
+
+            # --export-contribution pointing to an existing directory fails closed exit 2 before MuJoCo.
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc_dir = run_all.main(
+                    [
+                        "--steps",
+                        "5",
+                        "--sim-sha",
+                        valid_sha,
+                        "--repo-sha",
+                        valid_sha,
+                        "--export-contribution",
+                        tmp,
+                    ]
+                )
+            self.assertEqual(rc_dir, 2)
+
+            # Disallowed control chars (\r, \t) or host path in --notes fail closed exit 2.
+            for bad_note in ("line1\r\nline2", "tab\there", "origin /work" + "space/x"):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    rc_bad_note = run_all.main(
+                        [
+                            "--steps",
+                            "5",
+                            "--sim-sha",
+                            valid_sha,
+                            "--repo-sha",
+                            valid_sha,
+                            "--notes",
+                            bad_note,
+                            "--export-contribution",
+                            str(out_path),
+                        ]
+                    )
+                self.assertEqual(rc_bad_note, 2, f"bad note {bad_note!r} should fail")
+                self.assertFalse(out_path.exists())
+
+    def test_build_contribution_bundle_stdlib_single_and_matrix(self) -> None:
+        fake_suite = {
+            "schema": bench_common.SUITE_SCHEMA,
+            "seed": 42,
+            "covering": "none",
+            "archetype": "standard_anthro",
+            "gravity_g": 1.0,
+            "steps": 10,
+            "frame_skip": 5,
+            "physics_xml_sha256": "b" * 64,
+            "mujoco_version": "4.1.0",
+            "simulation_only": True,
+            "physical_operation_authorized": False,
+            "passed": True,
+            "benchmark_count": 1,
+            "benchmarks": {
+                "locomotion_benchmark": {
+                    "benchmark_id": "locomotion_benchmark",
+                    "covering": "none",
+                    "archetype": "standard_anthro",
+                    "gravity_g": 1.0,
+                    "steps": 10,
+                    "passed": True,
+                    "metrics": {"nan_free": True, "stride_mps": 0.45, "cost_of_transport": 0.5},
+                }
+            },
+        }
+        single_bundle = run_all.build_contribution_bundle(
+            fake_suite,
+            sim_sha="1" * 40,
+            repo_sha="2" * 40,
+            created_at="2026-12-07T00:00:00Z",
+        )
+        validate_contribution_doc(single_bundle)
+        self.assertEqual(single_bundle["schema"], CONTRIBUTION_SCHEMA)
+        self.assertEqual(single_bundle["direction"], "benchmark_run")
+        self.assertEqual(single_bundle["metrics"]["covering"], "none")
+        self.assertEqual(single_bundle["metrics"]["archetype"], "standard_anthro")
+        self.assertNotIn("benchmark_id", single_bundle["metrics"])
+
+        suite2 = json.loads(json.dumps(fake_suite))
+        suite2["covering"] = "printed_metal"
+        suite2["benchmarks"]["locomotion_benchmark"]["covering"] = "printed_metal"
+        fake_matrix = {
+            "schema": bench_common.MATRIX_SCHEMA,
+            "seed": 42,
+            "coverings": ["none", "printed_metal"],
+            "archetypes": ["standard_anthro"],
+            "gravity_g": 1.0,
+            "steps": 10,
+            "frame_skip": 5,
+            "physics_xml_sha256": "b" * 64,
+            "mujoco_version": "4.1.0",
+            "simulation_only": True,
+            "physical_operation_authorized": False,
+            "passed": True,
+            "suite_count": 2,
+            "benchmark_count": 2,
+            "suites": [fake_suite, suite2],
+        }
+        multi_bundle = run_all.build_contribution_bundle(
+            fake_matrix,
+            sim_sha="1" * 40,
+            repo_sha="2" * 40,
+            author_handle="ext-contributor-01",
+            author_mode="external_contributor",
+            notes="Line 1: covering trade sweep.\nLine 2: simulation only.",
+            created_at="2026-12-07T00:00:00Z",
+        )
+        validate_contribution_doc(multi_bundle)
+        self.assertEqual(multi_bundle["direction"], "covering_trade")
+        self.assertEqual(multi_bundle["author"]["mode"], "external_contributor")
+        self.assertIn("\n", multi_bundle["notes"])
+        self.assertNotIn("covering", multi_bundle["metrics"])
+        self.assertNotIn("benchmark_id", multi_bundle["metrics"])
+        self.assertEqual(multi_bundle["metrics"]["archetype"], "standard_anthro")
+        self.assertEqual(multi_bundle["metrics"]["run_count"], 2)
+        for blocked in RAW_SAVE_TOP_KEYS:
+            self.assertNotIn(blocked, multi_bundle)
+            self.assertNotIn(blocked, multi_bundle["metrics"])
 
 
 @unittest.skipUnless(HAS_MUJOCO, "mujoco not installed")
@@ -382,6 +600,49 @@ class BenchmarkMuJoCoTests(unittest.TestCase):
             loaded_single, _ = load_strict(out_single, "loc.json", _StrictError)
             self.assertEqual(loaded_single["schema"], bench_common.RESULT_SCHEMA)
             self.assertEqual(loaded_single["benchmark_id"], "locomotion_benchmark")
+
+    def test_cli_multi_covering_export_contribution_passes_settlement_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_contrib = Path(tmp) / "m13_contrib.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = run_all.main(
+                    [
+                        "--coverings",
+                        "none,bioprinted_skin",
+                        "--archetypes",
+                        "standard_anthro,compact_lab",
+                        "--seed",
+                        "42",
+                        "--steps",
+                        "15",
+                        "--sim-sha",
+                        "bbb4c88000000000000000000000000000000001",
+                        "--repo-sha",
+                        "a4055a2000000000000000000000000000000001",
+                        "--created-at",
+                        "2026-12-07T00:00:00Z",
+                        "--export-contribution",
+                        str(out_contrib),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_contrib.is_file())
+            audit = audit_settlement_run(out_contrib)
+            self.assertEqual(audit["status"], "verified")
+            self.assertEqual(audit["checked_count"], 1)
+            self.assertEqual(audit["contributions"][0]["direction"], "covering_trade")
+
+            bundle, _ = load_strict(out_contrib, "m13_contrib.json", _StrictError)
+            self.assertEqual(bundle["schema"], CONTRIBUTION_SCHEMA)
+            self.assertEqual(bundle["metrics"]["run_count"], 16)
+            self.assertNotIn("covering", bundle["metrics"])
+            self.assertNotIn("archetype", bundle["metrics"])
+            self.assertNotIn("benchmark_id", bundle["metrics"])
+            self.assertTrue(bundle["simulation_only"])
+            self.assertFalse(bundle["physical_operation_authorized"])
+            self.assertFalse(bundle["manufacturing_release"])
+            self.assertTrue(bundle["human_review_required"])
 
 
 if __name__ == "__main__":

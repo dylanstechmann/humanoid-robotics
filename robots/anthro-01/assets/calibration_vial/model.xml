@@ -1,0 +1,54 @@
+<mujoco model="calibration_vial">
+  <compiler angle="radian" meshdir="meshes" texturedir="textures" autolimits="true"/>
+
+  <default>
+    <default class="calibration_vial">
+      <default class="visual">
+        <geom group="2" type="mesh" contype="0" conaffinity="0" density="0" mass="0"/>
+      </default>
+      <default class="collision">
+        <geom group="3" type="mesh" contype="1" conaffinity="1" condim="6" friction="0.85 0.02 0.005" solref="0.004 1" solimp="0.95 0.99 0.001" margin="0" rgba="0.25 0.55 0.90 0.45"/>
+      </default>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="vial_body_basecolor" type="2d" file="vial_body_basecolor.png" colorspace="sRGB"/>
+    <texture name="vial_body_roughness" type="2d" file="vial_body_roughness.png" colorspace="linear"/>
+    <texture name="vial_body_normal" type="2d" file="vial_body_normal.png" colorspace="linear"/>
+    <material name="vial_body_mat" rgba="1 1 1 1" metallic="0.0" roughness="1.0">
+      <layer texture="vial_body_basecolor" role="rgb"/>
+      <layer texture="vial_body_roughness" role="roughness"/>
+      <layer texture="vial_body_normal" role="normal"/>
+    </material>
+    <texture name="vial_cap_basecolor" type="2d" file="vial_cap_basecolor.png" colorspace="sRGB"/>
+    <texture name="vial_cap_roughness" type="2d" file="vial_cap_roughness.png" colorspace="linear"/>
+    <texture name="vial_cap_normal" type="2d" file="vial_cap_normal.png" colorspace="linear"/>
+    <material name="vial_cap_mat" rgba="1 1 1 1" metallic="0.35" roughness="1.0">
+      <layer texture="vial_cap_basecolor" role="rgb"/>
+      <layer texture="vial_cap_roughness" role="roughness"/>
+      <layer texture="vial_cap_normal" role="normal"/>
+    </material>
+    <mesh name="vial_body_vis" file="vial_body_vis.obj" inertia="shell"/>
+    <mesh name="vial_cap_vis" file="vial_cap_vis.obj" inertia="shell"/>
+    <mesh name="vial_lower_col" file="vial_lower_col.obj" maxhullvert="64"/>
+    <mesh name="vial_upper_col" file="vial_upper_col.obj" maxhullvert="64"/>
+    <mesh name="vial_cap_col" file="vial_cap_col.obj" maxhullvert="64"/>
+  </asset>
+
+  <worldbody>
+    <body name="calibration_vial" childclass="calibration_vial" pos="0 0 0" quat="1 0 0 0">
+      <geom name="vial_body_visual" class="visual" mesh="vial_body_vis" material="vial_body_mat"/>
+      <geom name="vial_cap_visual" class="visual" mesh="vial_cap_vis" material="vial_cap_mat"/>
+      <geom name="vial_lower_col" class="collision" mesh="vial_lower_col" mass="0.063820" rgba="0.20 0.75 0.35 0.50"/>
+      <geom name="vial_upper_col" class="collision" mesh="vial_upper_col" mass="0.123412" rgba="0.25 0.55 0.90 0.45"/>
+      <geom name="vial_cap_col" class="collision" mesh="vial_cap_col" mass="0.032768" rgba="0.90 0.80 0.15 0.55"/>
+      <site name="grasp_grip_site" group="4" type="cylinder" pos="0.000000 0.000000 0.066000" size="0.030000 0.028000" rgba="0.95 0.25 0.25 0.35"/>
+      <site name="cap_top_site" group="4" type="cylinder" pos="0.000000 0.000000 0.140000" size="0.024000 0.002000" rgba="0.15 0.80 0.85 0.30"/>
+    </body>
+  </worldbody>
+
+  <sensor>
+    <subtreecom name="calibration_vial_com" body="calibration_vial"/>
+  </sensor>
+</mujoco>

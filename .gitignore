@@ -7,4 +7,5 @@ build/
 *.egg-info/
 rl/runs/
 rl/checkpoints/
+MUJOCO_LOG.TXT
 

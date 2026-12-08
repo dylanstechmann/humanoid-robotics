@@ -15,16 +15,16 @@ from .reserve_margin import SHARED_BUS_PROFILE_ARTIFACT, audit_reserve_margin
 from .robot_operations import audit_robot_operations
 from .settlement_intake import audit_settlement_run
 from .storm_receipt import audit_storm_receipt
+from .strict_json import load_strict
+from .subsystem_evidence import audit_subsystem_evidence
 from .sweep import audit_sweep
 from .task import TaskContractError, audit_task
 from .variants import audit_variants
 
 
 def _read(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise TaskContractError(f"cannot read {path}: {error}") from error
+    document, _ = load_strict(path, str(path), TaskContractError)
+    return document
 
 
 def main(argv=None):
@@ -90,6 +90,12 @@ def main(argv=None):
     settlement_run.add_argument("target", type=Path)
     settlement_run.add_argument("--allow-empty-dir", action="store_true")
 
+    subsystem_evidence = commands.add_parser(
+        "audit-subsystem-evidence",
+        help="audit Stage 2 subsystem bench and protective-function evidence ledgers",
+    )
+    subsystem_evidence.add_argument("ledgers", type=Path, nargs="+")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "audit-task":
@@ -122,6 +128,8 @@ def main(argv=None):
             result = audit_anthro_specs(args.profile)
         elif args.command == "audit-settlement-run":
             result = audit_settlement_run(args.target, allow_empty_dir=args.allow_empty_dir)
+        elif args.command == "audit-subsystem-evidence":
+            result = audit_subsystem_evidence(args.ledgers)
         else:
             raise TaskContractError(f"unknown command: {args.command}")
     except TaskContractError as error:

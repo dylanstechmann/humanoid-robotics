@@ -1,0 +1,294 @@
+"""Shared MuJoCo Studio messages for Anthro-01 simulation and viewer plugins."""
+
+from __future__ import annotations
+
+import dataclasses
+
+from mujoco.studio import messages
+
+DEFAULT_POLICY_REL = "robots/anthro-01/policies/smoke_untrained.json"
+
+CLIP_NAMES: tuple[str, ...] = (
+    "stand_neutral",
+    "idle_breathing",
+    "walk",
+    "work_reach",
+)
+
+HAND_POSTURES: tuple[str, ...] = (
+    "open",
+    "power_grasp",
+    "pinch",
+    "point",
+)
+
+COVERING_MODES: tuple[str, ...] = (
+    "none",
+    "legacy_printed_shell",
+    "printed_polymer",
+    "printed_metal",
+    "bioprinted_skin",
+)
+
+HAIR_PIGMENTS: tuple[str, ...] = (
+    "obsidian_black",
+    "chestnut_brown",
+    "auburn_copper",
+    "golden_blonde",
+    "silver_platinum",
+)
+
+IRIS_PIGMENTS: tuple[str, ...] = (
+    "cyan_sensor",
+    "amber_hazel",
+    "emerald_green",
+    "sapphire_blue",
+    "warm_brown",
+)
+
+PLAY_MODES: tuple[str, ...] = (
+    "kinematic_play",
+    "kinematic_scrub",
+    "physics_tonic",
+    "physics_smoke_untrained",
+    "physics_policy",
+    "physics_workbench_qp",
+    "physics_pick_place_qp",
+)
+
+MUSCLE_GROUPS: tuple[str, ...] = (
+    "All",
+    "Hand",
+    "Arm",
+    "Trunk",
+    "Leg",
+)
+
+_HAND_MUSCLE_BASES: frozenset[str] = frozenset((
+    "ECRL",
+    "ECRB",
+    "ECU",
+    "FCR",
+    "FCU",
+    "PL",
+    "FDS5",
+    "FDS4",
+    "FDS3",
+    "FDS2",
+    "FDP5",
+    "FDP4",
+    "FDP3",
+    "FDP2",
+    "EDC5",
+    "EDC4",
+    "EDC3",
+    "EDC2",
+    "EDM",
+    "EIP",
+    "EPL",
+    "EPB",
+    "FPL",
+    "APL",
+    "OP",
+    "RI2",
+    "LU_RB2",
+    "UI_UB2",
+    "RI3",
+    "LU_RB3",
+    "UI_UB3",
+    "RI4",
+    "LU_RB4",
+    "UI_UB4",
+    "RI5",
+    "LU_RB5",
+    "UI_UB5",
+))
+
+_ARM_MUSCLE_BASES: frozenset[str] = frozenset((
+    "DELT1",
+    "DELT2",
+    "DELT3",
+    "SUPSP",
+    "INFSP",
+    "SUBSC",
+    "TMIN",
+    "TMAJ",
+    "PECM1",
+    "PECM2",
+    "PECM3",
+    "LAT1",
+    "LAT2",
+    "LAT3",
+    "CORB",
+    "TRIlong",
+    "TRIlat",
+    "TRImed",
+    "ANC",
+    "SUP",
+    "BIClong",
+    "BICshort",
+    "BRA",
+    "BRD",
+    "PT",
+    "PQ",
+))
+
+_LEG_MUSCLE_BASES: frozenset[str] = frozenset((
+    "addbrev",
+    "addlong",
+    "addmagDist",
+    "addmagIsch",
+    "addmagMid",
+    "addmagProx",
+    "bflh",
+    "bfsh",
+    "edl",
+    "ehl",
+    "fdl",
+    "fhl",
+    "gaslat",
+    "gasmed",
+    "glmax1",
+    "glmax2",
+    "glmax3",
+    "glmed1",
+    "glmed2",
+    "glmed3",
+    "glmin1",
+    "glmin2",
+    "glmin3",
+    "grac",
+    "iliacus",
+    "perbrev",
+    "perlong",
+    "piri",
+    "psoas",
+    "recfem",
+    "sart",
+    "semimem",
+    "semiten",
+    "soleus",
+    "tfl",
+    "tibant",
+    "tibpost",
+    "vasint",
+    "vaslat",
+    "vasmed",
+))
+
+_TRUNK_MUSCLE_PREFIXES: tuple[str, ...] = (
+    "Ps_",
+    "rect_abd",
+    "IL_",
+    "LTpT_",
+    "LTpL_",
+    "QL_",
+    "MF_",
+    "EO",
+    "IO",
+)
+
+
+def classify_muscle_group(actuator_name: str) -> str:
+    """Map an Anthro-01 actuator name into ``Hand``, ``Arm``, ``Trunk``, or ``Leg``."""
+    base = actuator_name
+    if base.endswith("_l") or base.endswith("_r"):
+        base = base[:-2]
+    if base in _HAND_MUSCLE_BASES:
+        return "Hand"
+    if base in _ARM_MUSCLE_BASES:
+        return "Arm"
+    if base in _LEG_MUSCLE_BASES:
+        return "Leg"
+    if actuator_name.startswith(_TRUNK_MUSCLE_PREFIXES):
+        return "Trunk"
+    return "Other"
+
+
+@dataclasses.dataclass(frozen=True)
+class PlaybackStateSnapshot(messages.Snapshot):
+    """Sim -> UI latest-wins snapshot of Anthro-01 playback, scene, and telemetry."""
+
+    clip: str = "stand_neutral"
+    phase: float = 0.0
+    hand_posture: str = "open"
+    covering: str = "none"
+    include_tote: bool = True
+    include_workbench: bool = False
+    include_prop: bool = False
+    pelvis_weld_stand: bool = False
+    dynamic_props: bool = False
+    hair_pigment: str = "obsidian_black"
+    iris_pigment: str = "cyan_sensor"
+    play_mode: str = "kinematic_play"
+    selected_policy: str = DEFAULT_POLICY_REL
+    policy_quality: str = "smoke_untrained"
+    available_policies: tuple[str, ...] = (DEFAULT_POLICY_REL,)
+    com_z: float = 0.0
+    r_foot_force_n: float = 0.0
+    l_foot_force_n: float = 0.0
+    peak_act: float = 0.0
+    sim_time: float = 0.0
+    qp_wrist_error_mm: float = 0.0
+    muscle_preview_rows: tuple[tuple[str, float, float], ...] = ()
+    pick_place_phase: str = ""
+    pick_place_grasp_retained: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class SetClipEvent(messages.Event):
+    """UI -> Sim: select a normative reference motion clip."""
+
+    clip: str = "stand_neutral"
+
+
+@dataclasses.dataclass(frozen=True)
+class SetPhaseEvent(messages.Event):
+    """UI -> Sim: scrub normalized clip phase in [0, 1)."""
+
+    phase: float = 0.0
+
+
+@dataclasses.dataclass(frozen=True)
+class SetHandPostureEvent(messages.Event):
+    """UI -> Sim: select hand posture preset."""
+
+    hand_posture: str = "open"
+
+
+@dataclasses.dataclass(frozen=True)
+class SetSceneOptionsEvent(messages.Event):
+    """UI -> Sim: update MjSpec scene options (covering, workbench, tote, prop, weld, dynamics)."""
+
+    covering: str = "none"
+    include_tote: bool = True
+    include_workbench: bool = False
+    include_prop: bool = False
+    pelvis_weld_stand: bool = False
+    dynamic_props: bool = False
+    hair_pigment: str = "obsidian_black"
+    iris_pigment: str = "cyan_sensor"
+
+
+@dataclasses.dataclass(frozen=True)
+class SetPlayModeEvent(messages.Event):
+    """UI -> Sim: switch between kinematic playback/scrub and physics/QP modes."""
+
+    play_mode: str = "kinematic_play"
+
+
+@dataclasses.dataclass(frozen=True)
+class SetPolicyEvent(messages.Event):
+    """UI -> Sim: select a repo-relative policy JSON from policies/ or rl/runs/."""
+
+    policy_path: str = DEFAULT_POLICY_REL
+
+
+@dataclasses.dataclass(frozen=True)
+class RefreshPoliciesEvent(messages.Event):
+    """UI -> Sim: rescan robots/anthro-01/policies/ and rl/runs/ for policy JSONs."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ResetPoseEvent(messages.Event):
+    """UI -> Sim: reset phase, simulation state, and pose."""

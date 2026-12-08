@@ -1,0 +1,683 @@
+"""Viewer-side Dear ImGui Studio plugin for Anthro-01 (hot-reloaded on save)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+_STUDIO_DIR = Path(__file__).resolve().parent
+if str(_STUDIO_DIR) not in sys.path:
+    sys.path.insert(0, str(_STUDIO_DIR))
+
+import messages as user_messages  # noqa: E402
+from mujoco.studio import messages  # noqa: E402
+from mujoco.studio import plugin  # noqa: E402
+from mujoco.studio.app import plugins as app_plugins  # noqa: E402
+from mujoco.studio.implot import implot  # noqa: E402
+
+imgui = app_plugins.imgui
+
+EDITABLE_FILES: tuple[str, ...] = (
+    "messages.py",
+    "sim_plugin.py",
+    "viewer_plugin.py",
+)
+
+
+def _short_path(path: Path) -> str:
+    repo_root = _STUDIO_DIR.parents[2]
+    if path.is_relative_to(repo_root):
+        return path.relative_to(repo_root).as_posix()
+    return path.name
+
+
+class AnthroViewerPlugin(plugin.ViewerPlugin):
+    """Dear ImGui & ImPlot panel for Anthro-01 clips, coverings, policies, and telemetry."""
+
+    clip_idx: int = 0
+    phase: float = 0.0
+    hand_idx: int = 0
+    covering_idx: int = 0
+    hair_idx: int = 0
+    iris_idx: int = 0
+    include_tote: bool = True
+    include_workbench: bool = False
+    include_prop: bool = False
+    pelvis_weld_stand: bool = False
+    dynamic_props: bool = False
+    play_mode_idx: int = 0
+    policy_idx: int = 0
+    muscle_group_idx: int = 0
+    muscle_search: str = ""
+    window_open: bool = True
+    max_trace_samples: int = 240
+    state: user_messages.PlaybackStateSnapshot = user_messages.PlaybackStateSnapshot()
+
+    _trace_x: list[float] | None = None
+    _trace_com_z: list[float] | None = None
+    _trace_r_force: list[float] | None = None
+    _trace_l_force: list[float] | None = None
+    _trace_mode: str = ""
+    _trace_sample_idx: int = 0
+
+    def _ensure_trace_buffers(self) -> tuple[list[float], list[float], list[float], list[float]]:
+        if (
+            self._trace_x is None
+            or self._trace_com_z is None
+            or self._trace_r_force is None
+            or self._trace_l_force is None
+        ):
+            self._trace_x = []
+            self._trace_com_z = []
+            self._trace_r_force = []
+            self._trace_l_force = []
+        return (
+            self._trace_x,
+            self._trace_com_z,
+            self._trace_r_force,
+            self._trace_l_force,
+        )
+
+    def _clear_traces(self) -> None:
+        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        xs.clear()
+        coms.clear()
+        rfs.clear()
+        lfs.clear()
+        self._trace_sample_idx = 0
+
+    def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
+        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        mode = snapshot.play_mode
+        is_physics = mode in (
+            "physics_tonic",
+            "physics_smoke_untrained",
+            "physics_policy",
+            "physics_workbench_qp",
+            "physics_pick_place_qp",
+        )
+        if mode != self._trace_mode:
+            self._clear_traces()
+            self._trace_mode = mode
+
+        if is_physics:
+            x_val = float(snapshot.sim_time)
+            if xs and x_val < xs[-1]:
+                self._clear_traces()
+            if xs and abs(x_val - xs[-1]) < 1e-9:
+                coms[-1] = float(snapshot.com_z)
+                rfs[-1] = float(snapshot.r_foot_force_n)
+                lfs[-1] = float(snapshot.l_foot_force_n)
+                return
+        else:
+            x_val = float(self._trace_sample_idx)
+            self._trace_sample_idx += 1
+
+        xs.append(x_val)
+        coms.append(float(snapshot.com_z))
+        rfs.append(float(snapshot.r_foot_force_n))
+        lfs.append(float(snapshot.l_foot_force_n))
+
+        limit = max(16, int(self.max_trace_samples))
+        if len(xs) > limit:
+            overflow = len(xs) - limit
+            del xs[:overflow]
+            del coms[:overflow]
+            del rfs[:overflow]
+            del lfs[:overflow]
+
+    @messages.handler
+    def on_state_snapshot(
+        self, snapshot: user_messages.PlaybackStateSnapshot
+    ) -> None:
+        self.state = snapshot
+        if snapshot.clip in user_messages.CLIP_NAMES:
+            self.clip_idx = user_messages.CLIP_NAMES.index(snapshot.clip)
+        if snapshot.hand_posture in user_messages.HAND_POSTURES:
+            self.hand_idx = user_messages.HAND_POSTURES.index(snapshot.hand_posture)
+        if snapshot.covering in user_messages.COVERING_MODES:
+            self.covering_idx = user_messages.COVERING_MODES.index(snapshot.covering)
+        hair_pigment = getattr(snapshot, "hair_pigment", "obsidian_black")
+        if hair_pigment in user_messages.HAIR_PIGMENTS:
+            self.hair_idx = user_messages.HAIR_PIGMENTS.index(hair_pigment)
+        iris_pigment = getattr(snapshot, "iris_pigment", "cyan_sensor")
+        if iris_pigment in user_messages.IRIS_PIGMENTS:
+            self.iris_idx = user_messages.IRIS_PIGMENTS.index(iris_pigment)
+        if snapshot.play_mode in user_messages.PLAY_MODES:
+            self.play_mode_idx = user_messages.PLAY_MODES.index(snapshot.play_mode)
+        self.include_tote = bool(snapshot.include_tote)
+        self.include_workbench = bool(getattr(snapshot, "include_workbench", False))
+        self.include_prop = bool(getattr(snapshot, "include_prop", False))
+        self.pelvis_weld_stand = bool(getattr(snapshot, "pelvis_weld_stand", False))
+        self.dynamic_props = bool(getattr(snapshot, "dynamic_props", False))
+        self.phase = float(snapshot.phase)
+
+        policies = getattr(
+            snapshot, "available_policies", (user_messages.DEFAULT_POLICY_REL,)
+        )
+        selected = getattr(
+            snapshot, "selected_policy", user_messages.DEFAULT_POLICY_REL
+        )
+        if selected in policies:
+            self.policy_idx = policies.index(selected)
+        else:
+            self.policy_idx = 0
+
+        self._append_trace_sample(snapshot)
+
+    @messages.handler
+    def on_build_gui(self, event: messages.BuildGuiEvent) -> None:
+        del event
+        self.build_gui()
+
+    def build_gui(self) -> None:
+        if not self.window_open:
+            return
+        expanded, self.window_open = imgui.Begin(
+            "Anthro-01 Studio###AnthroStudioWindow", self.window_open
+        )
+        try:
+            if not expanded:
+                return
+            self.build_header_gui()
+            imgui.Separator()
+            self.build_controls_gui()
+            imgui.Separator()
+            self.build_telemetry_gui()
+            imgui.Separator()
+            self.build_traces_gui()
+            imgui.Separator()
+            self.build_muscle_table_gui()
+        finally:
+            imgui.End()
+
+    def build_header_gui(self) -> None:
+        quality = str(getattr(self.state, "policy_quality", "smoke_untrained"))
+        if quality == "smoke_untrained":
+            imgui.TextUnformatted("Status: SIMULATION ONLY / smoke_untrained")
+        else:
+            imgui.TextUnformatted(f"Status: SIMULATION ONLY / {quality}")
+        imgui.SetItemTooltip(
+            "Digital concept verification only.\n"
+            "smoke_untrained policy is untrained\n"
+            "and not for physical operation."
+        )
+        imgui.TextUnformatted(f"Workspace: {_short_path(_STUDIO_DIR)}")
+        imgui.SetItemTooltip(
+            "Hot-reloaded files (workspace)\n"
+            + "\n".join(f"  {name}" for name in EDITABLE_FILES)
+        )
+
+    def build_controls_gui(self) -> None:
+        layout_flags = int(imgui.TableFlags.SizingStretchProp) | int(
+            imgui.TableFlags.NoPadOuterX
+        )
+        available_policies = list(
+            getattr(
+                self.state,
+                "available_policies",
+                (user_messages.DEFAULT_POLICY_REL,),
+            )
+        )
+        if not available_policies:
+            available_policies = [user_messages.DEFAULT_POLICY_REL]
+        if self.policy_idx >= len(available_policies):
+            self.policy_idx = 0
+
+        if imgui.BeginTable("##anthro_controls_table", 2, layout_flags):
+            try:
+                imgui.TableSetupColumn(
+                    "Label", int(imgui.TableColumnFlags.WidthFixed)
+                )
+                imgui.TableSetupColumn(
+                    "Control", int(imgui.TableColumnFlags.WidthStretch), 1.0
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Play Mode:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                mode_changed, new_mode_idx = imgui.Combo(
+                    "##play_mode",
+                    self.play_mode_idx,
+                    list(user_messages.PLAY_MODES),
+                )
+                if mode_changed:
+                    self.play_mode_idx = new_mode_idx
+                    self.viewer.send_to_sim(
+                        user_messages.SetPlayModeEvent(
+                            play_mode=user_messages.PLAY_MODES[new_mode_idx]
+                        )
+                    )
+                imgui.SetItemTooltip(
+                    "Select kinematic replay, physics policy,\n"
+                    "or FISTA QP workbench reach / pick-place.\n"
+                    "Enable Pelvis Weld Stand for QP modes."
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Policy:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                pol_changed, new_pol_idx = imgui.Combo(
+                    "##policy_selector",
+                    self.policy_idx,
+                    available_policies,
+                )
+                if pol_changed and 0 <= new_pol_idx < len(available_policies):
+                    self.policy_idx = new_pol_idx
+                    self.viewer.send_to_sim(
+                        user_messages.SetPolicyEvent(
+                            policy_path=available_policies[new_pol_idx]
+                        )
+                    )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Clip:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                clip_changed, new_clip_idx = imgui.Combo(
+                    "##clip",
+                    self.clip_idx,
+                    list(user_messages.CLIP_NAMES),
+                )
+                if clip_changed:
+                    self.clip_idx = new_clip_idx
+                    self.viewer.send_to_sim(
+                        user_messages.SetClipEvent(
+                            clip=user_messages.CLIP_NAMES[new_clip_idx]
+                        )
+                    )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Phase:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                phase_changed, new_phase = imgui.SliderFloat(
+                    "##phase", self.phase, 0.0, 0.999, "%.3f"
+                )
+                if phase_changed:
+                    self.phase = float(new_phase)
+                    scrub_idx = user_messages.PLAY_MODES.index("kinematic_scrub")
+                    if self.play_mode_idx != scrub_idx:
+                        self.play_mode_idx = scrub_idx
+                        self.viewer.send_to_sim(
+                            user_messages.SetPlayModeEvent(
+                                play_mode="kinematic_scrub"
+                            )
+                        )
+                    self.viewer.send_to_sim(
+                        user_messages.SetPhaseEvent(phase=self.phase)
+                    )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Hand Posture:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                hand_changed, new_hand_idx = imgui.Combo(
+                    "##hand_posture",
+                    self.hand_idx,
+                    list(user_messages.HAND_POSTURES),
+                )
+                if hand_changed:
+                    self.hand_idx = new_hand_idx
+                    self.viewer.send_to_sim(
+                        user_messages.SetHandPostureEvent(
+                            hand_posture=user_messages.HAND_POSTURES[new_hand_idx]
+                        )
+                    )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Covering:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                cov_changed, new_cov_idx = imgui.Combo(
+                    "##covering",
+                    self.covering_idx,
+                    list(user_messages.COVERING_MODES),
+                )
+
+                hair_changed = False
+                new_hair_idx = self.hair_idx
+                iris_changed = False
+                new_iris_idx = self.iris_idx
+                active_covering = user_messages.COVERING_MODES[new_cov_idx]
+                if active_covering == "bioprinted_skin":
+                    imgui.TableNextRow()
+                    imgui.TableNextColumn()
+                    imgui.AlignTextToFramePadding()
+                    imgui.TextUnformatted("Hair Pigment:")
+                    imgui.TableNextColumn()
+                    imgui.SetNextItemWidth(-1)
+                    hair_changed, new_hair_idx = imgui.Combo(
+                        "##hair_pigment",
+                        self.hair_idx,
+                        list(user_messages.HAIR_PIGMENTS),
+                    )
+
+                    imgui.TableNextRow()
+                    imgui.TableNextColumn()
+                    imgui.AlignTextToFramePadding()
+                    imgui.TextUnformatted("Iris Pigment:")
+                    imgui.TableNextColumn()
+                    imgui.SetNextItemWidth(-1)
+                    iris_changed, new_iris_idx = imgui.Combo(
+                        "##iris_pigment",
+                        self.iris_idx,
+                        list(user_messages.IRIS_PIGMENTS),
+                    )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Workbench Table:")
+                imgui.TableNextColumn()
+                wb_changed, new_wb = imgui.Checkbox(
+                    "##include_workbench", self.include_workbench
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Calibration Tote:")
+                imgui.TableNextColumn()
+                tote_changed, new_tote = imgui.Checkbox(
+                    "##include_tote", self.include_tote
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Calibration Vial:")
+                imgui.TableNextColumn()
+                prop_changed, new_prop = imgui.Checkbox(
+                    "##include_prop", self.include_prop
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Pelvis Weld Stand:")
+                imgui.TableNextColumn()
+                weld_changed, new_weld = imgui.Checkbox(
+                    "##pelvis_weld_stand", self.pelvis_weld_stand
+                )
+                imgui.SetItemTooltip(
+                    "Weld pelvis to standing height for\n"
+                    "upper-body / workbench QP inspection\n"
+                    "without balance collapse."
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Dynamic Props:")
+                imgui.TableNextColumn()
+                dyn_changed, new_dyn = imgui.Checkbox(
+                    "##dynamic_props", self.dynamic_props
+                )
+                imgui.SetItemTooltip(
+                    "Attach 6-DOF freejoints to Tote and\n"
+                    "Vial props while keeping Anthro-01\n"
+                    "policy OBS_DIM=1515 invariant."
+                )
+
+                if (
+                    cov_changed
+                    or hair_changed
+                    or iris_changed
+                    or wb_changed
+                    or tote_changed
+                    or prop_changed
+                    or weld_changed
+                    or dyn_changed
+                ):
+                    self.covering_idx = new_cov_idx
+                    self.hair_idx = new_hair_idx
+                    self.iris_idx = new_iris_idx
+                    self.include_workbench = bool(new_wb)
+                    self.include_tote = bool(new_tote)
+                    self.include_prop = bool(new_prop)
+                    self.pelvis_weld_stand = bool(new_weld)
+                    self.dynamic_props = bool(new_dyn)
+                    self.viewer.send_to_sim(
+                        user_messages.SetSceneOptionsEvent(
+                            covering=user_messages.COVERING_MODES[self.covering_idx],
+                            include_tote=self.include_tote,
+                            include_workbench=self.include_workbench,
+                            include_prop=self.include_prop,
+                            pelvis_weld_stand=self.pelvis_weld_stand,
+                            dynamic_props=self.dynamic_props,
+                            hair_pigment=user_messages.HAIR_PIGMENTS[self.hair_idx],
+                            iris_pigment=user_messages.IRIS_PIGMENTS[self.iris_idx],
+                        )
+                    )
+            finally:
+                imgui.EndTable()
+
+        if imgui.Button("Reset Pose###ResetPoseBtn"):
+            self._clear_traces()
+            self.viewer.send_to_sim(user_messages.ResetPoseEvent())
+        imgui.SetItemTooltip(
+            "Reset phase to 0.0 and\nrestore the initial clip pose."
+        )
+        imgui.SameLine()
+        if imgui.Button("Refresh Policies###RefreshPoliciesBtn"):
+            self.viewer.send_to_sim(user_messages.RefreshPoliciesEvent())
+        imgui.SetItemTooltip(
+            "Rescan robots/anthro-01/policies/\nand rl/runs/ for JSON policies."
+        )
+        imgui.SameLine()
+        if imgui.Button("Clear Traces###ClearTracesBtn"):
+            self._clear_traces()
+        imgui.SetItemTooltip("Clear live COM-Z and\nfoot-contact force plots.")
+
+    def build_telemetry_gui(self) -> None:
+        s = self.state
+        policy_quality = str(getattr(s, "policy_quality", "smoke_untrained"))
+        flags = (
+            int(imgui.TableFlags.BordersInnerH)
+            | int(imgui.TableFlags.RowBg)
+            | int(imgui.TableFlags.SizingStretchProp)
+        )
+        if imgui.BeginTable("##anthro_telemetry_table", 2, flags):
+            try:
+                imgui.TableSetupColumn(
+                    "Metric", int(imgui.TableColumnFlags.WidthStretch), 1.2
+                )
+                imgui.TableSetupColumn(
+                    "Value", int(imgui.TableColumnFlags.WidthStretch), 1.0
+                )
+                telemetry_rows = [
+                    ("COM Height (z)", f"{s.com_z:.4f} m"),
+                    ("Right Foot Force", f"{s.r_foot_force_n:.2f} N"),
+                    ("Left Foot Force", f"{s.l_foot_force_n:.2f} N"),
+                    ("Peak Muscle Act", f"{s.peak_act:.4f}"),
+                    ("Sim Time", f"{s.sim_time:.4f} s"),
+                    ("Policy Quality", policy_quality),
+                ]
+                if s.play_mode in ("physics_workbench_qp", "physics_pick_place_qp"):
+                    telemetry_rows.append(
+                        (
+                            "QP Wrist Error",
+                            f"{float(getattr(s, 'qp_wrist_error_mm', 0.0)):.2f} mm",
+                        )
+                    )
+                if s.play_mode == "physics_pick_place_qp":
+                    telemetry_rows.append(
+                        (
+                            "Pick/Place Phase",
+                            str(getattr(s, "pick_place_phase", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Grasp Retained",
+                            "yes"
+                            if bool(getattr(s, "pick_place_grasp_retained", False))
+                            else "no",
+                        )
+                    )
+                for label, val in telemetry_rows:
+                    imgui.TableNextRow()
+                    imgui.TableNextColumn()
+                    imgui.TextUnformatted(label)
+                    imgui.TableNextColumn()
+                    imgui.TextUnformatted(val)
+            finally:
+                imgui.EndTable()
+
+    def build_traces_gui(self) -> None:
+        if not imgui.CollapsingHeader(
+            "Live Telemetry Traces###AnthroTracesHeader",
+            int(imgui.TreeNodeFlags.DefaultOpen),
+        ):
+            return
+        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        is_physics = self.state.play_mode in (
+            "physics_tonic",
+            "physics_smoke_untrained",
+            "physics_policy",
+            "physics_workbench_qp",
+            "physics_pick_place_qp",
+        )
+        x_label = "Sim Time (s)" if is_physics else "Sample"
+        axis_flags = int(implot.AxisFlags.AutoFit)
+
+        if implot.BeginPlot(
+            "COM Height (z)##AnthroComZPlot", imgui.Vec2(-1.0, 110.0)
+        ):
+            try:
+                implot.SetupAxes(x_label, "m", axis_flags, axis_flags)
+                if xs:
+                    implot.PlotLine("COM z", xs, coms)
+            finally:
+                implot.EndPlot()
+
+        if implot.BeginPlot(
+            "Foot Contact Forces##AnthroFootForcePlot", imgui.Vec2(-1.0, 110.0)
+        ):
+            try:
+                implot.SetupAxes(x_label, "N", axis_flags, axis_flags)
+                if xs:
+                    implot.PlotLine("R foot (N)", xs, rfs)
+                    implot.PlotLine("L foot (N)", xs, lfs)
+            finally:
+                implot.EndPlot()
+
+    def _filtered_muscle_rows(self) -> list[tuple[str, float, float]]:
+        rows = self.state.muscle_preview_rows
+        groups = getattr(user_messages, "MUSCLE_GROUPS", ("All", "Hand", "Arm", "Trunk", "Leg"))
+        if self.muscle_group_idx < 0 or self.muscle_group_idx >= len(groups):
+            self.muscle_group_idx = 0
+        group_name = groups[self.muscle_group_idx]
+        query = str(self.muscle_search).strip().lower()
+        classifier = getattr(user_messages, "classify_muscle_group", None)
+
+        filtered: list[tuple[str, float, float]] = []
+        for row in rows:
+            name = row[0]
+            if group_name != "All" and classifier is not None:
+                if classifier(name) != group_name:
+                    continue
+            if query and query not in name.lower():
+                continue
+            filtered.append(row)
+        return filtered
+
+    def build_muscle_table_gui(self) -> None:
+        total_rows = self.state.muscle_preview_rows
+        groups = list(
+            getattr(user_messages, "MUSCLE_GROUPS", ("All", "Hand", "Arm", "Trunk", "Leg"))
+        )
+        filter_flags = int(imgui.TableFlags.SizingStretchProp) | int(
+            imgui.TableFlags.NoPadOuterX
+        )
+        if imgui.BeginTable("##anthro_muscle_filter_bar", 2, filter_flags):
+            try:
+                imgui.TableSetupColumn(
+                    "FilterLabel", int(imgui.TableColumnFlags.WidthFixed)
+                )
+                imgui.TableSetupColumn(
+                    "FilterControl", int(imgui.TableColumnFlags.WidthStretch), 1.0
+                )
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Muscle Group:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                grp_changed, new_grp_idx = imgui.Combo(
+                    "##muscle_group_filter", self.muscle_group_idx, groups
+                )
+                if grp_changed and 0 <= new_grp_idx < len(groups):
+                    self.muscle_group_idx = new_grp_idx
+
+                imgui.TableNextRow()
+                imgui.TableNextColumn()
+                imgui.AlignTextToFramePadding()
+                imgui.TextUnformatted("Search:")
+                imgui.TableNextColumn()
+                imgui.SetNextItemWidth(-1)
+                srch_changed, new_srch = imgui.InputText(
+                    "##muscle_search", str(self.muscle_search)
+                )
+                if srch_changed:
+                    self.muscle_search = str(new_srch)
+            finally:
+                imgui.EndTable()
+
+        rows = self._filtered_muscle_rows()
+        imgui.TextUnformatted(f"Actuators ({len(rows)} / {len(total_rows)})")
+        table_flags = (
+            int(imgui.TableFlags.Borders)
+            | int(imgui.TableFlags.RowBg)
+            | int(imgui.TableFlags.ScrollY)
+            | int(imgui.TableFlags.SizingStretchProp)
+        )
+        if imgui.BeginTable(
+            "ActuatorsTable###AnthroActuatorsTable",
+            3,
+            table_flags,
+            imgui.Vec2(0.0, 180.0),
+        ):
+            try:
+                imgui.TableSetupScrollFreeze(0, 1)
+                imgui.TableSetupColumn(
+                    "Actuator", int(imgui.TableColumnFlags.WidthStretch), 1.8
+                )
+                imgui.TableSetupColumn(
+                    "Act", int(imgui.TableColumnFlags.WidthStretch), 0.8
+                )
+                imgui.TableSetupColumn(
+                    "Length (m)", int(imgui.TableColumnFlags.WidthStretch), 0.9
+                )
+                imgui.TableHeadersRow()
+
+                clipper = imgui.ListClipper()
+                clipper.Begin(len(rows))
+                while clipper.Step():
+                    for idx in range(clipper.DisplayStart, clipper.DisplayEnd):
+                        name, act_val, length_val = rows[idx]
+                        imgui.TableNextRow()
+                        imgui.TableNextColumn()
+                        imgui.TextUnformatted(f"{name}")
+                        imgui.TableNextColumn()
+                        imgui.TextUnformatted(f"{act_val:.4f}")
+                        imgui.TableNextColumn()
+                        imgui.TextUnformatted(f"{length_val:.4f}")
+            finally:
+                imgui.EndTable()

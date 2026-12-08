@@ -32,10 +32,15 @@ The robot profile maps anatomical structures onto conceptual engineering materia
 | `tendons` | `UHMWPE cable` | `424` spatial tendon routing paths |
 | `joints` | `PEEK/ceramic bearing` | `123` anatomical joints and `51` polynomial couplings |
 
-## M8/M9 covering specs and fleet archetypes
+## M8/M9 covering specs, visual composition, and workbench assets
 
 - **Covering specifications (`robots/anthro-01/coverings.json`, schema `humanoid-robotics/covering-specs/1`)**: Defines five simulation covering modes (`none` default, `legacy_printed_shell`, `printed_polymer`, `printed_metal`, and `bioprinted_skin`) with specialization multipliers, added mass, thermal dissipation, and flex stiffness ratios. Conformal shells stop at the wrist cuff (`ulna_r`/`ulna_l`) so bilateral 5-finger articulated hands remain unobscured (`hands_unobscured: true` across all coverings).
 - **Vascularized `bioprinted_skin` interface**: Documents 10 arterial and 10 venous vessels strictly inside the dermal envelope, bounded `skin_metrics_bounds` (`vascular_perfusion_pct: [50, 100]`, `cell_viability_pct: [60, 100]`, `hair_follicle_density_per_cm2: [40, 180]`), Anagen hair pigment options (`obsidian_black` default), and iris pigment options (`cyan_sensor` default, crediting `reversible-iris-color-change`).
+- **Non-mutating visual `MjSpec` scene composer (`tools/anthro/compose_anthro_scene.py`)**: Composes all five covering modes (strictly non-colliding `group="2"`, `contype="0"`, `conaffinity="0"`, `mass="0"` so canonical physics, mass, tendons, and contacts remain unchanged), clamps upstream `myoarm` tendon alpha (`41.0` -> `<= 1.0`) in-memory, adds a grounded `stand_neutral` `<keyframe>`, and attaches optional workbench/prop/tote scenes without modifying canonical `robots/anthro-01/model/*`.
+- **Calibrated Blender-built workbench & manipulation assets (`robots/anthro-01/assets/`)**:
+  - `calibration_tote/` (built by `tools/anthro/build_anthro_workbench_asset.py`): `0.40 x 0.30 x 0.18 m`, `1.20 kg` inert lab tote with 11 convex wall/base hulls and semantic affordance sites (`group="4"`).
+  - `workbench_table/` (built by `tools/anthro/build_workbench_and_prop_assets.py`): `0.56 x 0.90 x 0.80 m` (`0.800 m` waist-height tabletop), `24.0 kg` calibrated manipulation workbench with 12 convex collision hulls, baked PBR textures, and `tabletop_surface_site`, `tote_zone_site`, `prop_zone_site` (`group="4"`).
+  - `calibration_vial/` (built by `tools/anthro/build_workbench_and_prop_assets.py`): `0.06 x 0.06 x 0.14 m`, `0.22 kg` inert cylindrical grasp prop with 3 coaxial convex hulls, `condim="6"`, baked PBR textures, and `grasp_grip_site`, `cap_top_site` (`group="4"`).
 - **Fleet archetypes (`robots/anthro-01/archetypes.json`, schema `humanoid-robotics/fleet-archetypes/1`)**: Defines three starter configurations (`standard_anthro`, `compact_lab`, and `heavy_utility`) with starter parts, payload classes, speed multipliers, heat factors, and dexterity cycle times.
 
 ## Reproducible benchmarks and spec validation

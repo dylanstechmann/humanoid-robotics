@@ -80,7 +80,7 @@ class FleetAuditTests(unittest.TestCase):
 
     def _make_document(self):
         vehicles = []
-        for index, (fixture_id, filename, fixes, skipped, duration, max_gap, gap_count) in enumerate(
+        for index, (fixture_id, _filename, fixes, skipped, duration, max_gap, gap_count) in enumerate(
                 FIXTURE_ROWS):
             vehicles.append({
                 "vehicle_id": VEHICLE_IDS[index],

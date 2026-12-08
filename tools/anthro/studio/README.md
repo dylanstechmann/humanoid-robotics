@@ -1,0 +1,79 @@
+# Anthro-01 MuJoCo Studio Workspace
+
+Interactive MuJoCo Studio Web + Dear ImGui + ImPlot inspection workspace for Anthro-01.
+
+**Safety & Policy Scope:** `SIMULATION ONLY / smoke_untrained`. Checked-in
+`robots/anthro-01/policies/smoke_untrained.json` is an untrained pipeline
+smoke-test policy (`quality: smoke_untrained`) and is not qualified for physical
+operation (`physical_operation_authorized: false`, `manufacturing_release: false`).
+
+## Architecture
+
+- `messages.py` -- Shared `@dataclass(frozen=True)` `PlaybackStateSnapshot` and
+  control events (`SetClipEvent`, `SetPhaseEvent`, `SetHandPostureEvent`,
+  `SetSceneOptionsEvent`, `SetPlayModeEvent`, `SetPolicyEvent`,
+  `RefreshPoliciesEvent`, `ResetPoseEvent`), the five covering modes
+  (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
+  `bioprinted_skin`), hair/iris pigment tables, `physics_workbench_qp` and
+  `physics_pick_place_qp` modes (with `pick_place_phase` and
+  `pick_place_grasp_retained` telemetry fields),
+  and the 416-muscle anatomical group classifier (`All`, `Hand`, `Arm`,
+  `Trunk`, `Leg`).
+- `sim_plugin.py` -- `AnthroSimPlugin` running on the simulation thread. Builds
+  the non-mutating visual `MjSpec` scene via `tools/anthro/compose_anthro_scene.py`
+  (supporting all five coverings from `robots/anthro-01/coverings.json` with
+  hands unobscured, optional `workbench_table`, handle-aligned
+  `calibration_tote`, `calibration_vial`, `Pelvis Weld Stand`, and
+  `Dynamic Props` with Anthro-01 DOF slicing keeping `OBS_DIM=1515` invariant),
+  handles kinematic clip playback/scrubbing via `rl/reference_gait.py`
+  (`StepEvent` at `Priority.USER` consumes stepping in kinematic modes and
+  honors `StepControl.set_paused(...)` + `SimHistory`), runs tonic or compiled
+  JSON policies (`robots/anthro-01/policies/*.json` and `rl/runs/**/*.json`,
+  exposed as repo-relative POSIX labels with zero host path leaks), and drives
+  live 71-DOF FISTA Hill-muscle QP workbench tracking via
+  `tools/anthro/workbench_reach_qp.py` in `physics_workbench_qp` mode as well
+  as the 7-phase dynamic pick-and-place stepper (`WorkbenchPickPlaceStepper`)
+  in opt-in `physics_pick_place_qp` mode.
+- `viewer_plugin.py` -- `AnthroViewerPlugin` running on the viewer thread.
+  Renders the Dear ImGui control panel using the Tables API, `ListClipper`
+  with muscle-group (`All`, `Hand`, `Arm`, `Trunk`, `Leg`) and substring search
+  filtering for the 416-actuator telemetry view, policy selector
+  (`SetPolicyEvent` / `RefreshPoliciesEvent`), covering/pigment/workbench/weld/
+  dynamic-prop scene controls, QP wrist error and pick-and-place phase /
+  grasp-retention telemetry, and live ImPlot
+  telemetry traces for COM-Z height (`m`) and bilateral foot contact forces
+  (`N`), decoupled from physics execution.
+
+## Launch
+
+Run `studiod.py` from `<repo_root>` with a Python environment providing
+`mujoco==4.1.0`:
+
+```sh
+uv run --no-project --with mujoco==4.1.0 --with numpy \
+  python3 <skill_dir>/mujoco-studio-sidecar/scripts/studiod.py \
+  --workspace_dir=tools/anthro/studio
+```
+
+Open `[MuJoCo Studio](sidecar://robotics/mujoco_studio/)` in the IDE sidecar
+pane (or `http://127.0.0.1:<http_port>` locally) once ready.
+
+## Headless Verification
+
+```sh
+# Repo-local Studio plugin, ImGui/ImPlot build_gui(), and offscreen RGB+depth smoke tests
+ANTHRO_REQUIRE_RENDER=1 MUJOCO_GL=osmesa \
+  uv run --no-project --with mujoco==4.1.0 --with numpy \
+  python3 -B -m unittest tests.test_anthro_studio_and_render -v
+
+# Optional sidecar daemon headless step check
+uv run --no-project --with mujoco==4.1.0 --with numpy \
+  python3 <skill_dir>/mujoco-studio-sidecar/scripts/studiod.py \
+  --workspace_dir=tools/anthro/studio \
+  --headless_test_steps=3 \
+  --session_file=<runtime_dir>/session.json \
+  --runtime_dir=<runtime_dir>
+```
+
+Check `<runtime_dir>/status.json` for `"ok": true` across `scene`, `messages`,
+`sim_plugin`, and `viewer_plugin`.

@@ -52,7 +52,12 @@ try:
     from gymnasium.utils.env_checker import check_env  # type: ignore[import-not-found]
     import mujoco  # type: ignore[import-not-found]
     import numpy as np  # type: ignore[import-not-found]
-    from rl.anthro_env import AnthroEnv
+    from rl.anthro_env import (
+        AnthroEnv,
+        DEFAULT_IMITATION_GROUP_WEIGHTS,
+        UNIFORM_IMITATION_GROUP_WEIGHTS,
+        parse_imitation_weights_spec,
+    )
 
     HAS_RL_DEPS = True
 except ImportError:
@@ -61,6 +66,9 @@ except ImportError:
     mujoco = None
     np = None
     AnthroEnv = None
+    DEFAULT_IMITATION_GROUP_WEIGHTS = {}
+    UNIFORM_IMITATION_GROUP_WEIGHTS = {}
+    parse_imitation_weights_spec = None
     HAS_RL_DEPS = False
 
 ANTHRO_DIR = REPO_ROOT / "robots" / "anthro-01"
@@ -314,12 +322,15 @@ class AnthroRLStdlibTests(unittest.TestCase):
 
         train_script_flags = _extract_argparse_flags(REPO_ROOT / "rl" / "train_ppo.py")
         export_script_flags = _extract_argparse_flags(REPO_ROOT / "rl" / "export_policy.py")
+        eval_script_flags = _extract_argparse_flags(REPO_ROOT / "rl" / "batch_rollout.py")
 
         ps_train_flags = set(re.findall(r'\$TrainPayload\.Add\("(--[a-z0-9-]+)"\)', ps1_text))
         ps_export_flags = set(re.findall(r'\$ExportPayload\.Add\("(--[a-z0-9-]+)"\)', ps1_text))
+        ps_eval_flags = set(re.findall(r'\$EvalPayload\.Add\("(--[a-z0-9-]+)"\)', ps1_text))
 
-        self.assertGreaterEqual(len(ps_train_flags), 8)
+        self.assertGreaterEqual(len(ps_train_flags), 12)
         self.assertGreaterEqual(len(ps_export_flags), 6)
+        self.assertGreaterEqual(len(ps_eval_flags), 7)
         self.assertEqual(
             ps_train_flags - train_script_flags,
             set(),
@@ -330,6 +341,21 @@ class AnthroRLStdlibTests(unittest.TestCase):
             set(),
             f"Unknown rl/export_policy.py flags in train_rtx3080.ps1: {ps_export_flags - export_script_flags}",
         )
+        self.assertEqual(
+            ps_eval_flags - eval_script_flags,
+            set(),
+            f"Unknown rl/batch_rollout.py flags in train_rtx3080.ps1: {ps_eval_flags - eval_script_flags}",
+        )
+        for expected_flag in (
+            "--learning-rate",
+            "--frame-skip",
+            "--max-episode-steps",
+            "--imitation-weights",
+            "--resume-model",
+            "--resume-vecnorm",
+        ):
+            self.assertIn(expected_flag, ps_train_flags)
+            self.assertIn(expected_flag, train_script_flags)
 
         # Required parameters, safety framing, quality guard, and PS 5.1 safety rules.
         for token in (
@@ -343,6 +369,13 @@ class AnthroRLStdlibTests(unittest.TestCase):
             "[string]$RunDir",
             "[string]$ExportOut",
             "[string]$Quality",
+            "[double]$LearningRate",
+            "[int]$FrameSkip",
+            "[int]$MaxEpisodeSteps",
+            "[string]$ImitationWeights",
+            "[string]$ResumeModel",
+            "[string]$ResumeVecNorm",
+            "[switch]$RunBatchEval",
             "[switch]$DryRun",
             "[switch]$SkipParityCheck",
             "trained_rtx3080",
@@ -354,9 +387,17 @@ class AnthroRLStdlibTests(unittest.TestCase):
             "Select-Object -First 1",
             "Running on CPU (-Device cpu).",
             "Load Policy JSON...",
+            "auto-short-run",
+            'Join-Path $EffectiveRunDir "smoke_${Task}.json"',
         ):
             self.assertIn(token, ps1_text, f"Missing expected token in train_rtx3080.ps1: {token}")
         self.assertNotIn("unsafe-best-match", ps1_text)
+
+        # Verify short-run (< 500000 steps) default ExportOut routes into $EffectiveRunDir.
+        self.assertRegex(
+            ps1_text,
+            r'if\s*\(\[string\]::IsNullOrWhiteSpace\(\$ExportOut\)\)\s*\{[^}]*if\s*\(\$TotalTimesteps\s+-ge\s+500000\)\s*\{[^}]*trained_\$\{Task\}\.json[^}]*\}\s*else\s*\{[^}]*Join-Path\s+\$EffectiveRunDir\s+"smoke_\$\{Task\}\.json"',
+        )
 
         # Verify $Seed rejects negative values (NumPy requires seed >= 0).
         self.assertRegex(
@@ -641,6 +682,85 @@ class AnthroRLMuJoCoEnvTests(unittest.TestCase):
                         break
             finally:
                 env.close()
+
+    def test_track_reference_gait_configurable_joint_group_imitation_weights(self) -> None:
+        self.assertEqual(
+            parse_imitation_weights_spec("default"), DEFAULT_IMITATION_GROUP_WEIGHTS
+        )
+        self.assertEqual(
+            parse_imitation_weights_spec("uniform"), UNIFORM_IMITATION_GROUP_WEIGHTS
+        )
+        custom = parse_imitation_weights_spec("legs=5.0,hands=0.0")
+        self.assertEqual(custom["legs"], 5.0)
+        self.assertEqual(custom["hands"], 0.0)
+        with self.assertRaises(ValueError):
+            parse_imitation_weights_spec("unknown_group=1.0")
+        with self.assertRaises(ValueError):
+            parse_imitation_weights_spec("legs=-1.0")
+        with self.assertRaises(ValueError):
+            parse_imitation_weights_spec("legs=0,trunk=0,arms=0,hands=0")
+
+        env_default = AnthroEnv(task="track_reference_gait", reset_noise_scale=0.0)
+        env_uniform = AnthroEnv(
+            task="track_reference_gait",
+            reset_noise_scale=0.0,
+            imitation_group_weights=UNIFORM_IMITATION_GROUP_WEIGHTS,
+        )
+        try:
+            # Verify anatomical partition covers all 122 internal DOFs exactly.
+            self.assertEqual(len(env_default.joint_group_indices["legs"]), 28)
+            self.assertEqual(len(env_default.joint_group_indices["trunk"]), 18)
+            self.assertEqual(len(env_default.joint_group_indices["arms"]), 32)
+            self.assertEqual(len(env_default.joint_group_indices["hands"]), 44)
+            self.assertEqual(
+                sum(len(v) for v in env_default.joint_group_indices.values()), 122
+            )
+            self.assertAlmostEqual(float(np.sum(env_default._imitation_weights)), 1.0, places=12)
+            self.assertEqual(env_default.observation_space.shape, (OBS_DIM,))
+            self.assertEqual(env_default.action_space.shape, (ACTION_DIM,))
+
+            env_default.reset(seed=42, options={"phase": 0.0})
+            env_uniform.reset(seed=42, options={"phase": 0.0})
+            target_qpos = env_default._reference_qpos(0.0)
+            action = np.full(ACTION_DIM, 0.05, dtype=np.float64)
+
+            # Perturb all 44 hand DOFs by +0.5 rad vs all 28 leg DOFs by +0.5 rad.
+            hand_qpos = target_qpos.copy()
+            for idx in env_default.joint_group_indices["hands"]:
+                hand_qpos[7 + idx] += 0.5
+            env_default.data.qpos[:] = hand_qpos
+            mujoco.mj_fwdPosition(env_default.model, env_default.data)
+            _, hand_terms_default = env_default._compute_reward(action, target_qpos)
+
+            env_uniform.data.qpos[:] = hand_qpos
+            mujoco.mj_fwdPosition(env_uniform.model, env_uniform.data)
+            _, hand_terms_uniform = env_uniform._compute_reward(action, target_qpos)
+
+            leg_qpos = target_qpos.copy()
+            for idx in env_default.joint_group_indices["legs"]:
+                leg_qpos[7 + idx] += 0.5
+            env_default.data.qpos[:] = leg_qpos
+            mujoco.mj_fwdPosition(env_default.model, env_default.data)
+            _, leg_terms_default = env_default._compute_reward(action, target_qpos)
+
+            # Under default weights, leg errors penalize imitation far more than hand errors,
+            # and hand errors hurt far less than under uniform weights.
+            self.assertGreater(
+                hand_terms_default["r_imitation"], leg_terms_default["r_imitation"]
+            )
+            self.assertGreater(
+                hand_terms_default["r_imitation"], hand_terms_uniform["r_imitation"]
+            )
+            # Uniform group weights match unweighted np.mean(err^2) exactly.
+            expected_uniform_mse = float(np.mean((hand_qpos[7:] - target_qpos[7:]) ** 2))
+            self.assertAlmostEqual(
+                hand_terms_uniform["imitation_weighted_mse"],
+                expected_uniform_mse,
+                places=12,
+            )
+        finally:
+            env_default.close()
+            env_uniform.close()
 
 
 if __name__ == "__main__":

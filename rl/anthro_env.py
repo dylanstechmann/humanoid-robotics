@@ -53,11 +53,146 @@ SUPPORTED_TASKS: tuple[str, ...] = ("stand_balance", "track_reference_gait")
 OBS_BOUND = 1e6
 COLLAPSE_PELVIS_Z = 0.45
 
+JOINT_GROUP_NAMES: tuple[str, ...] = ("legs", "trunk", "arms", "hands")
+DEFAULT_IMITATION_GROUP_WEIGHTS: dict[str, float] = {
+    "legs": 4.0,
+    "trunk": 2.0,
+    "arms": 1.0,
+    "hands": 0.1,
+}
+UNIFORM_IMITATION_GROUP_WEIGHTS: dict[str, float] = {
+    "legs": 1.0,
+    "trunk": 1.0,
+    "arms": 1.0,
+    "hands": 1.0,
+}
+
+_LEG_BODY_PREFIXES: tuple[str, ...] = (
+    "femur_",
+    "tibia_",
+    "talus_",
+    "calcn_",
+    "toes_",
+    "patella_",
+)
+_HAND_BODY_PREFIXES: tuple[str, ...] = (
+    "lunate_",
+    "firstmc_",
+    "proximal_thumb_",
+    "distal_thumb_",
+    "2proxph_",
+    "3proxph_",
+    "4proxph_",
+    "5proxph_",
+    "midph",
+    "distph",
+)
+_ARM_BODY_PREFIXES: tuple[str, ...] = (
+    "clavicle_",
+    "clavphant_",
+    "scapula_",
+    "scapphant_",
+    "humphant",
+    "humerus_",
+    "ulna_",
+    "radius_",
+)
+
+
+def classify_joint_group(joint_meta: dict[str, Any]) -> str:
+    """Map an internal Anthro-01 joint from ``rig-manifest.json`` to an anatomical group."""
+    body = str(joint_meta["body"])
+    if body.startswith(_LEG_BODY_PREFIXES):
+        return "legs"
+    if body.startswith("lumbar") or body == "Abdomen":
+        return "trunk"
+    if body.startswith(_HAND_BODY_PREFIXES):
+        return "hands"
+    if body.startswith(_ARM_BODY_PREFIXES):
+        return "arms"
+    raise ValueError(
+        f"Unclassified Anthro-01 joint body {body!r} for joint {joint_meta.get('name')!r}"
+    )
+
+
+def parse_imitation_weights_spec(spec: str) -> dict[str, float]:
+    """Parse ``default`` / ``uniform`` or ``group=val,...`` imitation group weights."""
+    cleaned = spec.strip().lower()
+    if cleaned in ("", "default", "locomotion"):
+        return dict(DEFAULT_IMITATION_GROUP_WEIGHTS)
+    if cleaned == "uniform":
+        return dict(UNIFORM_IMITATION_GROUP_WEIGHTS)
+    resolved = dict(DEFAULT_IMITATION_GROUP_WEIGHTS)
+    for item in cleaned.split(","):
+        part = item.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise ValueError(
+                f"Invalid imitation weight token {part!r}; expected group=value "
+                f"(valid groups: {', '.join(JOINT_GROUP_NAMES)})"
+            )
+        key, raw_val = part.split("=", 1)
+        key = key.strip()
+        if key not in JOINT_GROUP_NAMES:
+            raise ValueError(
+                f"Unknown imitation joint group {key!r}; expected one of: {', '.join(JOINT_GROUP_NAMES)}"
+            )
+        val = float(raw_val.strip())
+        if not math.isfinite(val) or val < 0.0:
+            raise ValueError(f"Imitation weight for {key!r} must be finite and >= 0, got {val!r}")
+        resolved[key] = val
+    if sum(resolved.values()) <= 0.0:
+        raise ValueError("At least one imitation group weight must be positive")
+    return resolved
+
+
+def build_imitation_weight_vector(
+    rig_manifest: dict[str, Any],
+    group_weights: dict[str, float] | None = None,
+) -> tuple[np.ndarray, dict[str, float], dict[str, list[int]]]:
+    """Build normalized per-DOF imitation MSE weights for ``qpos[7:129]``."""
+    resolved = dict(DEFAULT_IMITATION_GROUP_WEIGHTS)
+    if group_weights is not None:
+        for key, raw_val in group_weights.items():
+            if key not in JOINT_GROUP_NAMES:
+                raise ValueError(
+                    f"Unknown imitation joint group {key!r}; "
+                    f"expected one of: {', '.join(JOINT_GROUP_NAMES)}"
+                )
+            val = float(raw_val)
+            if not math.isfinite(val) or val < 0.0:
+                raise ValueError(
+                    f"Imitation weight for {key!r} must be finite and >= 0, got {val!r}"
+                )
+            resolved[key] = val
+
+    nq_internal = int(rig_manifest["model_summary"]["nq"]) - 7
+    raw_weights = np.zeros(nq_internal, dtype=np.float64)
+    group_indices: dict[str, list[int]] = {name: [] for name in JOINT_GROUP_NAMES}
+
+    for joint in rig_manifest["joints"]:
+        if joint["type"] == "free":
+            continue
+        idx = int(joint["qposadr"]) - 7
+        if idx < 0 or idx >= nq_internal:
+            raise ValueError(
+                f"Unexpected internal joint qposadr {joint['qposadr']} for {joint['name']!r}"
+            )
+        group = classify_joint_group(joint)
+        group_indices[group].append(idx)
+        raw_weights[idx] = resolved[group]
+
+    total = float(np.sum(raw_weights))
+    if not math.isfinite(total) or total <= 0.0:
+        raise ValueError("Imitation weight vector must have strictly positive total weight")
+    return raw_weights / total, resolved, group_indices
+
 
 class AnthroEnv(gym.Env):
     """Whole-body musculoskeletal Gymnasium environment for Anthro-01."""
 
-    metadata = {"render_modes": []}
+    metadata = {"render_modes": ["rgb_array"], "render_fps": 100}
 
     def __init__(
         self,
@@ -69,8 +204,13 @@ class AnthroEnv(gym.Env):
         effort_weight: float = 0.05,
         gait_period_s: float = 1.2,
         reset_noise_scale: float = 0.005,
+        imitation_group_weights: dict[str, float] | None = None,
         physics_xml_path: Path | str | None = None,
         rig_manifest_path: Path | str | None = None,
+        render_mode: str | None = None,
+        render_width: int = 640,
+        render_height: int = 480,
+        render_camera: str | int = -1,
     ) -> None:
         super().__init__()
         if task not in SUPPORTED_TASKS:
@@ -82,6 +222,13 @@ class AnthroEnv(gym.Env):
             raise ValueError("max_episode_steps must be >= 1")
         if gait_period_s <= 0.0:
             raise ValueError("gait_period_s must be positive")
+        if render_mode is not None and render_mode not in self.metadata["render_modes"]:
+            valid_modes = ", ".join(self.metadata["render_modes"])
+            raise ValueError(
+                f"Unsupported render_mode {render_mode!r}; expected None or one of: {valid_modes}"
+            )
+        if render_width < 1 or render_height < 1:
+            raise ValueError("render_width and render_height must be >= 1")
 
         self.task = task
         self.frame_skip = int(frame_skip)
@@ -90,6 +237,11 @@ class AnthroEnv(gym.Env):
         self.effort_weight = float(effort_weight)
         self.gait_period_s = float(gait_period_s)
         self.reset_noise_scale = float(reset_noise_scale)
+        self.render_mode = render_mode
+        self.render_width = int(render_width)
+        self.render_height = int(render_height)
+        self.render_camera = render_camera
+        self._renderer: mujoco.Renderer | None = None
         self.obs_layout = OBS_LAYOUT
 
         self.physics_xml_path = (
@@ -113,6 +265,13 @@ class AnthroEnv(gym.Env):
             for j in self.rig_manifest["joints"]
             if j["type"] != "free" and int(j["qposadr"]) not in self._driven_qpos_indices
         ]
+        (
+            self._imitation_weights,
+            self.imitation_group_weights,
+            self.joint_group_indices,
+        ) = build_imitation_weight_vector(
+            self.rig_manifest, imitation_group_weights
+        )
 
         self.model = self._build_model()
         self.data = mujoco.MjData(self.model)
@@ -274,9 +433,12 @@ class AnthroEnv(gym.Env):
 
         if self.task == "track_reference_gait":
             joint_err = self.data.qpos[7:] - target_qpos[7:]
-            mean_sq_err = float(np.mean(joint_err * joint_err))
-            r_imitation = math.exp(-10.0 * mean_sq_err)
+            weighted_sq_err = float(
+                np.dot(self._imitation_weights, joint_err * joint_err)
+            )
+            r_imitation = math.exp(-10.0 * weighted_sq_err)
         else:
+            weighted_sq_err = 0.0
             r_imitation = 0.0
 
         act_arr = np.asarray(self.data.act, dtype=np.float64)
@@ -297,6 +459,7 @@ class AnthroEnv(gym.Env):
             "r_upright": float(r_upright),
             "r_com_support": float(r_com_support),
             "r_imitation": float(r_imitation),
+            "imitation_weighted_mse": float(weighted_sq_err),
             "r_effort": float(r_effort),
             "effort_mean": float(effort_mean),
             "pelvis_z": float(pelvis_z),
@@ -384,6 +547,7 @@ class AnthroEnv(gym.Env):
                 "r_upright": 0.0,
                 "r_com_support": 0.0,
                 "r_imitation": 0.0,
+                "imitation_weighted_mse": 0.0,
                 "r_effort": 0.0,
                 "effort_mean": 0.0,
                 "pelvis_z": 0.0,
@@ -414,12 +578,34 @@ class AnthroEnv(gym.Env):
         }
         return obs, float(reward), terminated, truncated, info
 
+    def render(self) -> np.ndarray | None:
+        """Render the current simulation state as an RGB array when enabled."""
+        if self.render_mode is None:
+            return None
+        if self.render_mode != "rgb_array":
+            raise ValueError(f"Unsupported render_mode {self.render_mode!r}")
+        if self._renderer is None:
+            self._renderer = mujoco.Renderer(
+                self.model,
+                height=self.render_height,
+                width=self.render_width,
+            )
+        self._renderer.update_scene(self.data, camera=self.render_camera)
+        return self._renderer.render().copy()
+
+    def close(self) -> None:
+        """Release any lazily allocated offscreen MuJoCo renderer."""
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None
+        super().close()
+
 
 def main() -> int:
     """Quick CLI smoke run verifying environment reset and 10 steps."""
     for task_name in SUPPORTED_TASKS:
         env = AnthroEnv(task=task_name)
-        obs, info = env.reset(seed=42)
+        obs, _ = env.reset(seed=42)
         total_r = 0.0
         for _ in range(10):
             action = np.full(ACTION_DIM, 0.05, dtype=np.float32)
