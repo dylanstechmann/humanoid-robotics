@@ -17,13 +17,17 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
   `bioprinted_skin`), hair/iris pigment tables, one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
-  `pick_place_vial_to_tote`), `physics_workbench_qp`, `physics_pick_place_qp`,
-  and `physics_vial_to_tote_qp` modes (with `active_preset`,
-  `pick_place_phase`, `pick_place_grasp_retained`,
+  `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`),
+  `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
+  `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
+  `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
   `pick_place_wrist_local_slip_mm`, `pick_place_peak_wrist_local_slip_mm`,
   `pick_place_thumb_force_n`, `pick_place_index_force_n`,
-  `pick_place_max_shear_ratio`, `pick_place_reactive_squeeze_boost_n`, and
-  `pick_place_reactive_active` telemetry fields), and the 416-muscle
+  `pick_place_max_shear_ratio`, `pick_place_reactive_squeeze_boost_n`,
+  `pick_place_reactive_active`, `bimanual_phase`, `bimanual_grasp_retained`,
+  `bimanual_right_force_n`, `bimanual_left_force_n`, `bimanual_tote_lift_mm`,
+  `bimanual_tote_shift_mm`, `pelvis_tilt_deg`, `balance_upright`, and
+  `balance_bilateral_support` telemetry fields), and the 416-muscle
   anatomical group classifier (`All`, `Hand`, `Arm`, `Trunk`, `Leg`).
 - `sim_plugin.py` -- `AnthroSimPlugin` running on the simulation thread. Builds
   the non-mutating visual `MjSpec` scene via `tools/anthro/compose_anthro_scene.py`
@@ -32,27 +36,36 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `calibration_tote`, `calibration_vial`, `Pelvis Weld Stand`, and
   `Dynamic Props` with Anthro-01 DOF slicing keeping `OBS_DIM=1515` invariant),
   applies one-click workbench presets in a single scene reload (`ApplyPresetEvent`)
-  and clean `t = 0` pick-and-place restarts (`ReplayPickPlaceEvent`),
+  and clean `t = 0` restarts (`ReplayPickPlaceEvent`),
   handles kinematic clip playback/scrubbing via `rl/reference_gait.py`
   (`StepEvent` at `Priority.USER` consumes stepping in kinematic modes and
   honors `StepControl.set_paused(...)` + `SimHistory`), runs tonic or compiled
   JSON policies (`robots/anthro-01/policies/*.json` and `rl/runs/**/*.json`,
-  exposed as repo-relative POSIX labels with zero host path leaks), and drives
+  exposed as repo-relative POSIX labels with zero host path leaks), drives
   live 71-DOF FISTA Hill-muscle QP workbench tracking via
   `tools/anthro/workbench_reach_qp.py` in `physics_workbench_qp` mode as well
   as the 7-phase dynamic tabletop and vial-into-tote steppers
   (`WorkbenchPickPlaceStepper` / `WorkbenchPickPlaceStepper.for_vial_to_tote`)
-  in opt-in `physics_pick_place_qp` and `physics_vial_to_tote_qp` modes.
+  in opt-in `physics_pick_place_qp` and `physics_vial_to_tote_qp` modes,
+  drives dynamic bimanual `calibration_tote` handle lift-and-shift via
+  `tools/anthro/bimanual_tote_qp.py` (`BimanualToteStepper`) in
+  `physics_bimanual_tote_qp` mode, and drives floating-base unwelded
+  `pelvis_weld_stand=False` 416-muscle standing balance via
+  `tools/anthro/stand_balance_qp.py` (`UnweldedStandBalanceController`) in
+  `physics_stand_balance_qp` mode.
 - `viewer_plugin.py` -- `AnthroViewerPlugin` running on the viewer thread.
   Renders the Dear ImGui control panel using the Tables API, one-click
   Workbench Presets (`Kinematic Stand`, `Workbench Reach QP`,
-  `Tabletop Pick & Place`, `Vial-Into-Tote QP`) plus a `Replay Pick/Place`
+  `Tabletop Pick & Place`, `Vial-Into-Tote QP`, `Bimanual Tote Lift`,
+  `Unwelded Stand Balance`) plus a `Replay Pick/Place`
   trigger, `ListClipper` with muscle-group (`All`, `Hand`, `Arm`, `Trunk`,
   `Leg`) and substring search filtering for the 416-actuator telemetry view,
   policy selector (`SetPolicyEvent` / `RefreshPoliciesEvent`),
   covering/pigment/workbench/weld/dynamic-prop scene controls, QP wrist error,
   pick-and-place phase, grasp-retention, live/peak wrist-local slip, thumb and
-  index contact force, peak shear ratio, and reactive grasp status telemetry,
+  index contact force, peak shear ratio, reactive grasp status, bimanual
+  phase / bilateral force / tote lift / lateral shift telemetry, unwelded
+  pelvis tilt / upright / bilateral foot support telemetry,
   and live ImPlot telemetry traces for COM-Z height (`m`) and bilateral foot
   contact forces (`N`), decoupled from physics execution.
 

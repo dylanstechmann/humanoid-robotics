@@ -96,6 +96,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_workbench_qp",
             "physics_pick_place_qp",
             "physics_vial_to_tote_qp",
+            "physics_bimanual_tote_qp",
+            "physics_stand_balance_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
@@ -238,6 +240,16 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "Vial-Into-Tote QP###PresetVialToToteBtn",
                 "One-click dynamic vial-into-tote\ninsertion rollout over tote rim.",
             ),
+            (
+                "bimanual_tote_lift",
+                "Bimanual Tote Lift###PresetBimanualToteBtn",
+                "One-click bimanual 1.2 kg dynamic\ncalibration_tote handle lift & shift.",
+            ),
+            (
+                "unwelded_stand_balance",
+                "Unwelded Stand Balance###PresetUnweldedBalanceBtn",
+                "One-click floating-base unwelded\n416-muscle standing balance QP.",
+            ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
             try:
@@ -260,7 +272,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             self._clear_traces()
             self.viewer.send_to_sim(user_messages.ReplayPickPlaceEvent())
         imgui.SetItemTooltip(
-            "Reset to t = 0 and replay the active\npick-and-place mode from hover."
+            "Reset to t = 0 and replay the active\n"
+            "pick/place, bimanual tote, or balance mode."
         )
 
     def build_controls_gui(self) -> None:
@@ -308,8 +321,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     )
                 imgui.SetItemTooltip(
                     "Select kinematic replay, physics policy,\n"
-                    "or FISTA QP workbench reach / pick-place.\n"
-                    "Enable Pelvis Weld Stand for QP modes."
+                    "FISTA QP manipulation (Pelvis Weld on),\n"
+                    "or unwelded 416-muscle stand balance."
                 )
 
                 imgui.TableNextRow()
@@ -567,6 +580,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_workbench_qp",
                     "physics_pick_place_qp",
                     "physics_vial_to_tote_qp",
+                    "physics_bimanual_tote_qp",
                 ):
                     telemetry_rows.append(
                         (
@@ -649,6 +663,74 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     else:
                         reactive_label = "-"
                     telemetry_rows.append(("Reactive Grasp", reactive_label))
+                if s.play_mode == "physics_bimanual_tote_qp":
+                    bm_r = getattr(s, "bimanual_right_force_n", None)
+                    bm_l = getattr(s, "bimanual_left_force_n", None)
+                    bm_lift = getattr(s, "bimanual_tote_lift_mm", None)
+                    bm_shift = getattr(s, "bimanual_tote_shift_mm", None)
+                    telemetry_rows.append(
+                        (
+                            "Bimanual Phase",
+                            str(getattr(s, "bimanual_phase", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Bilateral Grasp",
+                            "yes"
+                            if bool(getattr(s, "bimanual_grasp_retained", False))
+                            else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Right Hand Force",
+                            f"{float(bm_r):.2f} N" if bm_r is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Left Hand Force",
+                            f"{float(bm_l):.2f} N" if bm_l is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tote Lift",
+                            f"{float(bm_lift):.2f} mm" if bm_lift is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tote Shift X",
+                            f"{float(bm_shift):.2f} mm"
+                            if bm_shift is not None
+                            else "-",
+                        )
+                    )
+                if s.play_mode == "physics_stand_balance_qp":
+                    telemetry_rows.append(
+                        (
+                            "Pelvis Tilt",
+                            f"{float(getattr(s, 'pelvis_tilt_deg', 0.0)):.2f} deg",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Balance Upright",
+                            "yes"
+                            if bool(getattr(s, "balance_upright", False))
+                            else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Bilateral Support",
+                            "yes"
+                            if bool(getattr(s, "balance_bilateral_support", False))
+                            else "no",
+                        )
+                    )
                 for label, val in telemetry_rows:
                     imgui.TableNextRow()
                     imgui.TableNextColumn()
@@ -672,6 +754,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_workbench_qp",
             "physics_pick_place_qp",
             "physics_vial_to_tote_qp",
+            "physics_bimanual_tote_qp",
+            "physics_stand_balance_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)

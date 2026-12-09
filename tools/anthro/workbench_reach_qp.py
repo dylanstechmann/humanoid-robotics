@@ -1485,8 +1485,10 @@ def run_workbench_manipulation_harness(
 
 PICK_PLACE_SCHEMA = "humanoid-robotics/workbench-pick-place-harness/1"
 PICK_PLACE_GAUNTLET_SCHEMA = "humanoid-robotics/workbench-pick-place-gauntlet/1"
+MULTI_AXIS_GAUNTLET_SCHEMA = "humanoid-robotics/workbench-multi-axis-gauntlet/1"
 VIAL_TO_TOTE_SCHEMA = "humanoid-robotics/workbench-vial-to-tote-harness/1"
 VIAL_TO_TOTE_GAUNTLET_SCHEMA = "humanoid-robotics/workbench-vial-to-tote-gauntlet/1"
+WRIST_VELOCITY_JOINTS_L: tuple[str, ...] = ("pro_sup_l", "deviation_l", "flexion_l")
 PICK_PLACE_PHASE_NAMES: tuple[str, ...] = (
     "hover",
     "pre_grasp",
@@ -1534,8 +1536,8 @@ class PinchContactSample:
 class HandTactileFeedback:
     """Robot-internal fingertip tactile forces and proprioceptive grip cues.
 
-    Reads only real MuJoCo contact forces on ``distal_thumb_l`` and
-    ``distph2_l`` against non-robot, non-table, non-world contacts plus
+    Reads only real MuJoCo contact forces on ``distal_thumb_<side>`` and
+    ``distph2_<side>`` against non-robot, non-table, non-world contacts plus
     robot-internal fingertip separation. Never reads external object pose,
     mass, or friction parameters.
     """
@@ -1564,6 +1566,7 @@ def read_hand_tactile_feedback(
     model: mujoco.MjModel,
     data: mujoco.MjData,
     *,
+    hand_side: str = "l",
     robot_body_ids: frozenset[int] | set[int] | None = None,
     table_body_id: int | None = None,
     thumb_body_id: int | None = None,
@@ -1573,6 +1576,8 @@ def read_hand_tactile_feedback(
     force_buf: np.ndarray | None = None,
 ) -> HandTactileFeedback:
     """Sample fingertip normal/shear tactile forces and proprioceptive gap."""
+    if hand_side not in ("l", "r"):
+        raise ValueError("hand_side must be 'l' or 'r'")
     robot_ids: frozenset[int] | set[int] = (
         _robot_body_ids(model) if robot_body_ids is None else robot_body_ids
     )
@@ -1585,27 +1590,31 @@ def read_hand_tactile_feedback(
         tbl_id = int(table_body_id)
     if thumb_body_id is None:
         try:
-            th_bid = int(model.body("distal_thumb_l").id)
+            th_bid = int(model.body(f"distal_thumb_{hand_side}").id)
         except KeyError:
             th_bid = -1
     else:
         th_bid = int(thumb_body_id)
     if index_body_id is None:
         try:
-            ix_bid = int(model.body("distph2_l").id)
+            ix_bid = int(model.body(f"distph2_{hand_side}").id)
         except KeyError:
             ix_bid = -1
     else:
         ix_bid = int(index_body_id)
     if thumb_geom_id is None:
         th_gid = int(
-            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "distal_thumb_coll_l")
+            mujoco.mj_name2id(
+                model, mujoco.mjtObj.mjOBJ_GEOM, f"distal_thumb_coll_{hand_side}"
+            )
         )
     else:
         th_gid = int(thumb_geom_id)
     if index_geom_id is None:
         ix_gid = int(
-            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "distph2_coll_l")
+            mujoco.mj_name2id(
+                model, mujoco.mjtObj.mjOBJ_GEOM, f"distph2_coll_{hand_side}"
+            )
         )
     else:
         ix_gid = int(index_geom_id)
@@ -1669,6 +1678,38 @@ def read_hand_tactile_feedback(
         fingertip_gap_m=gap_m,
         finite=finite,
     )
+
+
+def read_bilateral_hand_tactile_feedback(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    *,
+    robot_body_ids: frozenset[int] | set[int] | None = None,
+    table_body_id: int | None = None,
+) -> dict[str, HandTactileFeedback]:
+    """Sample symmetric zero-oracle fingertip tactile feedback on both hands."""
+    robot_ids: frozenset[int] | set[int] = (
+        _robot_body_ids(model) if robot_body_ids is None else robot_body_ids
+    )
+    buf = np.zeros(6, dtype=np.float64)
+    return {
+        "r": read_hand_tactile_feedback(
+            model,
+            data,
+            hand_side="r",
+            robot_body_ids=robot_ids,
+            table_body_id=table_body_id,
+            force_buf=buf,
+        ),
+        "l": read_hand_tactile_feedback(
+            model,
+            data,
+            hand_side="l",
+            robot_body_ids=robot_ids,
+            table_body_id=table_body_id,
+            force_buf=buf,
+        ),
+    }
 
 
 @dataclass(frozen=True)
@@ -2524,6 +2565,7 @@ def _skipped_pick_place_phase(
             "last_feedback_ik": None,
         },
         "hand_table": _phase_hand_table_metrics(trace),
+        "wrist_velocity_rad_s": None,
         "place_segments": None,
         "metrics": _build_pick_place_phase_metrics(
             str(spec["name"]),
@@ -2597,6 +2639,10 @@ class WorkbenchPickPlaceStepper:
     CALM_KI_P: float = 680.0
     CALM_KP_TI: float = 17.0
     CALM_KD_TI: float = 0.28
+    WRIST_DAMP_PRE_GRASP: float = 1.0
+    WRIST_DAMP_PINCH_CLOSE: float = 1.0
+    WRIST_DAMP_REG_SMOOTH: float = 0.18
+    WRIST_DAMP_PROX_EMA: float = 0.45
     REACTIVE_INDEX_TRIGGER_N: float = 2.0
     REACTIVE_INDEX_TRIGGER_STEPS: int = 15
     REACTIVE_IP_FLEX_GATE_RAD: float = -1.10
@@ -3126,6 +3172,7 @@ class WorkbenchPickPlaceStepper:
         use_joint_pid: bool = False,
         qd_p_ref: np.ndarray | None = None,
         calm_blend: float = 0.0,
+        wrist_damp_blend: float = 0.0,
     ) -> np.ndarray:
         sq_th_n = float(squeeze_gain_n)
         sq_ix_n = sq_th_n if squeeze_index_gain_n is None else float(squeeze_index_gain_n)
@@ -3200,6 +3247,7 @@ class WorkbenchPickPlaceStepper:
             )
         af = a_full[self.fing_musc]
 
+        wd = max(float(calm_blend), float(wrist_damp_blend))
         qdp = qdc[self.topology.ind_dofadr[self.prox_idx]]
         qerr_p = q_p[self.topology.ind_qposadr[self.prox_idx]] - qc[
             self.topology.ind_qposadr[self.prox_idx]
@@ -3219,6 +3267,7 @@ class WorkbenchPickPlaceStepper:
                 + self.kd_jnt * (qdr - qdp)
             )
             imp_eff = self.imp_p
+            reg_sm_prox = reg_sm_eff
         else:
             self._jacp.fill(0.0)
             self._jacr.fill(0.0)
@@ -3237,18 +3286,18 @@ class WorkbenchPickPlaceStepper:
             self.ipos[:] = np.clip(
                 0.995 * self.ipos + (1.0 - 0.5 * calm_blend) * pe * dt_ctrl, -0.025, 0.025
             )
-            iori_decay = (1.0 - calm_blend) * 0.995 + calm_blend * 0.96
+            iori_decay = (1.0 - wd) * 0.995 + wd * 0.96
             self.iori[:] = np.clip(
-                iori_decay * self.iori + (1.0 - 0.7 * calm_blend) * oe * dt_ctrl,
+                iori_decay * self.iori + (1.0 - 0.7 * wd) * oe * dt_ctrl,
                 -0.15,
                 0.15,
             )
             kp_p = (1.0 - calm_blend) * 2600.0 + calm_blend * self.CALM_KP_P
             kd_p = (1.0 - calm_blend) * 230.0 + calm_blend * self.CALM_KD_P
             ki_p = (1.0 - calm_blend) * 950.0 + calm_blend * self.CALM_KI_P
-            kp_r = (1.0 - calm_blend) * 85.0 + calm_blend * 20.0
-            ki_r = (1.0 - calm_blend) * 35.0 + calm_blend * 8.0
-            kd_r = (1.0 - calm_blend) * 8.5 + calm_blend * 2.2
+            kp_r = (1.0 - wd) * 85.0 + wd * 20.0
+            ki_r = (1.0 - wd) * 35.0 + wd * 8.0
+            kd_r = (1.0 - wd) * 8.5 + wd * 2.2
             ft = (
                 kp_p * np.clip(pe, -0.06, 0.06)
                 + ki_p * self.ipos
@@ -3262,16 +3311,21 @@ class WorkbenchPickPlaceStepper:
             kp_n = self.kp_null.copy()
             kd_n = ((1.0 - calm_blend) + calm_blend * 0.55) * self.kd_null.copy()
             imp_eff = self.imp_p.copy()
-            if calm_blend > 0.0:
-                kp_n[self.wrist_mask_prox] = (1.0 - calm_blend) * 40.0 + calm_blend * 18.0
-                kd_n[self.wrist_mask_prox] = (1.0 - calm_blend) * 8.0 + calm_blend * 2.5
-                imp_eff[self.wrist_mask_prox] = (1.0 - calm_blend) * 9.0 + calm_blend * 2.5
+            if wd > 0.0:
+                kp_n[self.wrist_mask_prox] = (1.0 - wd) * 40.0 + wd * 18.0
+                kd_n[self.wrist_mask_prox] = (1.0 - wd) * 8.0 + wd * 2.5
+                imp_eff[self.wrist_mask_prox] = (1.0 - wd) * 9.0 + wd * 2.5
             td = (
                 tb[self.prox_idx]
                 + _det_mattvec(jp, ft)
                 + _det_mattvec(jr, mt)
                 + kp_n * np.clip(qerr_p, -0.35, 0.35)
                 - kd_n * qdp
+            )
+            reg_sm_prox = max(
+                reg_sm_eff,
+                (1.0 - float(wrist_damp_blend)) * 1e-3
+                + float(wrist_damp_blend) * self.WRIST_DAMP_REG_SMOOTH,
             )
 
         bp = td - tau0[self.prox_idx] - _det_matvec(
@@ -3284,13 +3338,22 @@ class WorkbenchPickPlaceStepper:
             bp * sc,
             a_prev=self.ap[self.prox_musc],
             reg_act=1e-4,
-            reg_smooth=reg_sm_eff,
+            reg_smooth=reg_sm_prox,
             max_iters=50 if use_joint_pid else 40,
         )
         a_full[self.prox_musc] = ap_prox
         if calm_blend > 0.0:
             a_eff = (1.0 - calm_blend) * 1.0 + calm_blend * 0.35
             a_full = (1.0 - a_eff) * self.ap + a_eff * a_full
+        elif wrist_damp_blend > 0.0:
+            a_eff_p = (
+                (1.0 - float(wrist_damp_blend)) * 1.0
+                + float(wrist_damp_blend) * self.WRIST_DAMP_PROX_EMA
+            )
+            a_full[self.prox_musc] = (
+                (1.0 - a_eff_p) * self.ap[self.prox_musc]
+                + a_eff_p * a_full[self.prox_musc]
+            )
         self.ap[:] = a_full
         return a_full
 
@@ -3367,6 +3430,7 @@ class WorkbenchPickPlaceStepper:
                 0.0,
                 dt_ctrl,
                 open_stiff_blend=1.0,
+                wrist_damp_blend=self.WRIST_DAMP_PRE_GRASP,
             )
             return ctrl, self.w_pr
 
@@ -3472,6 +3536,7 @@ class WorkbenchPickPlaceStepper:
                 open_stiff_blend=os_bl,
                 th_blend=th_bl,
                 th_target=th_tgt,
+                wrist_damp_blend=self.WRIST_DAMP_PINCH_CLOSE,
             )
             return ctrl, self.w_pi
 
@@ -3735,6 +3800,19 @@ def _build_perturbed_pick_place_scene(
         if float(vial_friction_scale) != 1.0:
             model.geom_friction[gid, :] *= float(vial_friction_scale)
         vial_slide_frictions.append(float(model.geom_friction[gid, 0]))
+
+    if float(vial_friction_scale) < 1.0:
+        # MuJoCo combines equal-priority contact friction via max(geom1, geom2).
+        # Scale left-hand contact geoms by vial_friction_scale when < 1.0 so
+        # low-friction vial perturbations genuinely reduce hand-vial sliding
+        # friction instead of being masked by the 1.0 default finger friction.
+        hand_l_bids = {int(model.body(bname).id) for bname in HAND_COLLISION_BODIES_L}
+        for gid in range(model.ngeom):
+            if int(model.geom_bodyid[gid]) not in hand_l_bids:
+                continue
+            if int(model.geom_contype[gid]) == 0 and int(model.geom_conaffinity[gid]) == 0:
+                continue
+            model.geom_friction[gid, :] *= float(vial_friction_scale)
 
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, 0)
@@ -4036,6 +4114,10 @@ def run_workbench_pick_place_harness(
     dt_s = float(model.opt.timestep)
     dt_ctrl = dt_s * int(frame_skip)
     hand_geoms = collect_hand_collision_geoms(model)
+    wrist_vel_dofs: dict[str, int] = {
+        jname: int(topology.ind_dofadr[topology.name_to_ind[jname]])
+        for jname in WRIST_VELOCITY_JOINTS_L
+    }
     phase_reports: list[dict[str, Any]] = []
     nan_free = True
     grasp_acquired = False
@@ -4073,6 +4155,9 @@ def run_workbench_pick_place_harness(
         start_upright = float(data.body(vial_body).xmat[8])
         start_wrist = data.body(wrist_body).xpos.copy()
         trace = _new_pick_place_trace()
+        wrist_vel_max: dict[str, float] = {jn: 0.0 for jn in WRIST_VELOCITY_JOINTS_L}
+        wrist_vel_sq_sum: dict[str, float] = {jn: 0.0 for jn in WRIST_VELOCITY_JOINTS_L}
+        wrist_vel_samples = 0
         physics_substeps = 0
         actual_steps = 0
         aborted = False
@@ -4150,6 +4235,12 @@ def run_workbench_pick_place_harness(
                 )
                 trace["upright"].append(float(data.body(vial_body).xmat[8]))
                 trace["tote"].append(data.body(tote_body).xpos.copy())
+                for jn, d_idx in wrist_vel_dofs.items():
+                    v_abs = abs(float(data.qvel[d_idx]))
+                    if v_abs > wrist_vel_max[jn]:
+                        wrist_vel_max[jn] = v_abs
+                    wrist_vel_sq_sum[jn] += v_abs * v_abs
+                wrist_vel_samples += 1
             if aborted:
                 break
 
@@ -4251,6 +4342,23 @@ def run_workbench_pick_place_harness(
                     "last_feedback_ik": None,
                 },
                 "hand_table": _phase_hand_table_metrics(trace),
+                "wrist_velocity_rad_s": {
+                    "max": {
+                        jn: _nullable_float(wrist_vel_max[jn], 4)
+                        for jn in WRIST_VELOCITY_JOINTS_L
+                    },
+                    "rms": {
+                        jn: (
+                            _nullable_float(
+                                math.sqrt(wrist_vel_sq_sum[jn] / float(wrist_vel_samples)),
+                                4,
+                            )
+                            if wrist_vel_samples > 0
+                            else None
+                        )
+                        for jn in WRIST_VELOCITY_JOINTS_L
+                    },
+                },
                 "place_segments": (
                     {
                         "lower": {
@@ -5708,6 +5816,90 @@ def run_workbench_vial_to_tote_gauntlet(
     }
 
 
+DEFAULT_MULTI_AXIS_GAUNTLET_TRIALS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "mass_light_0p95_friction_low_0p90",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 0.95,
+        "vial_friction_scale": 0.90,
+    },
+    {
+        "name": "mass_heavy_1p15_friction_low_0p90",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 1.15,
+        "vial_friction_scale": 0.90,
+    },
+    {
+        "name": "mass_light_0p95_friction_high_1p05",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 0.95,
+        "vial_friction_scale": 1.05,
+    },
+    {
+        "name": "mass_heavy_1p15_friction_high_1p05",
+        "vial_xy_offset_m": (0.0, 0.0),
+        "vial_mass_scale": 1.15,
+        "vial_friction_scale": 1.05,
+    },
+    {
+        "name": "xy_plus_6_0_mass_light_0p95_friction_low_0p90",
+        "vial_xy_offset_m": (0.006, 0.0),
+        "vial_mass_scale": 0.95,
+        "vial_friction_scale": 0.90,
+    },
+    {
+        "name": "xy_plus_8_0_mass_heavy_1p15_friction_low_0p90",
+        "vial_xy_offset_m": (0.008, 0.0),
+        "vial_mass_scale": 1.15,
+        "vial_friction_scale": 0.90,
+    },
+    {
+        "name": "xy_minus_5_4_mass_heavy_1p15_friction_low_0p90",
+        "vial_xy_offset_m": (-0.005, -0.004),
+        "vial_mass_scale": 1.15,
+        "vial_friction_scale": 0.90,
+    },
+    {
+        "name": "xy_minus_4_3_mass_light_0p95_friction_low_0p90",
+        "vial_xy_offset_m": (-0.004, 0.003),
+        "vial_mass_scale": 0.95,
+        "vial_friction_scale": 0.90,
+    },
+)
+
+
+def run_workbench_multi_axis_gauntlet(
+    trials: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None,
+    *,
+    task: str = "tabletop",
+    **harness_kwargs: Any,
+) -> dict[str, Any]:
+    """Run opt-in simultaneous XY + mass + friction multi-axis perturbation gauntlet."""
+    if task not in ("tabletop", "vial_to_tote"):
+        raise ValueError("task must be 'tabletop' or 'vial_to_tote'")
+    trial_specs = (
+        list(DEFAULT_MULTI_AXIS_GAUNTLET_TRIALS) if trials is None else list(trials)
+    )
+    if not trial_specs:
+        raise ValueError("trials must contain at least one perturbation trial")
+
+    if task == "tabletop":
+        base = run_workbench_pick_place_gauntlet(trials=trial_specs, **harness_kwargs)
+    else:
+        base = run_workbench_vial_to_tote_gauntlet(trials=trial_specs, **harness_kwargs)
+
+    return {
+        **base,
+        "schema": MULTI_AXIS_GAUNTLET_SCHEMA,
+        "task": task,
+        "exploratory_note": (
+            f"Exploratory agent-run MuJoCo 4.1.0 simultaneous multi-axis (XY + mass + friction) "
+            f"{task} perturbation gauntlet under pelvis_weld_stand=True and dynamic_props=True. "
+            "Fails closed on any trial failure; zero moving-object pose oracle."
+        ),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -5717,8 +5909,12 @@ def main(argv: list[str] | None = None) -> int:
             "harness",
             "pick_place",
             "gauntlet",
+            "multi_axis_gauntlet",
             "vial_to_tote",
             "vial_to_tote_gauntlet",
+            "vial_to_tote_multi_axis_gauntlet",
+            "bimanual_tote",
+            "stand_balance",
             "both",
         ),
         default="both",
@@ -5736,10 +5932,22 @@ def main(argv: list[str] | None = None) -> int:
         payload = run_workbench_pick_place_harness()
     elif args.mode == "gauntlet":
         payload = run_workbench_pick_place_gauntlet()
+    elif args.mode == "multi_axis_gauntlet":
+        payload = run_workbench_multi_axis_gauntlet(task="tabletop")
     elif args.mode == "vial_to_tote":
         payload = run_workbench_vial_to_tote_harness()
     elif args.mode == "vial_to_tote_gauntlet":
         payload = run_workbench_vial_to_tote_gauntlet()
+    elif args.mode == "vial_to_tote_multi_axis_gauntlet":
+        payload = run_workbench_multi_axis_gauntlet(task="vial_to_tote")
+    elif args.mode == "bimanual_tote":
+        from tools.anthro import bimanual_tote_qp
+
+        payload = bimanual_tote_qp.run_bimanual_tote_harness()
+    elif args.mode == "stand_balance":
+        from tools.anthro import stand_balance_qp
+
+        payload = stand_balance_qp.run_stand_balance_suite()
     else:
         payload = {
             "reach_benchmark": run_workbench_reach_benchmark(steps=args.steps),

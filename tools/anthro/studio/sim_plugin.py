@@ -43,6 +43,12 @@ _COMPOSER_MTIME: float = _COMPOSER_PATH.stat().st_mtime
 _QP_MOD: Any = None
 _QP_MTIME: float = 0.0
 _QP_GEN: int = 0
+_BIMANUAL_MOD: Any = None
+_BIMANUAL_MTIME: float = 0.0
+_BIMANUAL_GEN: int = 0
+_BALANCE_MOD: Any = None
+_BALANCE_MTIME: float = 0.0
+_BALANCE_GEN: int = 0
 
 ANTHRO_NQ = 129
 ANTHRO_NV = 128
@@ -105,6 +111,7 @@ def _get_fresh_qp() -> tuple[Any, int]:
         or not hasattr(_QP_MOD, "run_workbench_vial_to_tote_harness")
         or not hasattr(_QP_MOD, "run_workbench_vial_to_tote_gauntlet")
         or not hasattr(_QP_MOD, "read_hand_tactile_feedback")
+        or not hasattr(_QP_MOD, "read_bilateral_hand_tactile_feedback")
         or "q_err_clip"
         not in inspect.signature(_QP_MOD.HillMuscleQPController.__init__).parameters
     ):
@@ -112,6 +119,60 @@ def _get_fresh_qp() -> tuple[Any, int]:
         _QP_MTIME = cur_mtime
         _QP_GEN += 1
     return _QP_MOD, _QP_GEN
+
+
+def _get_fresh_bimanual() -> tuple[Any, int]:
+    global _BIMANUAL_MOD, _BIMANUAL_MTIME, _BIMANUAL_GEN
+    _get_fresh_qp()
+    if _BIMANUAL_MOD is None:
+        from tools.anthro import bimanual_tote_qp as mod
+
+        _BIMANUAL_MOD = mod
+        _BIMANUAL_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _BIMANUAL_MTIME = path.stat().st_mtime
+        except OSError:
+            _BIMANUAL_MTIME = 0.0
+        return _BIMANUAL_MOD, _BIMANUAL_GEN
+    path = Path(_BIMANUAL_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _BIMANUAL_MOD, _BIMANUAL_GEN
+    if cur_mtime != _BIMANUAL_MTIME or not hasattr(_BIMANUAL_MOD, "BimanualToteStepper"):
+        _BIMANUAL_MOD = importlib.reload(_BIMANUAL_MOD)
+        _BIMANUAL_MTIME = cur_mtime
+        _BIMANUAL_GEN += 1
+    return _BIMANUAL_MOD, _BIMANUAL_GEN
+
+
+def _get_fresh_balance() -> tuple[Any, int]:
+    global _BALANCE_MOD, _BALANCE_MTIME, _BALANCE_GEN
+    _get_fresh_qp()
+    if _BALANCE_MOD is None:
+        from tools.anthro import stand_balance_qp as mod
+
+        _BALANCE_MOD = mod
+        _BALANCE_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _BALANCE_MTIME = path.stat().st_mtime
+        except OSError:
+            _BALANCE_MTIME = 0.0
+        return _BALANCE_MOD, _BALANCE_GEN
+    path = Path(_BALANCE_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _BALANCE_MOD, _BALANCE_GEN
+    if cur_mtime != _BALANCE_MTIME or not hasattr(
+        _BALANCE_MOD, "UnweldedStandBalanceController"
+    ):
+        _BALANCE_MOD = importlib.reload(_BALANCE_MOD)
+        _BALANCE_MTIME = cur_mtime
+        _BALANCE_GEN += 1
+    return _BALANCE_MOD, _BALANCE_GEN
 
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
@@ -266,6 +327,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _pp_reactive_squeeze_boost_n: float | None = None
     _pp_reactive_active: bool = False
     _pp_reactive_samples: list[tuple[float, float, bool]] | None = None
+    _bm_stepper: Any = None
+    _bm_mod_gen: int = -1
+    _bm_start_time: float | None = None
+    _bm_tote_init_pos: np.ndarray | None = None
+    _bm_phase: str = ""
+    _bm_grasp_retained: bool = False
+    _bm_right_force_n: float | None = None
+    _bm_left_force_n: float | None = None
+    _bm_tote_lift_mm: float | None = None
+    _bm_tote_shift_mm: float | None = None
+    _bal_controller: Any = None
+    _bal_mod_gen: int = -1
+    _bal_start_time: float | None = None
     _active_preset: str = ""
 
     @staticmethod
@@ -281,6 +355,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
         return mode in ("physics_pick_place_qp", "physics_vial_to_tote_qp")
 
     @staticmethod
+    def _is_bimanual_mode(mode: str) -> bool:
+        return mode == "physics_bimanual_tote_qp"
+
+    @staticmethod
+    def _is_balance_mode(mode: str) -> bool:
+        return mode == "physics_stand_balance_qp"
+
+    @staticmethod
     def _is_physics_mode(mode: str) -> bool:
         return mode in (
             "physics_tonic",
@@ -289,6 +371,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_workbench_qp",
             "physics_pick_place_qp",
             "physics_vial_to_tote_qp",
+            "physics_bimanual_tote_qp",
+            "physics_stand_balance_qp",
         )
 
     def _resolve_active_preset(self) -> str:
@@ -419,6 +503,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._pp_reactive_active = False
         self._pp_reactive_samples = None
 
+    def _reset_bimanual_state(self) -> None:
+        self._bm_stepper = None
+        self._bm_start_time = None
+        self._bm_tote_init_pos = None
+        self._bm_phase = ""
+        self._bm_grasp_retained = False
+        self._bm_right_force_n = None
+        self._bm_left_force_n = None
+        self._bm_tote_lift_mm = None
+        self._bm_tote_shift_mm = None
+
+    def _reset_balance_state(self) -> None:
+        self._bal_controller = None
+        self._bal_start_time = None
+
     def _reset_qp_state(self) -> None:
         self._qp_q_stand = None
         self._qp_q_via = None
@@ -435,6 +534,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._pp_grasp_retained = False
         self._reset_pp_slip_state()
         self._reset_pp_contact_state()
+        self._reset_bimanual_state()
+        self._reset_balance_state()
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -795,6 +896,148 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 else None
             )
 
+    def _ensure_bimanual_tote_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        bm_mod, bm_gen = _get_fresh_bimanual()
+        composer = _get_fresh_composer()
+        if self._qp_mod_gen != qp_gen or self._bm_mod_gen != bm_gen:
+            self._qp_topology = None
+            self._bm_stepper = None
+            self._qp_mod_gen = qp_gen
+            self._bm_mod_gen = bm_gen
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._bm_start_time is not None
+            and float(data.time) < float(self._bm_start_time) - 1e-9
+        ):
+            self._reset_bimanual_state()
+        if self._bm_stepper is None:
+            tabletop_z = (
+                composer.WORKBENCH_SURFACE_Z if self.include_workbench else None
+            )
+            self._bm_stepper = bm_mod.BimanualToteStepper.from_scene_data(
+                model,
+                self._qp_topology,
+                data,
+                q_start=data.qpos[:ANTHRO_NQ].copy(),
+                tabletop_z=tabletop_z,
+            )
+            self._bm_start_time = float(data.time)
+            try:
+                self._bm_tote_init_pos = data.body("tote_calibration_tote").xpos.copy()
+            except KeyError:
+                self._bm_tote_init_pos = None
+            self._qp_resync_controller = True
+        if self._qp_resync_controller:
+            self._bm_stepper.resync_from_data(model, data)
+            self._qp_resync_controller = False
+        return bm_mod, self._bm_stepper
+
+    def _update_bimanual_telemetry(
+        self,
+        bm_mod: Any,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        phase_name: str,
+        target_wrists: dict[str, np.ndarray],
+    ) -> None:
+        self._bm_phase = phase_name
+        err_r = (
+            float(np.linalg.norm(target_wrists["lunate_r"] - data.body("lunate_r").xpos))
+            * 1000.0
+        )
+        err_l = (
+            float(np.linalg.norm(target_wrists["lunate_l"] - data.body("lunate_l").xpos))
+            * 1000.0
+        )
+        self._qp_wrist_error_mm = max(err_r, err_l)
+        snap = bm_mod.collect_bimanual_tote_contacts(model, data)
+        if snap.finite:
+            self._bm_right_force_n = float(snap.right_hand_tote_force_n)
+            self._bm_left_force_n = float(snap.left_hand_tote_force_n)
+            self._bm_grasp_retained = bool(
+                snap.right_hand_tote_force_n >= 0.5 and snap.left_hand_tote_force_n >= 0.5
+            )
+        else:
+            self._bm_right_force_n = None
+            self._bm_left_force_n = None
+            self._bm_grasp_retained = False
+        if self._bm_tote_init_pos is not None:
+            try:
+                tote_now = data.body("tote_calibration_tote").xpos
+                self._bm_tote_lift_mm = (
+                    float(tote_now[2] - self._bm_tote_init_pos[2]) * 1000.0
+                )
+                self._bm_tote_shift_mm = (
+                    float(tote_now[0] - self._bm_tote_init_pos[0]) * 1000.0
+                )
+            except KeyError:
+                self._bm_tote_lift_mm = None
+                self._bm_tote_shift_mm = None
+        else:
+            self._bm_tote_lift_mm = None
+            self._bm_tote_shift_mm = None
+
+    def _compute_bimanual_tote_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        bm_mod, stepper = self._ensure_bimanual_tote_qp(model, data)
+        t0 = 0.0 if self._bm_start_time is None else float(self._bm_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
+        ctrl, phase_name, target_wrists = stepper.step_at(
+            model, data, ctrl_step, dt_ctrl
+        )
+        self._update_bimanual_telemetry(
+            bm_mod, model, data, phase_name, target_wrists
+        )
+        return ctrl
+
+    def _ensure_balance_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        bal_mod, bal_gen = _get_fresh_balance()
+        if self._qp_mod_gen != qp_gen or self._bal_mod_gen != bal_gen:
+            self._qp_topology = None
+            self._bal_controller = None
+            self._qp_mod_gen = qp_gen
+            self._bal_mod_gen = bal_gen
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._bal_start_time is not None
+            and float(data.time) < float(self._bal_start_time) - 1e-9
+        ):
+            self._reset_balance_state()
+        if self._bal_controller is None:
+            self._bal_controller = bal_mod.UnweldedStandBalanceController(
+                model, self._qp_topology
+            )
+            self._bal_start_time = float(data.time)
+            self._bal_controller.reset(
+                tonic=self.tonic_level, start_time=self._bal_start_time
+            )
+            self._qp_resync_controller = True
+        if self._qp_resync_controller:
+            self._bal_controller.resync_from_data(model, data)
+            self._qp_resync_controller = False
+        return bal_mod, self._bal_controller
+
+    def _compute_balance_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> np.ndarray:
+        _bal_mod, controller = self._ensure_balance_qp(model, data)
+        ctrl, _ = controller.compute_ctrl(model, data)
+        return ctrl
+
     def _sync_scrubbed_telemetry(
         self, model: mujoco.MjModel, data: mujoco.MjData
     ) -> None:
@@ -819,6 +1062,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 phase_name,
                 target_wrist,
                 record_sample=False,
+            )
+        elif self._is_bimanual_mode(self.play_mode):
+            if self._bm_stepper is None:
+                return
+            t0 = 0.0 if self._bm_start_time is None else float(self._bm_start_time)
+            if float(data.time) < t0 - 1e-9:
+                self._reset_bimanual_state()
+                return
+            bm_mod, _ = _get_fresh_bimanual()
+            dt_ctrl = float(model.opt.timestep) * max(
+                1, int(self.policy_frame_skip)
+            )
+            ctrl_step = max(0, int(round(max(0.0, float(data.time) - t0) / dt_ctrl)))
+            phase_name, _, _, target_wrists = self._bm_stepper.phase_info_at(ctrl_step)
+            self._update_bimanual_telemetry(
+                bm_mod, model, data, phase_name, target_wrists
             )
         elif (
             self.play_mode == "physics_workbench_qp"
@@ -977,6 +1236,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
             for i in range(model.nu)
         )
         is_pp = self._is_pick_place_mode(self.play_mode)
+        is_bm = self._is_bimanual_mode(self.play_mode)
+        pelvis_up = float(data.body("pelvis").xmat.reshape(3, 3)[2, 1])
+        pelvis_tilt_deg = (
+            math.degrees(math.acos(min(1.0, max(-1.0, pelvis_up))))
+            if math.isfinite(pelvis_up)
+            else 0.0
+        )
+        balance_upright = bool(com_z >= 0.78 and pelvis_tilt_deg <= 15.0)
+        balance_bilateral = bool(r_force >= 5.0 and l_force >= 5.0)
+        if not balance_bilateral and self._is_balance_mode(self.play_mode):
+            bal_mod, _ = _get_fresh_balance()
+            r_con, l_con, con_fin = bal_mod.compute_foot_floor_contact_forces(
+                model, data
+            )
+            balance_bilateral = bool(con_fin and r_con >= 20.0 and l_con >= 20.0)
         live_slip = (
             round(float(self._pp_wrist_local_slip_mm), 2)
             if is_pp and self._pp_wrist_local_slip_mm is not None
@@ -1005,6 +1279,26 @@ class AnthroSimPlugin(plugin.SimPlugin):
         reactive_boost = (
             round(float(self._pp_reactive_squeeze_boost_n), 2)
             if is_pp and self._pp_reactive_squeeze_boost_n is not None
+            else None
+        )
+        bm_r_force = (
+            round(float(self._bm_right_force_n), 2)
+            if is_bm and self._bm_right_force_n is not None
+            else None
+        )
+        bm_l_force = (
+            round(float(self._bm_left_force_n), 2)
+            if is_bm and self._bm_left_force_n is not None
+            else None
+        )
+        bm_lift = (
+            round(float(self._bm_tote_lift_mm), 2)
+            if is_bm and self._bm_tote_lift_mm is not None
+            else None
+        )
+        bm_shift = (
+            round(float(self._bm_tote_shift_mm), 2)
+            if is_bm and self._bm_tote_shift_mm is not None
             else None
         )
         return user_messages.PlaybackStateSnapshot(
@@ -1040,6 +1334,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
             pick_place_max_shear_ratio=shear_ratio,
             pick_place_reactive_squeeze_boost_n=reactive_boost,
             pick_place_reactive_active=(bool(self._pp_reactive_active) if is_pp else False),
+            bimanual_phase=(self._bm_phase if is_bm else ""),
+            bimanual_grasp_retained=(bool(self._bm_grasp_retained) if is_bm else False),
+            bimanual_right_force_n=bm_r_force,
+            bimanual_left_force_n=bm_l_force,
+            bimanual_tote_lift_mm=bm_lift,
+            bimanual_tote_shift_mm=bm_shift,
+            pelvis_tilt_deg=round(pelvis_tilt_deg, 2),
+            balance_upright=balance_upright,
+            balance_bilateral_support=balance_bilateral,
         )
 
     def _publish_snapshot(
@@ -1101,6 +1404,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._qp_topology = None
             self._qp_controller = None
             self._qp_mod_gen = -1
+            self._bm_mod_gen = -1
+            self._bal_mod_gen = -1
             self._reset_qp_state()
             self.handle.reload()
 
@@ -1428,11 +1733,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self, event: user_messages.ReplayPickPlaceEvent
     ) -> None:
         del event
-        target_preset = (
-            "pick_place_vial_to_tote"
-            if self.play_mode == "physics_vial_to_tote_qp"
-            else "pick_place_tabletop"
-        )
+        if self.play_mode == "physics_vial_to_tote_qp":
+            target_preset = "pick_place_vial_to_tote"
+        elif self.play_mode == "physics_bimanual_tote_qp":
+            target_preset = "bimanual_tote_lift"
+        elif self.play_mode == "physics_stand_balance_qp":
+            target_preset = "unwelded_stand_balance"
+        else:
+            target_preset = "pick_place_tabletop"
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
 
     @messages.handler
@@ -1504,6 +1812,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._is_policy_mode(self.play_mode)
             or self.play_mode == "physics_workbench_qp"
             or self._is_pick_place_mode(self.play_mode)
+            or self._is_bimanual_mode(self.play_mode)
+            or self._is_balance_mode(self.play_mode)
         ):
             sim_time = float(event.data.time)
             dt_ctrl = float(event.model.opt.timestep) * max(
@@ -1524,6 +1834,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     ctrl = self._compute_pick_place_qp_ctrl(
                         event.model, event.data, dt_ctrl
                     )
+                elif self._is_bimanual_mode(self.play_mode):
+                    ctrl = self._compute_bimanual_tote_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                elif self._is_balance_mode(self.play_mode):
+                    ctrl = self._compute_balance_qp_ctrl(event.model, event.data)
                 else:
                     obs = self._compute_obs_for_policy(event.model, event.data)
                     ctrl = export_policy.infer_compiled_policy_numpy(
