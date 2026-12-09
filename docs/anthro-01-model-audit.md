@@ -215,3 +215,60 @@ Key insertion gates:
 ### 7.4 One-Click MuJoCo Studio Presets & Slip Telemetry
 
 `tools/anthro/studio/` adds `WORKBENCH_PRESETS` (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`, `pick_place_vial_to_tote`), `ApplyPresetEvent` (applying all five scene toggles, `stand_neutral` clip reset, and play mode in a single scene reload, or zero reloads when scene toggles already match), `ReplayPickPlaceEvent` (clean `t = 0` reset and unpause, also restoring matching workbench toggles if triggered from a bare scene), opt-in `physics_vial_to_tote_qp` mode, and `pick_place_wrist_local_slip_mm` / `pick_place_peak_wrist_local_slip_mm` telemetry in `PlaybackStateSnapshot` (synced immediately on paused `SimHistory` backward scrub, pruning future peak samples when scrubbing inside `lift`/`hold`/`transport`, and clearing stepper integrators cleanly on resume). All runs remain exploratory agent-run simulation-only hobby work (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`).
+
+---
+
+## 8. M16 Closed-Loop Contact/Slip-Reactive Grasping (7/7 Tabletop & 7/7 Vial-Into-Tote Gauntlets) and Studio Contact Telemetry
+
+Milestone 16 upgrades `WorkbenchPickPlaceStepper` in `tools/anthro/workbench_reach_qp.py` from M15 open-loop pinch scheduling to **closed-loop tactile contact-force and proprioceptive slip-reactive grasping** under genuine MuJoCo `4.1.0` physics (`pelvis_weld_stand=True`, `dynamic_props=True`, zero welding, zero gravity edits, zero object-`qpos` rewrites, zero moving-object pose oracle, and zero weakening of any M14/M15 pass gate). Canonical robot assets under `robots/anthro-01/model/`, interface manifests under `interfaces/`, `OBS_DIM=1515` / `ACTION_DIM=416` contracts, and legacy `--mode both` CLI outputs remain unchanged.
+
+### 8.1 Closed-Loop Tactile + Proprioceptive Grasp Control Architecture
+
+`read_hand_tactile_feedback` (`HandTactileFeedback`) samples strictly robot-internal contact forces on `distal_thumb_l` and `distph2_l` against non-robot (dynamically scoped from the `Full Body` kinematic tree), non-table, non-world contacts via `mj_contactForce` (normal force `F_n`, tangential shear magnitude `F_t`, peak shear ratio `max(F_t / max(F_n, 0.5))`) plus proprioceptive fingertip separation (`_det_norm(geom_xpos[ix] - geom_xpos[th])`) and thumb IP flexion angle `q_ip`:
+
+1. **Centered open-straddle approach (`OPEN_STRADDLE_DY_M = 0.008` m):** Centers the open thumb/index descent over the `30` mm radius vial with `q_pr` IK seeded from the canonical unshifted open-hand pose (`q_op_base`), eliminating M15's unilateral descent graze that dislodged `mass_light_0p95`.
+2. **Tactile contact-triggered thumb seating (`REACTIVE_INDEX_TRIGGER_N = 2.0` N for `15` steps):** Begins ramping thumb opposition once index-finger tactile feedback confirms backing contact, seating the thumb before `lift` starts (`214` consecutive qualified pinch substeps vs `43` in M15) and slashing lift-onset thumb swing.
+3. **Proprioceptively gated Jacobian-verified thumb opposition & asymmetric squeeze adaptation:** Gated on thumb IP curl (`q_ip <= -1.10` rad) during `pinch_close` and active throughout `lift`/`hold`/`transport`, filtered EMA drives (`alpha = 0.15`) convert thumb/index normal-force deficits (`3.0` / `8.0` N targets), tangential shear excess (`> 0.25`), and proprioceptive fingertip-gap opening into capped `+EPL_l` (`<= 0.25`) opposition with `-0.35 * boost` `OP_l` and `-0.15 * boost` `EPB_l` easing plus asymmetric thumb (`<= +10.0` N) and index (`<= +6.0` N) squeeze boosts alongside seated finger-pose locking (`LOCK_BLEND = 0.88`, `CALM_KP_TI = 17.0` to prevent lift-onset finger pull on high-friction grasps) and calm wrist gains (`CALM_KP_P = 1920.0`, `CALM_KD_P = 195.0`, `CALM_KI_P = 680.0`).
+4. **CPU-deterministic C-BLAS math preserved:** All linear algebra inside IK, FISTA, and reactive control stays on `_det_*` MuJoCo C-BLAS helpers; cross-CPU determinism checks remain bit-for-bit identical across `OPENBLAS_CORETYPE` in `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen`.
+
+### 8.2 Measured MuJoCo 4.1.0 Tabletop Results (`--mode pick_place` & `--mode gauntlet`)
+
+Default nominal tabletop pick-and-place (`900` steps / `4,500` substeps = `9.0` s) passes all 16 M14 gates (`completed: true`, `passed: true`, `failure_reasons: []`, `0` penetrations): `214` consecutive qualified pinch substeps, `0.804` / `1.0` / `1.0` retention across `lift` (`75.1458` mm gain, `16.5910` mm slip), `hold` (`14.9193` mm drift, `0.043789` / `0.004824` m/s max/end speed, `18.9718` mm slip), `transport` (`15.1022` mm target error, `20.9544` mm slip, `0.0009` mm tote displacement), and `place` (`18.4925` mm horizontal error, `0.0007` mm base-height error, `1.0` upright cosine, `103` settled dwell substeps), with `311` reactive-active steps (`peak_thumb_normal_force_n = 21.4198` N, `peak_index_normal_force_n = 20.6871` N, `peak_epl_boost = 0.2383`, `peak_squeeze_boost_n = 4.8925` N).
+
+Default 7-trial tabletop perturbation gauntlet (`--mode gauntlet`, schema `humanoid-robotics/workbench-pick-place-gauntlet/1`) passes **7/7** (`passed: true`, `passed_trials: 7`, `failed_trials: 0`, `pass_rate: 1.0`, `failure_reasons: []`, `total_hand_table_penetration_substeps: 0`, `min_place_upright_cosine: 1.0`):
+
+| Trial | Perturbation | Passed | Min Retention | Max Slip (mm) | Hold Drift (mm) | Transport Err (mm) | Place XY (mm) | Settle Dwell | Penetrations | Reactive Steps |
+| :--- | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nominal` | `xy=(0,0), m=1.00x, mu=1.00x` | `true` | `0.8040` | `20.9544` | `14.9193` | `15.1022` | `18.4925` | `103` | `0` | `311` |
+| `xy_plus_8_0` | `xy=(+8,0) mm` | `true` | `0.7740` | `13.8171` | `14.7579` | `16.0391` | `13.3736` | `24` | `0` | `326` |
+| `xy_minus_5_4` | `xy=(-5,-4) mm` | `true` | `1.0000` | `17.2076` | `14.5176` | `17.2237` | `12.9576` | `73` | `0` | `326` |
+| `mass_light_0p95` | `m=0.95x (0.209 kg)` | `true` | `0.7760` | `13.0393` | `14.8972` | `15.4405` | `8.6304` | `301` | `0` | `323` |
+| `mass_heavy_1p15` | `m=1.15x (0.253 kg)` | `true` | `0.8840` | `20.9492` | `16.5454` | `19.3278` | `25.2756` | `128` | `0` | `322` |
+| `friction_low_0p90` | `mu=0.90x (0.765)` | `true` | `0.9300` | `16.5033` | `14.7065` | `11.9685` | `25.5675` | `63` | `0` | `323` |
+| `friction_high_1p05` | `mu=1.05x (0.8925)` | `true` | `1.0000` | `31.6076` | `15.2357` | `14.0880` | `17.9358` | `16` | `0` | `323` |
+
+Causality ablation and out-of-envelope fail-closed checks:
+- Setting `reactive_grasp=False` drops the 7-trial tabletop gauntlet from `7/7` to `1/7` (`xy_plus_8_0` and `mass_light_0p95` fail retention; `mass_heavy_1p15` and `friction_low_0p90` exceed slip limits; `nominal` and `friction_high_1p05` fail settle dwell), confirming closed-loop tactile adaptation is causally required.
+- Genuinely out-of-envelope perturbations fail closed cleanly: near-zero friction (`vial_friction_scale=0.08`, `passed: false`, `lift_grasp_retention_below_threshold`), extreme mass (`vial_mass_scale=3.0`, `passed: false`, `hold_grasp_retention_below_threshold`), and truncated pinch (`pinch_close_steps=1`, `completed: false`, `passed: false`, `grasp_not_acquired`).
+
+### 8.3 Dynamic Vial-Into-Tote Insertion (`--mode vial_to_tote`) & Perturbation Gauntlet (`--mode vial_to_tote_gauntlet`)
+
+Nominal dynamic vial-into-tote insertion (`1,120` steps / `5,600` substeps = `11.2` s) passes all gates (`completed: true`, `passed: true`, `failure_reasons: []`) with improved slip, hold, and rim clearance over M15: `214` consecutive qualified pinch substeps, `215.5050` mm lift gain (`41.4606` mm lift-end rim clearance `>= 15.0` mm), `7.7138` mm hold drift (`0.026847` / `0.007353` m/s max/end speed), `25.3237` mm min transport rim clearance (`>= 5.0` mm), `14.1574` mm transport end XY error, `29.5404` mm worst slip (down from `30.2781` mm in M15), and `place` inside the tote cavity (`inside_tote_cavity: true`, `17.2070` mm radial center error, `99.4652` mm min wall margin / `69.4652` mm outer-edge clearance, `0.0017` mm base-height error, `1.0` upright cosine, `487` settled dwell substeps, `0.0031` mm max tote displacement, `1.0` min tote upright cosine, `0` hand/table penetrations, `0` hand/tote contacts/penetrations).
+
+`run_workbench_vial_to_tote_gauntlet` (schema `humanoid-robotics/workbench-vial-to-tote-gauntlet/1`, CLI `--mode vial_to_tote_gauntlet`) runs the `7` deterministic perturbations across dynamic vial-into-tote insertion (`allow_nan=False`), passing **7/7** (`passed: true`, `passed_trials: 7`, `failed_trials: 0`, `pass_rate: 1.0`, `failure_reasons: []`, `0` hand/table penetrations and `0` hand/tote contacts/penetrations across all `7` trials, `1.0` min upright cosine for both vial and tote):
+
+| Trial | Perturbation | Passed | Min Retention | Max Slip (mm) | Hold Drift (mm) | Transport Min Rim Clr (mm) | Place Radial Err (mm) | Place Min Wall Margin (mm) | Hand/Tote Pen | Failure Reasons |
+| :--- | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `nominal` | `xy=(0,0), m=1.00x, mu=1.00x` | `true` | `0.8750` | `29.5404` | `7.7138` | `25.3237` | `17.2070` | `99.4652` | `0` | none |
+| `xy_plus_8_0` | `xy=(+8,0) mm` | `true` | `0.8962` | `17.9969` | `7.5652` | `26.0327` | `14.3170` | `108.9547` | `0` | none |
+| `xy_minus_5_4` | `xy=(-5,-4) mm` | `true` | `1.0000` | `19.4802` | `8.2215` | `27.9420` | `22.7841` | `103.4498` | `0` | none |
+| `mass_light_0p95` | `m=0.95x (0.209 kg)` | `true` | `0.8938` | `16.6188` | `8.0398` | `27.9974` | `14.2857` | `105.0317` | `0` | none |
+| `mass_heavy_1p15` | `m=1.15x (0.253 kg)` | `true` | `0.8636` | `24.1918` | `7.3840` | `22.2771` | `22.9137` | `101.8339` | `0` | none |
+| `friction_low_0p90` | `mu=0.90x (0.765)` | `true` | `0.9791` | `20.9584` | `7.2785` | `23.2565` | `4.1752` | `113.8470` | `0` | none |
+| `friction_high_1p05` | `mu=1.05x (0.8925)` | `true` | `1.0000` | `34.4526` | `7.2637` | `28.8475` | `21.1391` | `100.3070` | `0` | none |
+
+Out-of-envelope vial-into-tote perturbations (`vial_friction_scale=0.08`) and truncated pinch (`pinch_close_steps=1`) fail closed cleanly (`passed: false`, explicit trial-prefixed failure reasons).
+
+### 8.4 MuJoCo Studio Live Contact & Reactive Telemetry
+
+`tools/anthro/studio/` adds `pick_place_thumb_force_n`, `pick_place_index_force_n`, `pick_place_max_shear_ratio`, `pick_place_reactive_squeeze_boost_n`, and `pick_place_reactive_active` to `PlaybackStateSnapshot` and renders `Thumb Contact`, `Index Contact`, `Peak Shear Ratio`, and `Reactive Grasp` (`active (thumb opp.)`, `active (+X.XX N)`, or `standby`) rows in `AnthroViewerPlugin.build_telemetry_gui()` for both `physics_pick_place_qp` and `physics_vial_to_tote_qp`. `AnthroSimPlugin` recomputes tactile contact forces and shear ratio directly from `(model, data)` via `read_hand_tactile_feedback` on both live stepping and paused/scrubbed frames, stamps reactive samples at their post-step effective timestamps so backward `SimHistory` scrubbing restores exact boost/active values across every substep of a control interval, preserves seated thumb opposition when resuming from a late-`pinch_close` scrub, resets stepper reactive state when scrubbing back to `hover`/`pre_grasp`, resets cleanly on `ReplayPickPlaceEvent`, handles bare scenes without workbench/tote/prop without `KeyError`, and leaves `OBS_DIM=1515` invariant. All runs remain exploratory agent-run simulation-only hobby work (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`, `BG-001..015 UNRESOLVED`) crediting `MyoHub/myo_sim` (`0.2.5`, Apache-2.0) and MuJoCo `4.1.0` (Apache-2.0).

@@ -1414,10 +1414,12 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertLess(nom_trial["summary"]["transport_end_target_error_mm"], 25.0)
         self.assertLess(nom_trial["summary"]["place_horizontal_error_mm"], 25.0)
 
-        # 4. Fail-closed gauntlet contract: any failing perturbed trial forces
-        #    passed=False with explicit trial-prefixed failure reasons.
+        # 4. Fail-closed gauntlet contract: any failing out-of-envelope trial forces
+        #    passed=False with explicit trial-prefixed failure reasons. (Milestone 16's
+        #    closed-loop reactive grasp passes mass_heavy_1p15 in the 7/7 gauntlet, so
+        #    verify fail-closed behavior here with a near-zero-friction perturbation.)
         fail_report = wqp.run_workbench_pick_place_gauntlet(
-            trials=({"name": "mass_heavy_1p15", "vial_mass_scale": 1.15},)
+            trials=({"name": "friction_near_zero_0p08", "vial_friction_scale": 0.08},)
         )
         json.dumps(fail_report, allow_nan=False)
         self.assertEqual(fail_report["schema"], wqp.PICK_PLACE_GAUNTLET_SCHEMA)
@@ -1429,7 +1431,7 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertTrue(fail_report["failure_reasons"])
         self.assertTrue(
             all(
-                reason.startswith("mass_heavy_1p15:")
+                reason.startswith("friction_near_zero_0p08:")
                 for reason in fail_report["failure_reasons"]
             )
         )
@@ -1614,6 +1616,229 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         )
         self.assertFalse(failed["summary"]["place_inside_tote_cavity"])
         self.assertIsNone(failed["summary"]["lift_end_rim_clearance_mm"])
+
+    def test_m16_reactive_grasp_7_of_7_tabletop_and_vial_to_tote_gauntlet(self) -> None:
+        from contextlib import redirect_stdout
+        import hashlib
+        import io
+        import os
+        import subprocess
+        from unittest import mock
+
+        from tools.anthro import compose_anthro_scene
+        from tools.anthro import workbench_reach_qp as wqp
+
+        # 1. Pure robot-internal tactile feedback helper works on workbench,
+        #    bare Anthro-01 scenes, and minimal non-Anthro XML without KeyError.
+        model_wb, data_wb, _ = wqp._build_perturbed_pick_place_scene()
+        fb_wb = wqp.read_hand_tactile_feedback(model_wb, data_wb)
+        self.assertTrue(fb_wb.finite)
+        self.assertEqual(fb_wb.thumb_normal_force_n, 0.0)
+        self.assertEqual(fb_wb.index_normal_force_n, 0.0)
+        self.assertEqual(fb_wb.max_shear_ratio, 0.0)
+        self.assertGreater(fb_wb.fingertip_gap_m, 0.01)
+
+        bare_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=False,
+            include_tote=False,
+            include_prop=False,
+            dynamic_props=False,
+            pelvis_weld_stand=True,
+        )
+        bare_m = bare_spec.compile()
+        bare_d = mujoco.MjData(bare_m)
+        mujoco.mj_resetDataKeyframe(bare_m, bare_d, 0)
+        mujoco.mj_forward(bare_m, bare_d)
+        fb_bare = wqp.read_hand_tactile_feedback(bare_m, bare_d)
+        self.assertTrue(fb_bare.finite)
+        self.assertEqual(fb_bare.thumb_normal_force_n, 0.0)
+        self.assertEqual(fb_bare.index_normal_force_n, 0.0)
+        self.assertGreater(fb_bare.fingertip_gap_m, 0.01)
+
+        tiny_m = mujoco.MjModel.from_xml_string(
+            "<mujoco><worldbody><body name='b1'><geom type='sphere' size='0.1'/></body></worldbody></mujoco>"
+        )
+        tiny_d = mujoco.MjData(tiny_m)
+        mujoco.mj_forward(tiny_m, tiny_d)
+        fb_tiny = wqp.read_hand_tactile_feedback(tiny_m, tiny_d)
+        self.assertTrue(fb_tiny.finite)
+        self.assertEqual(fb_tiny.thumb_normal_force_n, 0.0)
+        self.assertEqual(fb_tiny.index_normal_force_n, 0.0)
+        self.assertEqual(fb_tiny.fingertip_gap_m, 0.0)
+
+        # 2. Full default 7-trial tabletop perturbation gauntlet passes 7/7 with
+        #    zero hand/table penetrations and active tactile/proprioceptive feedback.
+        gauntlet = wqp.run_workbench_pick_place_gauntlet()
+        json.dumps(gauntlet, allow_nan=False)
+        self.assertEqual(gauntlet["schema"], wqp.PICK_PLACE_GAUNTLET_SCHEMA)
+        self.assertTrue(gauntlet["simulation_only"])
+        self.assertFalse(gauntlet["physical_operation_authorized"])
+        self.assertFalse(gauntlet["manufacturing_release"])
+        self.assertTrue(gauntlet["nan_free"])
+        self.assertTrue(gauntlet["passed"])
+        self.assertEqual(gauntlet["total_trials"], 7)
+        self.assertEqual(gauntlet["passed_trials"], 7)
+        self.assertEqual(gauntlet["failed_trials"], 0)
+        self.assertAlmostEqual(gauntlet["pass_rate"], 1.0, places=6)
+        self.assertEqual(gauntlet["failure_reasons"], [])
+        self.assertIsNone(gauntlet["failure_reason"])
+        self.assertEqual(gauntlet["worst_case"]["total_hand_table_penetration_substeps"], 0)
+        self.assertLessEqual(gauntlet["worst_case"]["max_wrist_relative_slip_mm"], 35.0)
+        self.assertGreaterEqual(gauntlet["worst_case"]["min_place_upright_cosine"], 0.95)
+        self.assertGreaterEqual(gauntlet["worst_case"]["min_grasp_retention_ratio"], 0.70)
+        for trial in gauntlet["trials"]:
+            self.assertTrue(trial["passed"], msg=f"{trial['name']} failed: {trial['failure_reasons']}")
+            self.assertEqual(trial["hand_table_penetration_substeps"], 0)
+            rtel = trial["reactive_telemetry"]
+            self.assertGreater(rtel["reactive_active_steps"], 0)
+            self.assertGreater(rtel["peak_thumb_normal_force_n"], 0.0)
+            self.assertGreater(rtel["peak_index_normal_force_n"], 0.0)
+
+        # 3. Causality ablation & out-of-envelope fail-closed checks:
+        #    disabling reactive_grasp degrades perturbed grasp retention, and
+        #    extreme mass (3.0x) fails closed honestly.
+        ablation = wqp.run_workbench_pick_place_harness(
+            vial_xy_offset_m=(0.008, 0.0), reactive_grasp=False
+        )
+        json.dumps(ablation, allow_nan=False)
+        self.assertFalse(ablation["passed"])
+        self.assertEqual(ablation["reactive_telemetry"]["reactive_active_steps"], 0)
+
+        extreme_mass = wqp.run_workbench_pick_place_harness(vial_mass_scale=3.0)
+        json.dumps(extreme_mass, allow_nan=False)
+        self.assertFalse(extreme_mass["passed"])
+        self.assertTrue(extreme_mass["failure_reasons"])
+
+        # 4. Opt-in dynamic vial-into-tote perturbation gauntlet input validation,
+        #    full default 7/7 pass, fail-closed trials, cross-CPU determinism, and
+        #    CLI dispatch.
+        with self.assertRaises(ValueError):
+            wqp.run_workbench_vial_to_tote_gauntlet(trials=[])
+        with self.assertRaises(ValueError):
+            wqp.run_workbench_vial_to_tote_gauntlet(trials=["bad"])  # type: ignore[list-item]
+        with self.assertRaises(ValueError):
+            wqp.run_workbench_vial_to_tote_gauntlet(
+                trials=[{"name": "bad_xy", "vial_xy_offset_m": (0.0,)}]
+            )
+
+        v2t_pass = wqp.run_workbench_vial_to_tote_gauntlet()
+        json.dumps(v2t_pass, allow_nan=False)
+        self.assertEqual(v2t_pass["schema"], wqp.VIAL_TO_TOTE_GAUNTLET_SCHEMA)
+        self.assertTrue(v2t_pass["simulation_only"])
+        self.assertFalse(v2t_pass["physical_operation_authorized"])
+        self.assertFalse(v2t_pass["manufacturing_release"])
+        self.assertTrue(v2t_pass["nan_free"])
+        self.assertTrue(v2t_pass["passed"])
+        self.assertEqual(v2t_pass["total_trials"], 7)
+        self.assertEqual(v2t_pass["passed_trials"], 7)
+        self.assertEqual(v2t_pass["failed_trials"], 0)
+        self.assertAlmostEqual(v2t_pass["pass_rate"], 1.0, places=6)
+        self.assertEqual(v2t_pass["failure_reasons"], [])
+        self.assertIsNone(v2t_pass["failure_reason"])
+        self.assertEqual(v2t_pass["worst_case"]["total_hand_table_penetration_substeps"], 0)
+        self.assertEqual(v2t_pass["worst_case"]["total_hand_tote_penetration_substeps"], 0)
+        self.assertEqual(v2t_pass["worst_case"]["total_hand_tote_contact_substeps"], 0)
+        self.assertLessEqual(v2t_pass["worst_case"]["max_wrist_relative_slip_mm"], 35.0)
+        self.assertGreaterEqual(v2t_pass["worst_case"]["min_lift_end_rim_clearance_mm"], 15.0)
+        self.assertGreaterEqual(v2t_pass["worst_case"]["min_transport_rim_clearance_mm"], 5.0)
+        self.assertGreaterEqual(v2t_pass["worst_case"]["min_place_wall_margin_mm"], 25.0)
+        self.assertGreaterEqual(v2t_pass["worst_case"]["min_place_upright_cosine"], 0.95)
+        self.assertGreaterEqual(v2t_pass["worst_case"]["min_tote_upright_cosine"], 0.95)
+        for trial in v2t_pass["trials"]:
+            self.assertTrue(
+                trial["passed"],
+                msg=f"vial_to_tote {trial['name']} failed: {trial['failure_reasons']}",
+            )
+            self.assertEqual(trial["hand_table_penetration_substeps"], 0)
+            self.assertEqual(trial["hand_tote_penetration_substeps"], 0)
+            self.assertEqual(trial["hand_tote_contact_substeps"], 0)
+            self.assertGreater(trial["reactive_telemetry"]["reactive_active_steps"], 0)
+
+        v2t_fail = wqp.run_workbench_vial_to_tote_gauntlet(
+            trials=(
+                {
+                    "name": "truncated_pinch",
+                    "hover_steps": 5,
+                    "pre_grasp_steps": 5,
+                    "pinch_close_steps": 1,
+                },
+                {"name": "friction_near_zero_0p08", "vial_friction_scale": 0.08},
+            )
+        )
+        json.dumps(v2t_fail, allow_nan=False)
+        self.assertEqual(v2t_fail["schema"], wqp.VIAL_TO_TOTE_GAUNTLET_SCHEMA)
+        self.assertFalse(v2t_fail["passed"])
+        self.assertEqual(v2t_fail["total_trials"], 2)
+        self.assertEqual(v2t_fail["passed_trials"], 0)
+        self.assertEqual(v2t_fail["failed_trials"], 2)
+        self.assertAlmostEqual(v2t_fail["pass_rate"], 0.0, places=6)
+        self.assertIn("truncated_pinch:grasp_not_acquired", v2t_fail["failure_reasons"])
+        self.assertTrue(
+            any(
+                r.startswith("friction_near_zero_0p08:")
+                for r in v2t_fail["failure_reasons"]
+            )
+        )
+
+        # 5. Cross-CPU determinism: reactive pick-and-place emits bit-for-bit
+        #    identical JSON across OPENBLAS_CORETYPE architectures.
+        det_hashes: list[str] = []
+        for coretype in ("PRESCOTT", "Haswell"):
+            env = dict(os.environ)
+            env["OPENBLAS_CORETYPE"] = coretype
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(REPO_ROOT / "tools" / "anthro" / "workbench_reach_qp.py"),
+                    "--mode",
+                    "pick_place",
+                ],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            parsed = json.loads(proc.stdout)
+            self.assertTrue(parsed["passed"])
+            det_hashes.append(hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest())
+        self.assertEqual(det_hashes[0], det_hashes[1])
+
+        # 6. CLI --mode vial_to_tote_gauntlet dispatch preserves legacy --mode both.
+        with (
+            mock.patch.object(
+                wqp,
+                "run_workbench_vial_to_tote_gauntlet",
+                return_value={"schema": wqp.VIAL_TO_TOTE_GAUNTLET_SCHEMA, "passed": False},
+            ) as v2t_gauntlet_spy,
+            mock.patch.object(
+                wqp, "run_workbench_reach_benchmark", return_value={"reach": True}
+            ) as reach_spy,
+            mock.patch.object(
+                wqp, "run_workbench_manipulation_harness", return_value={"harness": True}
+            ) as harness_spy,
+        ):
+            buf_vg = io.StringIO()
+            with redirect_stdout(buf_vg):
+                self.assertEqual(wqp.main(["--mode", "vial_to_tote_gauntlet"]), 0)
+            self.assertEqual(v2t_gauntlet_spy.call_count, 1)
+            self.assertEqual(
+                json.loads(buf_vg.getvalue())["schema"], wqp.VIAL_TO_TOTE_GAUNTLET_SCHEMA
+            )
+
+            buf_b = io.StringIO()
+            with redirect_stdout(buf_b):
+                self.assertEqual(wqp.main(["--mode", "both"]), 0)
+            self.assertEqual(reach_spy.call_count, 1)
+            self.assertEqual(harness_spy.call_count, 1)
+            self.assertEqual(
+                set(json.loads(buf_b.getvalue())),
+                {"reach_benchmark", "manipulation_harness"},
+            )
 
 
 if __name__ == "__main__":

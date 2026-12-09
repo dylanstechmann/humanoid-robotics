@@ -77,6 +77,8 @@ def _get_fresh_qp() -> tuple[Any, int]:
             or not hasattr(mod.WorkbenchPickPlaceStepper, "for_vial_to_tote")
             or not hasattr(mod.WorkbenchPickPlaceStepper, "phase_info_at")
             or not hasattr(mod, "run_workbench_vial_to_tote_harness")
+            or not hasattr(mod, "run_workbench_vial_to_tote_gauntlet")
+            or not hasattr(mod, "read_hand_tactile_feedback")
             or "q_err_clip"
             not in inspect.signature(mod.HillMuscleQPController.__init__).parameters
         ):
@@ -101,6 +103,8 @@ def _get_fresh_qp() -> tuple[Any, int]:
         or not hasattr(_QP_MOD.WorkbenchPickPlaceStepper, "for_vial_to_tote")
         or not hasattr(_QP_MOD.WorkbenchPickPlaceStepper, "phase_info_at")
         or not hasattr(_QP_MOD, "run_workbench_vial_to_tote_harness")
+        or not hasattr(_QP_MOD, "run_workbench_vial_to_tote_gauntlet")
+        or not hasattr(_QP_MOD, "read_hand_tactile_feedback")
         or "q_err_clip"
         not in inspect.signature(_QP_MOD.HillMuscleQPController.__init__).parameters
     ):
@@ -256,6 +260,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _pp_slip_samples: list[tuple[float, float]] | None = None
     _pp_wrist_local_slip_mm: float | None = None
     _pp_peak_wrist_local_slip_mm: float | None = None
+    _pp_thumb_force_n: float | None = None
+    _pp_index_force_n: float | None = None
+    _pp_max_shear_ratio: float | None = None
+    _pp_reactive_squeeze_boost_n: float | None = None
+    _pp_reactive_active: bool = False
+    _pp_reactive_samples: list[tuple[float, float, bool]] | None = None
     _active_preset: str = ""
 
     @staticmethod
@@ -401,6 +411,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._pp_wrist_local_slip_mm = None
         self._pp_peak_wrist_local_slip_mm = None
 
+    def _reset_pp_contact_state(self) -> None:
+        self._pp_thumb_force_n = None
+        self._pp_index_force_n = None
+        self._pp_max_shear_ratio = None
+        self._pp_reactive_squeeze_boost_n = None
+        self._pp_reactive_active = False
+        self._pp_reactive_samples = None
+
     def _reset_qp_state(self) -> None:
         self._qp_q_stand = None
         self._qp_q_via = None
@@ -416,6 +434,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._pp_phase = ""
         self._pp_grasp_retained = False
         self._reset_pp_slip_state()
+        self._reset_pp_contact_state()
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -612,6 +631,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._pp_mode = self.play_mode
             self._pp_start_time = float(data.time)
             self._reset_pp_slip_state()
+            self._reset_pp_contact_state()
             self._qp_resync_controller = True
         if self._qp_resync_controller:
             self._pp_stepper.resync_from_data(model, data)
@@ -646,6 +666,64 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._pp_grasp_retained = retained
 
         sim_t = float(data.time)
+        try:
+            tactile_fb = (
+                stepper.read_tactile_feedback(model, data)
+                if stepper is not None and hasattr(stepper, "read_tactile_feedback")
+                else qp_mod.read_hand_tactile_feedback(model, data)
+            )
+        except KeyError:
+            self._pp_thumb_force_n = None
+            self._pp_index_force_n = None
+            self._pp_max_shear_ratio = None
+        else:
+            if tactile_fb.finite:
+                self._pp_thumb_force_n = float(tactile_fb.thumb_normal_force_n)
+                self._pp_index_force_n = float(tactile_fb.index_normal_force_n)
+                self._pp_max_shear_ratio = float(tactile_fb.max_shear_ratio)
+            else:
+                self._pp_thumb_force_n = None
+                self._pp_index_force_n = None
+                self._pp_max_shear_ratio = None
+
+        if self._pp_reactive_samples:
+            self._pp_reactive_samples = [
+                sample for sample in self._pp_reactive_samples if sample[0] <= sim_t + 1e-9
+            ]
+
+        if phase_name in ("hover", "pre_grasp"):
+            self._pp_reactive_samples = None
+            self._pp_reactive_squeeze_boost_n = 0.0
+            self._pp_reactive_active = False
+        elif record_sample and stepper is not None:
+            rtel = getattr(stepper, "last_reactive_telemetry", None) or {}
+            boost_val = float(rtel.get("reactive_squeeze_boost_n", 0.0))
+            active_val = bool(rtel.get("reactive_active", False))
+            if not math.isfinite(boost_val):
+                boost_val = 0.0
+            self._pp_reactive_squeeze_boost_n = boost_val
+            self._pp_reactive_active = active_val
+            # Control is computed in on_pre_step before mj_step advances data.time,
+            # so stamp the reactive sample at the post-step time where it first takes effect.
+            sample_t = sim_t + float(model.opt.timestep)
+            if self._pp_reactive_samples is None:
+                self._pp_reactive_samples = []
+            if (
+                self._pp_reactive_samples
+                and abs(self._pp_reactive_samples[-1][0] - sample_t) <= 1e-9
+            ):
+                self._pp_reactive_samples[-1] = (sample_t, boost_val, active_val)
+            else:
+                self._pp_reactive_samples.append((sample_t, boost_val, active_val))
+        else:
+            if self._pp_reactive_samples:
+                _, boost_val, active_val = self._pp_reactive_samples[-1]
+                self._pp_reactive_squeeze_boost_n = float(boost_val)
+                self._pp_reactive_active = bool(active_val)
+            else:
+                self._pp_reactive_squeeze_boost_n = 0.0
+                self._pp_reactive_active = False
+
         if self._pp_slip_samples:
             self._pp_slip_samples = [
                 (t, s) for t, s in self._pp_slip_samples if t <= sim_t + 1e-9
@@ -655,6 +733,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._reset_pp_slip_state()
             if stepper is not None:
                 stepper._q_ti_seated = None
+                if (
+                    not record_sample
+                    and phase_name in ("hover", "pre_grasp")
+                    and hasattr(stepper, "_clear_reactive_state")
+                ):
+                    stepper._clear_reactive_state()
                 if phase_name == "hover":
                     stepper._w_h_act = None
                     stepper._q_h_act = None
@@ -903,6 +987,26 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if is_pp and self._pp_peak_wrist_local_slip_mm is not None
             else None
         )
+        thumb_force = (
+            round(float(self._pp_thumb_force_n), 2)
+            if is_pp and self._pp_thumb_force_n is not None
+            else None
+        )
+        index_force = (
+            round(float(self._pp_index_force_n), 2)
+            if is_pp and self._pp_index_force_n is not None
+            else None
+        )
+        shear_ratio = (
+            round(float(self._pp_max_shear_ratio), 3)
+            if is_pp and self._pp_max_shear_ratio is not None
+            else None
+        )
+        reactive_boost = (
+            round(float(self._pp_reactive_squeeze_boost_n), 2)
+            if is_pp and self._pp_reactive_squeeze_boost_n is not None
+            else None
+        )
         return user_messages.PlaybackStateSnapshot(
             clip=self.clip,
             phase=round(float(self.phase), 4),
@@ -931,6 +1035,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
             active_preset=self._resolve_active_preset(),
             pick_place_wrist_local_slip_mm=live_slip,
             pick_place_peak_wrist_local_slip_mm=peak_slip,
+            pick_place_thumb_force_n=thumb_force,
+            pick_place_index_force_n=index_force,
+            pick_place_max_shear_ratio=shear_ratio,
+            pick_place_reactive_squeeze_boost_n=reactive_boost,
+            pick_place_reactive_active=(bool(self._pp_reactive_active) if is_pp else False),
         )
 
     def _publish_snapshot(

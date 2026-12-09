@@ -20,9 +20,11 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `pick_place_vial_to_tote`), `physics_workbench_qp`, `physics_pick_place_qp`,
   and `physics_vial_to_tote_qp` modes (with `active_preset`,
   `pick_place_phase`, `pick_place_grasp_retained`,
-  `pick_place_wrist_local_slip_mm`, and `pick_place_peak_wrist_local_slip_mm`
-  telemetry fields), and the 416-muscle anatomical group classifier (`All`,
-  `Hand`, `Arm`, `Trunk`, `Leg`).
+  `pick_place_wrist_local_slip_mm`, `pick_place_peak_wrist_local_slip_mm`,
+  `pick_place_thumb_force_n`, `pick_place_index_force_n`,
+  `pick_place_max_shear_ratio`, `pick_place_reactive_squeeze_boost_n`, and
+  `pick_place_reactive_active` telemetry fields), and the 416-muscle
+  anatomical group classifier (`All`, `Hand`, `Arm`, `Trunk`, `Leg`).
 - `sim_plugin.py` -- `AnthroSimPlugin` running on the simulation thread. Builds
   the non-mutating visual `MjSpec` scene via `tools/anthro/compose_anthro_scene.py`
   (supporting all five coverings from `robots/anthro-01/coverings.json` with
@@ -49,9 +51,10 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `Leg`) and substring search filtering for the 416-actuator telemetry view,
   policy selector (`SetPolicyEvent` / `RefreshPoliciesEvent`),
   covering/pigment/workbench/weld/dynamic-prop scene controls, QP wrist error,
-  pick-and-place phase, grasp-retention, and live/peak wrist-local slip
-  telemetry, and live ImPlot telemetry traces for COM-Z height (`m`) and
-  bilateral foot contact forces (`N`), decoupled from physics execution.
+  pick-and-place phase, grasp-retention, live/peak wrist-local slip, thumb and
+  index contact force, peak shear ratio, and reactive grasp status telemetry,
+  and live ImPlot telemetry traces for COM-Z height (`m`) and bilateral foot
+  contact forces (`N`), decoupled from physics execution.
 
 ## Launch
 

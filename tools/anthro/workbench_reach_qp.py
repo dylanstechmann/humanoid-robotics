@@ -1486,6 +1486,7 @@ def run_workbench_manipulation_harness(
 PICK_PLACE_SCHEMA = "humanoid-robotics/workbench-pick-place-harness/1"
 PICK_PLACE_GAUNTLET_SCHEMA = "humanoid-robotics/workbench-pick-place-gauntlet/1"
 VIAL_TO_TOTE_SCHEMA = "humanoid-robotics/workbench-vial-to-tote-harness/1"
+VIAL_TO_TOTE_GAUNTLET_SCHEMA = "humanoid-robotics/workbench-vial-to-tote-gauntlet/1"
 PICK_PLACE_PHASE_NAMES: tuple[str, ...] = (
     "hover",
     "pre_grasp",
@@ -1527,6 +1528,147 @@ class PinchContactSample:
     other_left_hand_contacts: int = 0
     right_hand_contacts: int = 0
     finite: bool = True
+
+
+@dataclass(frozen=True)
+class HandTactileFeedback:
+    """Robot-internal fingertip tactile forces and proprioceptive grip cues.
+
+    Reads only real MuJoCo contact forces on ``distal_thumb_l`` and
+    ``distph2_l`` against non-robot, non-table, non-world contacts plus
+    robot-internal fingertip separation. Never reads external object pose,
+    mass, or friction parameters.
+    """
+
+    thumb_normal_force_n: float = 0.0
+    thumb_shear_force_n: float = 0.0
+    index_normal_force_n: float = 0.0
+    index_shear_force_n: float = 0.0
+    max_shear_ratio: float = 0.0
+    fingertip_gap_m: float = 0.0
+    finite: bool = True
+
+
+def _robot_body_ids(model: mujoco.MjModel) -> frozenset[int]:
+    """Return body IDs belonging to the Anthro-01 kinematic tree."""
+    root_body = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "Full Body"))
+    if root_body >= 1:
+        root_id = int(model.body_rootid[root_body])
+        return frozenset(
+            bid for bid in range(1, int(model.nbody)) if int(model.body_rootid[bid]) == root_id
+        )
+    return frozenset(range(1, min(int(model.nbody), 104)))
+
+
+def read_hand_tactile_feedback(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    *,
+    robot_body_ids: frozenset[int] | set[int] | None = None,
+    table_body_id: int | None = None,
+    thumb_body_id: int | None = None,
+    index_body_id: int | None = None,
+    thumb_geom_id: int | None = None,
+    index_geom_id: int | None = None,
+    force_buf: np.ndarray | None = None,
+) -> HandTactileFeedback:
+    """Sample fingertip normal/shear tactile forces and proprioceptive gap."""
+    robot_ids: frozenset[int] | set[int] = (
+        _robot_body_ids(model) if robot_body_ids is None else robot_body_ids
+    )
+    if table_body_id is None:
+        try:
+            tbl_id = int(model.body("workbench_workbench_table").id)
+        except KeyError:
+            tbl_id = -1
+    else:
+        tbl_id = int(table_body_id)
+    if thumb_body_id is None:
+        try:
+            th_bid = int(model.body("distal_thumb_l").id)
+        except KeyError:
+            th_bid = -1
+    else:
+        th_bid = int(thumb_body_id)
+    if index_body_id is None:
+        try:
+            ix_bid = int(model.body("distph2_l").id)
+        except KeyError:
+            ix_bid = -1
+    else:
+        ix_bid = int(index_body_id)
+    if thumb_geom_id is None:
+        th_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "distal_thumb_coll_l")
+        )
+    else:
+        th_gid = int(thumb_geom_id)
+    if index_geom_id is None:
+        ix_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "distph2_coll_l")
+        )
+    else:
+        ix_gid = int(index_geom_id)
+
+    buf = np.zeros(6, dtype=np.float64) if force_buf is None else force_buf
+    th_n = 0.0
+    th_t = 0.0
+    ix_n = 0.0
+    ix_t = 0.0
+    finite = True
+
+    for contact_index in range(int(data.ncon)):
+        contact = data.contact[contact_index]
+        b1 = int(model.geom_bodyid[int(contact.geom1)])
+        b2 = int(model.geom_bodyid[int(contact.geom2)])
+        if b1 in robot_ids and b2 in robot_ids:
+            continue
+        if b1 == 0 or b2 == 0:
+            continue
+        if tbl_id >= 0 and (b1 == tbl_id or b2 == tbl_id):
+            continue
+        is_thumb = th_bid >= 0 and (b1 == th_bid or b2 == th_bid)
+        is_index = ix_bid >= 0 and (b1 == ix_bid or b2 == ix_bid)
+        if not is_thumb and not is_index:
+            continue
+        buf.fill(0.0)
+        mujoco.mj_contactForce(model, data, contact_index, buf)
+        f0 = float(buf[0])
+        f1 = float(buf[1])
+        f2 = float(buf[2])
+        if not (math.isfinite(f0) and math.isfinite(f1) and math.isfinite(f2)):
+            finite = False
+            continue
+        fn = max(0.0, f0)
+        ft = math.hypot(f1, f2)
+        if is_thumb:
+            th_n += fn
+            th_t += ft
+        if is_index:
+            ix_n += fn
+            ix_t += ft
+
+    th_ratio = th_t / max(th_n, 0.5) if th_n > 1e-4 else 0.0
+    ix_ratio = ix_t / max(ix_n, 0.5) if ix_n > 1e-4 else 0.0
+    max_shear_ratio = max(th_ratio, ix_ratio)
+
+    gap_m = 0.0
+    if th_gid >= 0 and ix_gid >= 0:
+        diff = data.geom_xpos[ix_gid] - data.geom_xpos[th_gid]
+        if np.all(np.isfinite(diff)):
+            gap_m = _det_norm(diff)
+        else:
+            finite = False
+
+    return HandTactileFeedback(
+        thumb_normal_force_n=th_n,
+        thumb_shear_force_n=th_t,
+        index_normal_force_n=ix_n,
+        index_shear_force_n=ix_t,
+        max_shear_ratio=max_shear_ratio,
+        fingertip_gap_m=gap_m,
+        finite=finite,
+    )
 
 
 @dataclass(frozen=True)
@@ -2448,12 +2590,28 @@ class WorkbenchPickPlaceStepper:
     TH_BL_MAX: float = 0.89
     SQUEEZE_N: float = 18.0
     SQUEEZE_HOLD_N: float = 18.0
-    LOCK_BLEND: float = 0.76
-    CALM_KP_P: float = 1800.0
+    LOCK_BLEND: float = 0.88
+    OPEN_STRADDLE_DY_M: float = 0.008
+    CALM_KP_P: float = 1920.0
     CALM_KD_P: float = 195.0
-    CALM_KI_P: float = 600.0
-    CALM_KP_TI: float = 15.0
+    CALM_KI_P: float = 680.0
+    CALM_KP_TI: float = 17.0
     CALM_KD_TI: float = 0.28
+    REACTIVE_INDEX_TRIGGER_N: float = 2.0
+    REACTIVE_INDEX_TRIGGER_STEPS: int = 15
+    REACTIVE_IP_FLEX_GATE_RAD: float = -1.10
+    REACTIVE_THUMB_TARGET_N: float = 3.0
+    REACTIVE_INDEX_TARGET_N: float = 8.0
+    REACTIVE_SHEAR_RATIO_THRESHOLD: float = 0.25
+    REACTIVE_EPL_GAIN: float = 0.25
+    REACTIVE_EPL_CAP: float = 0.25
+    REACTIVE_EPL_SHEAR_GAIN: float = 0.18
+    REACTIVE_EPL_GAP_GAIN_PER_MM: float = 0.03
+    REACTIVE_OP_EASE_RATIO: float = 0.35
+    REACTIVE_EPB_EASE_RATIO: float = 0.15
+    REACTIVE_SQ_TH_CAP_N: float = 10.0
+    REACTIVE_SQ_IX_CAP_N: float = 6.0
+    REACTIVE_EMA_ALPHA: float = 0.15
     TRIM_XY = np.array([0.04614, -0.032], dtype=np.float64)
     PLACE_EXTRA_XY = np.array([0.042, 0.012], dtype=np.float64)
     DEFAULT_PHASE_STEPS: dict[str, int] = {
@@ -2495,8 +2653,10 @@ class WorkbenchPickPlaceStepper:
         place_open_dz_m: float = 0.012,
         place_extra_xy: tuple[float, float] | None = None,
         retract_offset_m: tuple[float, float, float] = (0.015, 0.015, 0.115),
+        reactive_grasp: bool = True,
     ) -> None:
         self.topology = topology
+        self.reactive_grasp = bool(reactive_grasp)
         self.wrist_body = "lunate_l"
         self.wrist_id = int(model.body(self.wrist_body).id)
         self.th_gid = int(
@@ -2505,6 +2665,14 @@ class WorkbenchPickPlaceStepper:
         self.ix_gid = int(
             mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "distph2_coll_l")
         )
+        self.robot_body_ids: frozenset[int] = _robot_body_ids(model)
+        try:
+            self.table_body_id = int(model.body("workbench_workbench_table").id)
+        except KeyError:
+            self.table_body_id = -1
+        self.thumb_body_id = int(model.body("distal_thumb_l").id)
+        self.index_body_id = int(model.body("distph2_l").id)
+        self._tactile_force_buf = np.zeros(6, dtype=np.float64)
         self.phase_steps = dict(
             self.DEFAULT_PHASE_STEPS if phase_steps is None else phase_steps
         )
@@ -2642,8 +2810,11 @@ class WorkbenchPickPlaceStepper:
             vial_init + np.array([-0.018, -0.011, 0.1220], dtype=np.float64) - self.D_MID_OPEN_TRUE
         ) + np.array([0.0, 0.0, 0.108], dtype=np.float64)
         tgt_pt = vial_init + np.array([-0.016, -0.010, 0.112], dtype=np.float64)
-        self.w_open = tgt_pt - self.D_MID_OPEN_TRUE
-        self.w_pi = 0.22 * self.w_open + 0.78 * (tgt_pt - self.D_MID_CLOSE_TRUE)
+        w_open_base = tgt_pt - self.D_MID_OPEN_TRUE
+        self.w_pi = 0.22 * w_open_base + 0.78 * (tgt_pt - self.D_MID_CLOSE_TRUE)
+        self.w_open = w_open_base + np.array(
+            [0.0, self.OPEN_STRADDLE_DY_M, 0.0], dtype=np.float64
+        )
         self.w_pr = self.w_open + np.array([0.0, 0.0, 0.072], dtype=np.float64)
         self.w_li = self.w_pi + np.array([0.0, 0.0, dz_l], dtype=np.float64)
         self.w_tr = self.w_li + np.array([sh_xy[0], sh_xy[1], 0.0], dtype=np.float64)
@@ -2683,8 +2854,9 @@ class WorkbenchPickPlaceStepper:
         self.q_ho_open = topology.apply_couplings(self.q_ho_open, clamp_limits=True)
 
         ik_pi_raw, self.q_pi = _sp_ik(self.w_pi, q_sol_base)
+        _, q_op_base = _sp_ik(w_open_base, self.q_pi)
         _, self.q_op = _sp_ik(self.w_open, self.q_pi)
-        ik_pr_raw, self.q_pr = _sp_ik(self.w_pr, self.q_op)
+        ik_pr_raw, self.q_pr = _sp_ik(self.w_pr, q_op_base)
         ik_li_raw, self.q_li = _sp_ik(self.w_li, self.q_pi)
         ik_tr_raw, self.q_tr = _sp_ik(self.w_tr, self.q_li)
         ik_pl_raw, self.q_pl = _sp_ik(self.w_pl, self.q_tr)
@@ -2755,6 +2927,16 @@ class WorkbenchPickPlaceStepper:
         self._w_h_act: np.ndarray | None = None
         self._q_h_act: np.ndarray | None = None
         self._q_ti_seated: np.ndarray | None = None
+        self._seated_gap_m: float | None = None
+        self._ix_contact_steps: int = 0
+        self._th_ramp_step: int = 0
+        self._epl_boost: float = 0.0
+        self._sq_th_boost: float = 0.0
+        self._sq_ix_boost: float = 0.0
+        self.last_tactile_feedback: HandTactileFeedback = HandTactileFeedback()
+        self.last_reactive_telemetry: dict[str, Any] = self._build_reactive_telemetry(
+            self.last_tactile_feedback
+        )
 
     @classmethod
     def for_vial_to_tote(
@@ -2769,6 +2951,7 @@ class WorkbenchPickPlaceStepper:
         lift_height_m: float = VIAL_TO_TOTE_LIFT_HEIGHT_M,
         phase_steps: dict[str, int] | None = None,
         tabletop_z: float | None = compose_anthro_scene.WORKBENCH_SURFACE_Z,
+        reactive_grasp: bool = True,
     ) -> WorkbenchPickPlaceStepper:
         """Construct a calibrated stepper targeting the interior cavity of ``calibration_tote``."""
         if initial_vial is None:
@@ -2813,6 +2996,7 @@ class WorkbenchPickPlaceStepper:
             place_open_dz_m=cls.VIAL_TO_TOTE_PLACE_OPEN_DZ_M,
             place_extra_xy=cls.VIAL_TO_TOTE_PLACE_EXTRA_XY,
             retract_offset_m=cls.VIAL_TO_TOTE_RETRACT_OFFSET_M,
+            reactive_grasp=reactive_grasp,
         )
 
     @staticmethod
@@ -2826,6 +3010,57 @@ class WorkbenchPickPlaceStepper:
             rel_n = 1
         n_r = max(1, min(n_steps - lower_n - rel_n, int(round(n_steps * 28 / 160))))
         return lower_n, rel_n, n_r
+
+    def _clear_reactive_state(self) -> None:
+        self._seated_gap_m = None
+        self._ix_contact_steps = 0
+        self._th_ramp_step = 0
+        self._epl_boost = 0.0
+        self._sq_th_boost = 0.0
+        self._sq_ix_boost = 0.0
+
+    def _build_reactive_telemetry(
+        self, fb: HandTactileFeedback
+    ) -> dict[str, Any]:
+        sq_boost = max(float(self._sq_th_boost), float(self._sq_ix_boost))
+        active = bool(
+            self.reactive_grasp
+            and (
+                self._epl_boost > 1e-4
+                or self._sq_th_boost > 1e-4
+                or self._sq_ix_boost > 1e-4
+            )
+        )
+        return {
+            "thumb_normal_force_n": round(float(fb.thumb_normal_force_n), 4),
+            "thumb_shear_force_n": round(float(fb.thumb_shear_force_n), 4),
+            "index_normal_force_n": round(float(fb.index_normal_force_n), 4),
+            "index_shear_force_n": round(float(fb.index_shear_force_n), 4),
+            "max_shear_ratio": round(float(fb.max_shear_ratio), 4),
+            "fingertip_gap_mm": round(float(fb.fingertip_gap_m) * 1000.0, 3),
+            "reactive_epl_boost": round(float(self._epl_boost), 4),
+            "reactive_squeeze_th_boost_n": round(float(self._sq_th_boost), 4),
+            "reactive_squeeze_ix_boost_n": round(float(self._sq_ix_boost), 4),
+            "reactive_squeeze_boost_n": round(sq_boost, 4),
+            "reactive_active": active,
+            "finite": bool(fb.finite),
+        }
+
+    def read_tactile_feedback(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> HandTactileFeedback:
+        """Sample live fingertip tactile contact forces and proprioceptive gap."""
+        return read_hand_tactile_feedback(
+            model,
+            data,
+            robot_body_ids=self.robot_body_ids,
+            table_body_id=self.table_body_id,
+            thumb_body_id=self.thumb_body_id,
+            index_body_id=self.index_body_id,
+            thumb_geom_id=self.th_gid,
+            index_geom_id=self.ix_gid,
+            force_buf=self._tactile_force_buf,
+        )
 
     def reset_state(self, q_start: np.ndarray | None = None) -> None:
         if q_start is not None:
@@ -2841,6 +3076,11 @@ class WorkbenchPickPlaceStepper:
         self._w_h_act = None
         self._q_h_act = None
         self._q_ti_seated = None
+        self._clear_reactive_state()
+        self.last_tactile_feedback = HandTactileFeedback()
+        self.last_reactive_telemetry = self._build_reactive_telemetry(
+            self.last_tactile_feedback
+        )
 
     def resync_from_data(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
         nu = min(int(model.nu), ANTHRO_NU)
@@ -2849,6 +3089,24 @@ class WorkbenchPickPlaceStepper:
         self.iori.fill(0.0)
         self.ijnt.fill(0.0)
         self.iti.fill(0.0)
+        self._epl_boost = 0.0
+        self._sq_th_boost = 0.0
+        self._sq_ix_boost = 0.0
+        fb = self.read_tactile_feedback(model, data)
+        if fb.index_normal_force_n >= self.REACTIVE_INDEX_TRIGGER_N:
+            self._ix_contact_steps = self.REACTIVE_INDEX_TRIGGER_STEPS
+        else:
+            self._ix_contact_steps = 0
+        if (
+            fb.index_normal_force_n >= self.REACTIVE_INDEX_TRIGGER_N
+            and fb.thumb_normal_force_n >= 0.5
+        ):
+            self._th_ramp_step = max(self._th_ramp_step, 25)
+        else:
+            self._th_ramp_step = 0
+            self._seated_gap_m = None
+        self.last_tactile_feedback = fb
+        self.last_reactive_telemetry = self._build_reactive_telemetry(fb)
 
     def _compute_ctrl(
         self,
@@ -2861,12 +3119,16 @@ class WorkbenchPickPlaceStepper:
         squeeze_gain_n: float,
         dt_ctrl: float,
         *,
+        squeeze_index_gain_n: float | None = None,
         open_stiff_blend: float = 0.0,
         th_blend: float = 0.0,
+        th_target: np.ndarray | None = None,
         use_joint_pid: bool = False,
         qd_p_ref: np.ndarray | None = None,
         calm_blend: float = 0.0,
     ) -> np.ndarray:
+        sq_th_n = float(squeeze_gain_n)
+        sq_ix_n = sq_th_n if squeeze_index_gain_n is None else float(squeeze_index_gain_n)
         self._dense_moment.fill(0.0)
         mujoco.mju_sparse2dense(
             self._dense_moment,
@@ -2899,7 +3161,7 @@ class WorkbenchPickPlaceStepper:
         kd_ti_eff = (1.0 - calm_blend) * 0.16 + calm_blend * self.CALM_KD_TI
         tau_des_ti = tb[self.ti_ind_idx] + kp_eff * ti_err + tau_i - kd_ti_eff * qd_ti_cur
 
-        if squeeze_gain_n > 0.0:
+        if sq_th_n > 0.0 or sq_ix_n > 0.0:
             self._jac_th.fill(0.0)
             self._jac_ix.fill(0.0)
             mujoco.mj_jacGeom(model, data, self._jac_th, None, self.th_gid)
@@ -2913,8 +3175,8 @@ class WorkbenchPickPlaceStepper:
             j_ix_ti = _det_matmat(self._jac_ix[:, :ANTHRO_NV], jc_ti)
             tau_des_ti = (
                 tau_des_ti
-                + _det_mattvec(j_th_ti, squeeze_gain_n * f_th_world)
-                + _det_mattvec(j_ix_ti, -squeeze_gain_n * f_th_world)
+                + _det_mattvec(j_th_ti, sq_th_n * f_th_world)
+                + _det_mattvec(j_ix_ti, -sq_ix_n * f_th_world)
             )
 
         reg_sm_eff = (1.0 - calm_blend) * 1e-3 + calm_blend * 0.18
@@ -2932,8 +3194,9 @@ class WorkbenchPickPlaceStepper:
         a_full = self.a_f_bg.copy()
         a_full[self.ti_musc] = a_ti
         if th_blend > 0.0:
+            target_vec = self.TH_TARGET if th_target is None else th_target
             a_full[self.th_musc_ids] = (
-                (1.0 - th_blend) * a_full[self.th_musc_ids] + th_blend * self.TH_TARGET
+                (1.0 - th_blend) * a_full[self.th_musc_ids] + th_blend * target_vec
             )
         af = a_full[self.fing_musc]
 
@@ -3041,10 +3304,15 @@ class WorkbenchPickPlaceStepper:
         dt_ctrl: float,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Compute one control step for the named pick/place phase."""
+        fb = self.read_tactile_feedback(model, data)
+        self.last_tactile_feedback = fb
+
         if phase_name == "hover":
             self._w_h_act = None
             self._q_h_act = None
             self._q_ti_seated = None
+            self._clear_reactive_state()
+            self.last_reactive_telemetry = self._build_reactive_telemetry(fb)
             n_m = 115 if n_steps == 160 else max(1, int(round(n_steps * 115 / 160)))
             a = min(1.0, float(step + 1) / float(n_m))
             s = a * a * (3.0 - 2.0 * a)
@@ -3068,6 +3336,8 @@ class WorkbenchPickPlaceStepper:
             return ctrl, self.w_ho_ref
 
         if phase_name == "pre_grasp":
+            self._clear_reactive_state()
+            self.last_reactive_telemetry = self._build_reactive_telemetry(fb)
             if step == 0 or self._w_h_act is None or self._q_h_act is None:
                 self._w_h_act = data.body(self.wrist_body).xpos.copy()
                 self._q_h_act = self.topology.apply_couplings(
@@ -3102,8 +3372,11 @@ class WorkbenchPickPlaceStepper:
 
         if phase_name == "pinch_close":
             self._q_ti_seated = None
+            self._seated_gap_m = None
             os_bl = 0.0
             th_bl = 0.0
+            th_tgt = self.TH_TARGET.copy()
+            q_ip = float(data.qpos[self.ti_qadr[3]])
             if n_steps == 160:
                 s1_end, s2_end, th_span = 40, 110, 25
             else:
@@ -3123,26 +3396,70 @@ class WorkbenchPickPlaceStepper:
                 qt_c = self.Q_TI_OPEN
                 sq_c = 0.0
                 os_bl = 1.0
-            elif step < s2_end:
-                a2 = min(1.0, float(step - s1_end + 1) / float(s2_span))
-                s2 = a2 * a2 * (3.0 - 2.0 * a2)
-                ds2 = 6.0 * a2 * (1.0 - a2) / (float(s2_span) * dt_ctrl) if a2 < 1.0 else 0.0
-                wc = (1.0 - s2) * self.w_open + s2 * self.w_pi
-                vc = (self.w_pi - self.w_open) * ds2
-                qr_s, _ = interpolate_coupled_pose_and_vel(
-                    self.topology, self.q_op, self.q_pi, s2, 0.0
-                )
-                qt_c = (1.0 - s2) * self.Q_TI_OPEN + s2 * self.Q_TI_BASE
-                sq_c = self.SQUEEZE_N * s2
-                os_bl = max(0.0, 1.0 - 2.0 * s2)
+                self._clear_reactive_state()
             else:
-                ab = min(1.0, float(step - s2_end + 1) / float(th_span))
-                th_bl = self.TH_BL_MAX * ab * ab * (3.0 - 2.0 * ab)
-                wc = self.w_pi
-                vc = self.v0
-                qr_s = self.q_pi
-                qt_c = self.Q_TI_BASE
-                sq_c = self.SQUEEZE_N
+                if (
+                    self.reactive_grasp
+                    and fb.index_normal_force_n >= self.REACTIVE_INDEX_TRIGGER_N
+                ):
+                    self._ix_contact_steps += 1
+                if step < s2_end:
+                    a2 = min(1.0, float(step - s1_end + 1) / float(s2_span))
+                    s2 = a2 * a2 * (3.0 - 2.0 * a2)
+                    ds2 = (
+                        6.0 * a2 * (1.0 - a2) / (float(s2_span) * dt_ctrl)
+                        if a2 < 1.0
+                        else 0.0
+                    )
+                    wc = (1.0 - s2) * self.w_open + s2 * self.w_pi
+                    vc = (self.w_pi - self.w_open) * ds2
+                    qr_s, _ = interpolate_coupled_pose_and_vel(
+                        self.topology, self.q_op, self.q_pi, s2, 0.0
+                    )
+                    qt_c = (1.0 - s2) * self.Q_TI_OPEN + s2 * self.Q_TI_BASE
+                    sq_c = self.SQUEEZE_N * s2
+                    os_bl = max(0.0, 1.0 - 2.0 * s2)
+                else:
+                    wc = self.w_pi
+                    vc = self.v0
+                    qr_s = self.q_pi
+                    qt_c = self.Q_TI_BASE
+                    sq_c = self.SQUEEZE_N
+
+                if step >= s2_end or (
+                    self.reactive_grasp
+                    and self._ix_contact_steps >= self.REACTIVE_INDEX_TRIGGER_STEPS
+                ):
+                    if step >= s2_end and self._th_ramp_step < step - s2_end:
+                        self._th_ramp_step = step - s2_end
+                    self._th_ramp_step += 1
+                    ab = min(1.0, float(self._th_ramp_step) / float(th_span))
+                    th_bl = self.TH_BL_MAX * ab * ab * (3.0 - 2.0 * ab)
+                    if (
+                        self.reactive_grasp
+                        and ab >= 1.0
+                        and q_ip <= self.REACTIVE_IP_FLEX_GATE_RAD
+                    ):
+                        th_def = max(
+                            0.0,
+                            (self.REACTIVE_THUMB_TARGET_N - fb.thumb_normal_force_n)
+                            / self.REACTIVE_THUMB_TARGET_N,
+                        )
+                        alpha = self.REACTIVE_EMA_ALPHA
+                        target_epl = min(
+                            self.REACTIVE_EPL_CAP, self.REACTIVE_EPL_GAIN * th_def
+                        )
+                        self._epl_boost = (
+                            (1.0 - alpha) * self._epl_boost + alpha * target_epl
+                        )
+                        th_tgt[3] = min(0.75, th_tgt[3] + self._epl_boost)
+                        th_tgt[0] = max(
+                            0.50, th_tgt[0] - self.REACTIVE_OP_EASE_RATIO * self._epl_boost
+                        )
+                        th_tgt[2] = max(
+                            0.25, th_tgt[2] - self.REACTIVE_EPB_EASE_RATIO * self._epl_boost
+                        )
+            self.last_reactive_telemetry = self._build_reactive_telemetry(fb)
             ctrl = self._compute_ctrl(
                 model,
                 data,
@@ -3154,80 +3471,123 @@ class WorkbenchPickPlaceStepper:
                 dt_ctrl,
                 open_stiff_blend=os_bl,
                 th_blend=th_bl,
+                th_target=th_tgt,
             )
             return ctrl, self.w_pi
 
-        if phase_name == "lift":
-            if step == 0 or self._q_ti_seated is None:
-                self._q_ti_seated = (
-                    self.LOCK_BLEND * data.qpos[self.ti_qadr].copy()
-                    + (1.0 - self.LOCK_BLEND) * self.Q_TI_BASE
+        if phase_name in ("lift", "hold", "transport"):
+            if phase_name == "lift":
+                if step == 0 or self._q_ti_seated is None:
+                    self._q_ti_seated = (
+                        self.LOCK_BLEND * data.qpos[self.ti_qadr].copy()
+                        + (1.0 - self.LOCK_BLEND) * self.Q_TI_BASE
+                    )
+                    self._seated_gap_m = fb.fingertip_gap_m
+                a = float(step + 1) / float(n_steps)
+                s = a * a * (3.0 - 2.0 * a)
+                dsv = 6.0 * a * (1.0 - a) / (float(n_steps) * dt_ctrl)
+                cb_span = 20.0 if n_steps == 100 else max(1.0, float(round(n_steps * 0.20)))
+                cb = min(1.0, float(step + 1) / cb_span)
+                wc = (1.0 - s) * self.w_pi + s * self.w_li
+                vc = (self.w_li - self.w_pi) * dsv
+                qr_s, _ = interpolate_coupled_pose_and_vel(
+                    self.topology, self.q_pi, self.q_li, s, 0.0
                 )
-            a = float(step + 1) / float(n_steps)
-            s = a * a * (3.0 - 2.0 * a)
-            dsv = 6.0 * a * (1.0 - a) / (float(n_steps) * dt_ctrl)
-            cb_span = 20.0 if n_steps == 100 else max(1.0, float(round(n_steps * 0.20)))
-            cb = min(1.0, float(step + 1) / cb_span)
-            wc = (1.0 - s) * self.w_pi + s * self.w_li
-            vc = (self.w_li - self.w_pi) * dsv
-            qr_s, _ = interpolate_coupled_pose_and_vel(
-                self.topology, self.q_pi, self.q_li, s, 0.0
-            )
-            sq_now = (1.0 - cb) * self.SQUEEZE_N + cb * self.SQUEEZE_HOLD_N
+                target_wrist = self.w_li
+            elif phase_name == "hold":
+                wc = self.w_li
+                vc = self.v0
+                qr_s = self.q_li
+                cb = 1.0
+                target_wrist = self.w_li
+            else:
+                a = float(step + 1) / float(n_steps)
+                s = a * a * (3.0 - 2.0 * a)
+                dsv = 6.0 * a * (1.0 - a) / (float(n_steps) * dt_ctrl)
+                cb = 1.0
+                wc = (1.0 - s) * self.w_li + s * self.w_tr
+                vc = (self.w_tr - self.w_li) * dsv
+                qr_s, _ = interpolate_coupled_pose_and_vel(
+                    self.topology, self.q_li, self.q_tr, s, 0.0
+                )
+                target_wrist = self.w_tr
+
+            q_ti = self.Q_TI_BASE if self._q_ti_seated is None else self._q_ti_seated
+            th_tgt = self.TH_TARGET.copy()
+            if self.reactive_grasp:
+                th_def = max(
+                    0.0,
+                    (self.REACTIVE_THUMB_TARGET_N - fb.thumb_normal_force_n)
+                    / self.REACTIVE_THUMB_TARGET_N,
+                )
+                ix_def = max(
+                    0.0,
+                    (self.REACTIVE_INDEX_TARGET_N - fb.index_normal_force_n)
+                    / self.REACTIVE_INDEX_TARGET_N,
+                )
+                shear_exc = max(
+                    0.0, fb.max_shear_ratio - self.REACTIVE_SHEAR_RATIO_THRESHOLD
+                )
+                ref_gap = (
+                    fb.fingertip_gap_m
+                    if self._seated_gap_m is None
+                    else float(self._seated_gap_m)
+                )
+                gap_open_mm = max(0.0, (fb.fingertip_gap_m - ref_gap) * 1000.0)
+                alpha = self.REACTIVE_EMA_ALPHA
+                target_epl = min(
+                    self.REACTIVE_EPL_CAP,
+                    self.REACTIVE_EPL_GAIN * th_def
+                    + self.REACTIVE_EPL_SHEAR_GAIN * shear_exc
+                    + self.REACTIVE_EPL_GAP_GAIN_PER_MM * gap_open_mm,
+                )
+                self._epl_boost = (1.0 - alpha) * self._epl_boost + alpha * target_epl
+                th_tgt[3] = min(0.75, th_tgt[3] + self._epl_boost)
+                th_tgt[0] = max(
+                    0.50, th_tgt[0] - self.REACTIVE_OP_EASE_RATIO * self._epl_boost
+                )
+                th_tgt[2] = max(
+                    0.25, th_tgt[2] - self.REACTIVE_EPB_EASE_RATIO * self._epl_boost
+                )
+                target_sq_th = min(
+                    self.REACTIVE_SQ_TH_CAP_N,
+                    5.0 * th_def + 6.0 * shear_exc + 1.5 * gap_open_mm,
+                )
+                target_sq_ix = min(
+                    self.REACTIVE_SQ_IX_CAP_N,
+                    4.0 * ix_def + 4.0 * shear_exc + 1.0 * gap_open_mm,
+                )
+                self._sq_th_boost = (
+                    (1.0 - alpha) * self._sq_th_boost + alpha * target_sq_th
+                )
+                self._sq_ix_boost = (
+                    (1.0 - alpha) * self._sq_ix_boost + alpha * target_sq_ix
+                )
+            else:
+                self._epl_boost = 0.0
+                self._sq_th_boost = 0.0
+                self._sq_ix_boost = 0.0
+            self.last_reactive_telemetry = self._build_reactive_telemetry(fb)
             ctrl = self._compute_ctrl(
                 model,
                 data,
                 wc,
                 vc,
                 qr_s,
-                self._q_ti_seated,
-                sq_now,
+                q_ti,
+                self.SQUEEZE_HOLD_N + self._sq_th_boost,
                 dt_ctrl,
+                squeeze_index_gain_n=self.SQUEEZE_HOLD_N + self._sq_ix_boost,
                 th_blend=self.TH_BL_MAX,
+                th_target=th_tgt,
                 calm_blend=cb,
             )
-            return ctrl, self.w_li
+            return ctrl, target_wrist
 
-        if phase_name == "hold":
-            q_ti = self.Q_TI_BASE if self._q_ti_seated is None else self._q_ti_seated
-            ctrl = self._compute_ctrl(
-                model,
-                data,
-                self.w_li,
-                self.v0,
-                self.q_li,
-                q_ti,
-                self.SQUEEZE_HOLD_N,
-                dt_ctrl,
-                th_blend=self.TH_BL_MAX,
-                calm_blend=1.0,
-            )
-            return ctrl, self.w_li
-
-        if phase_name == "transport":
-            q_ti = self.Q_TI_BASE if self._q_ti_seated is None else self._q_ti_seated
-            a = float(step + 1) / float(n_steps)
-            s = a * a * (3.0 - 2.0 * a)
-            dsv = 6.0 * a * (1.0 - a) / (float(n_steps) * dt_ctrl)
-            wc = (1.0 - s) * self.w_li + s * self.w_tr
-            vc = (self.w_tr - self.w_li) * dsv
-            qr_s, _ = interpolate_coupled_pose_and_vel(
-                self.topology, self.q_li, self.q_tr, s, 0.0
-            )
-            ctrl = self._compute_ctrl(
-                model,
-                data,
-                wc,
-                vc,
-                qr_s,
-                q_ti,
-                self.SQUEEZE_HOLD_N,
-                dt_ctrl,
-                th_blend=self.TH_BL_MAX,
-                calm_blend=1.0,
-            )
-            return ctrl, self.w_tr
-
+        self._epl_boost = 0.0
+        self._sq_th_boost = 0.0
+        self._sq_ix_boost = 0.0
+        self.last_reactive_telemetry = self._build_reactive_telemetry(fb)
         lower_n, rel_n, n_r = self.place_segment_counts(n_steps)
         os_bl = 0.0
         th_bl = self.TH_BL_MAX
@@ -3566,6 +3926,7 @@ def run_workbench_pick_place_harness(
     vial_xy_offset_m: tuple[float, float] = (0.0, 0.0),
     vial_mass_scale: float = 1.0,
     vial_friction_scale: float = 1.0,
+    reactive_grasp: bool = True,
 ) -> dict[str, Any]:
     """Run the opt-in dynamic-vial seven-phase pick/place workbench core.
 
@@ -3644,6 +4005,7 @@ def run_workbench_pick_place_harness(
         lift_height_m=lift_height_m,
         phase_steps=requested,
         tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+        reactive_grasp=reactive_grasp,
     )
     targets["hover_wrist"] = stepper.w_ho_ref.copy()
     targets["pre_grasp_wrist"] = stepper.w_pr.copy()
@@ -3680,6 +4042,12 @@ def run_workbench_pick_place_harness(
     slip_reference: np.ndarray | None = None
     lift_initial_base_z_m: float | None = None
     skip_reason: str | None = None
+    reactive_peak_thumb_n = 0.0
+    reactive_peak_index_n = 0.0
+    reactive_peak_shear_ratio = 0.0
+    reactive_peak_epl_boost = 0.0
+    reactive_peak_squeeze_boost_n = 0.0
+    reactive_active_steps = 0
 
     for phase_spec in phase_specs:
         phase_name = str(phase_spec["name"])
@@ -3720,6 +4088,24 @@ def run_workbench_pick_place_harness(
             ctrl, _target_wrist = stepper.step_phase(
                 model, data, phase_name, step, n_steps, dt_ctrl
             )
+            rtel = stepper.last_reactive_telemetry
+            reactive_peak_thumb_n = max(
+                reactive_peak_thumb_n, float(rtel["thumb_normal_force_n"])
+            )
+            reactive_peak_index_n = max(
+                reactive_peak_index_n, float(rtel["index_normal_force_n"])
+            )
+            reactive_peak_shear_ratio = max(
+                reactive_peak_shear_ratio, float(rtel["max_shear_ratio"])
+            )
+            reactive_peak_epl_boost = max(
+                reactive_peak_epl_boost, float(rtel["reactive_epl_boost"])
+            )
+            reactive_peak_squeeze_boost_n = max(
+                reactive_peak_squeeze_boost_n, float(rtel["reactive_squeeze_boost_n"])
+            )
+            if rtel["reactive_active"]:
+                reactive_active_steps += 1
             data.ctrl[:ANTHRO_NU] = ctrl[:ANTHRO_NU]
             for _substep in range(frame_skip):
                 mujoco.mj_step(model, data)
@@ -4080,6 +4466,20 @@ def run_workbench_pick_place_harness(
             "persistent_across_phases": True,
             "shared_coupling_topology": True,
             "independent_dof_count": int(topology.n_ind),
+            "reactive_grasp": bool(reactive_grasp),
+            "tactile_feedback_mode": (
+                "fingertip_contact_and_proprioception"
+                if reactive_grasp
+                else "open_loop_baseline"
+            ),
+        },
+        "reactive_telemetry": {
+            "peak_thumb_normal_force_n": _nullable_float(reactive_peak_thumb_n, 4),
+            "peak_index_normal_force_n": _nullable_float(reactive_peak_index_n, 4),
+            "peak_shear_ratio": _nullable_float(reactive_peak_shear_ratio, 4),
+            "peak_epl_boost": _nullable_float(reactive_peak_epl_boost, 4),
+            "peak_squeeze_boost_n": _nullable_float(reactive_peak_squeeze_boost_n, 4),
+            "reactive_active_steps": int(reactive_active_steps),
         },
         "summary": summary,
         "phases": phase_reports,
@@ -4283,6 +4683,7 @@ def run_workbench_pick_place_gauntlet(
                     else None
                 ),
                 "hand_table_penetration_substeps": int(trial_pens),
+                "reactive_telemetry": report["reactive_telemetry"],
                 "summary": summary,
             }
         )
@@ -4363,6 +4764,7 @@ def run_workbench_vial_to_tote_harness(
     vial_xy_offset_m: tuple[float, float] = (0.0, 0.0),
     vial_mass_scale: float = 1.0,
     vial_friction_scale: float = 1.0,
+    reactive_grasp: bool = True,
 ) -> dict[str, Any]:
     """Run opt-in dynamic vial-into-tote insertion with rim clearance and cavity gating."""
     requested = {
@@ -4439,6 +4841,7 @@ def run_workbench_vial_to_tote_harness(
         lift_height_m=lift_height_m,
         phase_steps=requested,
         tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+        reactive_grasp=reactive_grasp,
     )
 
     targets: dict[str, np.ndarray] = {
@@ -4489,6 +4892,12 @@ def run_workbench_vial_to_tote_harness(
     slip_reference: np.ndarray | None = None
     lift_initial_base_z_m: float | None = None
     skip_reason: str | None = None
+    reactive_peak_thumb_n = 0.0
+    reactive_peak_index_n = 0.0
+    reactive_peak_shear_ratio = 0.0
+    reactive_peak_epl_boost = 0.0
+    reactive_peak_squeeze_boost_n = 0.0
+    reactive_active_steps = 0
     max_tote_disp_all_mm = 0.0
     min_tote_upright_all = 1.0
 
@@ -4540,6 +4949,24 @@ def run_workbench_vial_to_tote_harness(
             ctrl, _target_wrist = stepper.step_phase(
                 model, data, phase_name, step, n_steps, dt_ctrl
             )
+            rtel = stepper.last_reactive_telemetry
+            reactive_peak_thumb_n = max(
+                reactive_peak_thumb_n, float(rtel["thumb_normal_force_n"])
+            )
+            reactive_peak_index_n = max(
+                reactive_peak_index_n, float(rtel["index_normal_force_n"])
+            )
+            reactive_peak_shear_ratio = max(
+                reactive_peak_shear_ratio, float(rtel["max_shear_ratio"])
+            )
+            reactive_peak_epl_boost = max(
+                reactive_peak_epl_boost, float(rtel["reactive_epl_boost"])
+            )
+            reactive_peak_squeeze_boost_n = max(
+                reactive_peak_squeeze_boost_n, float(rtel["reactive_squeeze_boost_n"])
+            )
+            if rtel["reactive_active"]:
+                reactive_active_steps += 1
             data.ctrl[:ANTHRO_NU] = ctrl[:ANTHRO_NU]
             for _substep in range(frame_skip):
                 mujoco.mj_step(model, data)
@@ -4965,9 +5392,319 @@ def run_workbench_vial_to_tote_harness(
             "persistent_across_phases": True,
             "shared_coupling_topology": True,
             "independent_dof_count": int(topology.n_ind),
+            "reactive_grasp": bool(reactive_grasp),
+            "tactile_feedback_mode": (
+                "fingertip_contact_and_proprioception"
+                if reactive_grasp
+                else "open_loop_baseline"
+            ),
+        },
+        "reactive_telemetry": {
+            "peak_thumb_normal_force_n": _nullable_float(reactive_peak_thumb_n, 4),
+            "peak_index_normal_force_n": _nullable_float(reactive_peak_index_n, 4),
+            "peak_shear_ratio": _nullable_float(reactive_peak_shear_ratio, 4),
+            "peak_epl_boost": _nullable_float(reactive_peak_epl_boost, 4),
+            "peak_squeeze_boost_n": _nullable_float(reactive_peak_squeeze_boost_n, 4),
+            "reactive_active_steps": int(reactive_active_steps),
         },
         "summary": summary,
         "phases": phase_reports,
+    }
+
+
+DEFAULT_VIAL_TO_TOTE_GAUNTLET_TRIALS: tuple[dict[str, Any], ...] = (
+    DEFAULT_PICK_PLACE_GAUNTLET_TRIALS
+)
+
+
+def run_workbench_vial_to_tote_gauntlet(
+    trials: tuple[dict[str, Any], ...] | list[dict[str, Any]] | None = None,
+    **harness_kwargs: Any,
+) -> dict[str, Any]:
+    """Run a deterministic multi-trial dynamic vial-into-tote perturbation gauntlet."""
+    trial_specs = (
+        list(DEFAULT_VIAL_TO_TOTE_GAUNTLET_TRIALS) if trials is None else list(trials)
+    )
+    if not trial_specs:
+        raise ValueError("trials must contain at least one perturbation trial")
+
+    trial_reports: list[dict[str, Any]] = []
+    failure_reasons: list[str] = []
+    passed_count = 0
+    all_nan_free = True
+
+    worst_slip: float | None = None
+    worst_drift: float | None = None
+    min_lift_rim_clr: float | None = None
+    min_transport_rim_clr: float | None = None
+    worst_transport_xy_err: float | None = None
+    worst_place_radial_err: float | None = None
+    min_place_wall_margin: float | None = None
+    worst_place_z_err: float | None = None
+    worst_tote_disp: float | None = None
+    min_tote_upright: float | None = None
+    min_place_upright: float | None = None
+    min_retention: float | None = None
+    total_hand_table_pens = 0
+    total_hand_tote_pens = 0
+    total_hand_tote_contacts = 0
+
+    for idx, spec_item in enumerate(trial_specs):
+        if not isinstance(spec_item, dict):
+            raise ValueError(f"trial {idx} specification must be a dict")
+        name = str(spec_item.get("name") or f"trial_{idx}")
+        xy_raw = spec_item.get("vial_xy_offset_m", (0.0, 0.0))
+        xy_arr = np.asarray(xy_raw, dtype=np.float64)
+        if xy_arr.shape != (2,) or not np.all(np.isfinite(xy_arr)):
+            raise ValueError(
+                f"trial {name!r}: vial_xy_offset_m must be a finite two-vector"
+            )
+        mass_scale = float(spec_item.get("vial_mass_scale", 1.0))
+        fric_scale = float(spec_item.get("vial_friction_scale", 1.0))
+        trial_overrides = {
+            k: v
+            for k, v in spec_item.items()
+            if k not in ("name", "vial_xy_offset_m", "vial_mass_scale", "vial_friction_scale")
+        }
+        call_kwargs = dict(harness_kwargs)
+        call_kwargs.update(trial_overrides)
+
+        report = run_workbench_vial_to_tote_harness(
+            vial_xy_offset_m=(float(xy_arr[0]), float(xy_arr[1])),
+            vial_mass_scale=mass_scale,
+            vial_friction_scale=fric_scale,
+            **call_kwargs,
+        )
+        all_nan_free = all_nan_free and bool(report["nan_free"])
+        if report["passed"]:
+            passed_count += 1
+        else:
+            reasons = list(report.get("failure_reasons") or ["trial_failed"])
+            for reason in reasons:
+                failure_reasons.append(f"{name}:{reason}")
+
+        by_phase = {phase["phase"]: phase for phase in report["phases"]}
+        slips = [
+            by_phase[p]["metrics"].get("max_wrist_relative_slip_mm")
+            for p in ("lift", "hold", "transport")
+            if p in by_phase
+        ]
+        finite_slips = [float(v) for v in slips if v is not None and math.isfinite(float(v))]
+        trial_max_slip = max(finite_slips) if finite_slips else None
+
+        rets = [
+            by_phase[p]["metrics"].get("grasp_retention_ratio")
+            for p in ("lift", "hold", "transport")
+            if p in by_phase
+        ]
+        finite_rets = [float(v) for v in rets if v is not None and math.isfinite(float(v))]
+        trial_min_ret = min(finite_rets) if finite_rets else None
+
+        summary = report["summary"]
+        trial_htbl_pens = int(summary["total_hand_table_penetration_substeps"])
+        trial_htote_pens = int(summary["total_hand_tote_penetration_substeps"])
+        trial_htote_contacts = int(summary["total_hand_tote_contact_substeps"])
+        total_hand_table_pens += trial_htbl_pens
+        total_hand_tote_pens += trial_htote_pens
+        total_hand_tote_contacts += trial_htote_contacts
+
+        hold_drift = summary.get("hold_max_drift_mm")
+        lift_rim = summary.get("lift_end_rim_clearance_mm")
+        tr_rim = summary.get("transport_min_rim_clearance_mm")
+        tr_xy = summary.get("transport_end_xy_error_mm")
+        pl_rad = summary.get("place_radial_center_error_mm")
+        pl_wall = summary.get("place_min_wall_margin_mm")
+        pl_z = summary.get("place_base_height_error_mm")
+        tote_disp = summary.get("max_tote_displacement_mm")
+        tote_up = summary.get("min_tote_upright_cosine")
+        pl_up = summary.get("place_upright_cosine")
+
+        if trial_max_slip is not None:
+            worst_slip = (
+                trial_max_slip if worst_slip is None else max(worst_slip, trial_max_slip)
+            )
+        if hold_drift is not None and math.isfinite(float(hold_drift)):
+            worst_drift = (
+                float(hold_drift)
+                if worst_drift is None
+                else max(worst_drift, float(hold_drift))
+            )
+        if lift_rim is not None and math.isfinite(float(lift_rim)):
+            min_lift_rim_clr = (
+                float(lift_rim)
+                if min_lift_rim_clr is None
+                else min(min_lift_rim_clr, float(lift_rim))
+            )
+        if tr_rim is not None and math.isfinite(float(tr_rim)):
+            min_transport_rim_clr = (
+                float(tr_rim)
+                if min_transport_rim_clr is None
+                else min(min_transport_rim_clr, float(tr_rim))
+            )
+        if tr_xy is not None and math.isfinite(float(tr_xy)):
+            worst_transport_xy_err = (
+                float(tr_xy)
+                if worst_transport_xy_err is None
+                else max(worst_transport_xy_err, float(tr_xy))
+            )
+        if pl_rad is not None and math.isfinite(float(pl_rad)):
+            worst_place_radial_err = (
+                float(pl_rad)
+                if worst_place_radial_err is None
+                else max(worst_place_radial_err, float(pl_rad))
+            )
+        if pl_wall is not None and math.isfinite(float(pl_wall)):
+            min_place_wall_margin = (
+                float(pl_wall)
+                if min_place_wall_margin is None
+                else min(min_place_wall_margin, float(pl_wall))
+            )
+        if pl_z is not None and math.isfinite(float(pl_z)):
+            worst_place_z_err = (
+                float(pl_z)
+                if worst_place_z_err is None
+                else max(worst_place_z_err, float(pl_z))
+            )
+        if tote_disp is not None and math.isfinite(float(tote_disp)):
+            worst_tote_disp = (
+                float(tote_disp)
+                if worst_tote_disp is None
+                else max(worst_tote_disp, float(tote_disp))
+            )
+        if tote_up is not None and math.isfinite(float(tote_up)):
+            min_tote_upright = (
+                float(tote_up)
+                if min_tote_upright is None
+                else min(min_tote_upright, float(tote_up))
+            )
+        if pl_up is not None and math.isfinite(float(pl_up)):
+            min_place_upright = (
+                float(pl_up)
+                if min_place_upright is None
+                else min(min_place_upright, float(pl_up))
+            )
+        if trial_min_ret is not None:
+            min_retention = (
+                trial_min_ret
+                if min_retention is None
+                else min(min_retention, trial_min_ret)
+            )
+
+        trial_reports.append(
+            {
+                "name": name,
+                "perturbations": report["scene"]["perturbations"],
+                "completed": bool(report["completed"]),
+                "passed": bool(report["passed"]),
+                "failure_reason": report["failure_reason"],
+                "failure_reasons": list(report["failure_reasons"]),
+                "nan_free": bool(report["nan_free"]),
+                "sim_time_s": report["sim_time_s"],
+                "max_wrist_relative_slip_mm": (
+                    _nullable_float(trial_max_slip, 4)
+                    if trial_max_slip is not None
+                    else None
+                ),
+                "min_grasp_retention_ratio": (
+                    _nullable_float(trial_min_ret, 6)
+                    if trial_min_ret is not None
+                    else None
+                ),
+                "hand_table_penetration_substeps": trial_htbl_pens,
+                "hand_tote_penetration_substeps": trial_htote_pens,
+                "hand_tote_contact_substeps": trial_htote_contacts,
+                "reactive_telemetry": report["reactive_telemetry"],
+                "summary": summary,
+            }
+        )
+
+    total_trials = len(trial_reports)
+    failed_count = total_trials - passed_count
+    gauntlet_passed = bool(
+        total_trials > 0
+        and passed_count == total_trials
+        and all_nan_free
+        and not failure_reasons
+    )
+    return {
+        "schema": VIAL_TO_TOTE_GAUNTLET_SCHEMA,
+        "simulation_only": True,
+        "physical_operation_authorized": False,
+        "manufacturing_release": False,
+        "exploratory_note": (
+            "Exploratory agent-run MuJoCo dynamic vial-into-tote perturbation gauntlet "
+            "under pelvis_weld_stand=True and dynamic_props=True. Fails closed on any "
+            "trial failure; does not claim physical grasp qualification, operational "
+            "authorization, manufacturing release, or standing/walking."
+        ),
+        "passed": gauntlet_passed,
+        "nan_free": bool(all_nan_free),
+        "total_trials": int(total_trials),
+        "passed_trials": int(passed_count),
+        "failed_trials": int(failed_count),
+        "pass_rate": round(float(passed_count) / float(total_trials), 6),
+        "failure_reason": failure_reasons[0] if failure_reasons else None,
+        "failure_reasons": failure_reasons,
+        "worst_case": {
+            "max_wrist_relative_slip_mm": (
+                _nullable_float(worst_slip, 4) if worst_slip is not None else None
+            ),
+            "max_hold_drift_mm": (
+                _nullable_float(worst_drift, 4) if worst_drift is not None else None
+            ),
+            "min_lift_end_rim_clearance_mm": (
+                _nullable_float(min_lift_rim_clr, 4)
+                if min_lift_rim_clr is not None
+                else None
+            ),
+            "min_transport_rim_clearance_mm": (
+                _nullable_float(min_transport_rim_clr, 4)
+                if min_transport_rim_clr is not None
+                else None
+            ),
+            "max_transport_end_xy_error_mm": (
+                _nullable_float(worst_transport_xy_err, 4)
+                if worst_transport_xy_err is not None
+                else None
+            ),
+            "max_place_radial_center_error_mm": (
+                _nullable_float(worst_place_radial_err, 4)
+                if worst_place_radial_err is not None
+                else None
+            ),
+            "min_place_wall_margin_mm": (
+                _nullable_float(min_place_wall_margin, 4)
+                if min_place_wall_margin is not None
+                else None
+            ),
+            "max_place_base_height_error_mm": (
+                _nullable_float(worst_place_z_err, 4)
+                if worst_place_z_err is not None
+                else None
+            ),
+            "max_tote_displacement_mm": (
+                _nullable_float(worst_tote_disp, 4)
+                if worst_tote_disp is not None
+                else None
+            ),
+            "min_tote_upright_cosine": (
+                _nullable_float(min_tote_upright, 6)
+                if min_tote_upright is not None
+                else None
+            ),
+            "min_place_upright_cosine": (
+                _nullable_float(min_place_upright, 6)
+                if min_place_upright is not None
+                else None
+            ),
+            "min_grasp_retention_ratio": (
+                _nullable_float(min_retention, 6) if min_retention is not None else None
+            ),
+            "total_hand_table_penetration_substeps": int(total_hand_table_pens),
+            "total_hand_tote_penetration_substeps": int(total_hand_tote_pens),
+            "total_hand_tote_contact_substeps": int(total_hand_tote_contacts),
+        },
+        "trials": trial_reports,
     }
 
 
@@ -4975,7 +5712,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
-        choices=("reach", "harness", "pick_place", "gauntlet", "vial_to_tote", "both"),
+        choices=(
+            "reach",
+            "harness",
+            "pick_place",
+            "gauntlet",
+            "vial_to_tote",
+            "vial_to_tote_gauntlet",
+            "both",
+        ),
         default="both",
     )
     parser.add_argument("--steps", type=int, default=300)
@@ -4993,6 +5738,8 @@ def main(argv: list[str] | None = None) -> int:
         payload = run_workbench_pick_place_gauntlet()
     elif args.mode == "vial_to_tote":
         payload = run_workbench_vial_to_tote_harness()
+    elif args.mode == "vial_to_tote_gauntlet":
+        payload = run_workbench_vial_to_tote_gauntlet()
     else:
         payload = {
             "reach_benchmark": run_workbench_reach_benchmark(steps=args.steps),

@@ -610,6 +610,45 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             else "-",
                         )
                     )
+                    thumb_f = getattr(s, "pick_place_thumb_force_n", None)
+                    index_f = getattr(s, "pick_place_index_force_n", None)
+                    shear_r = getattr(s, "pick_place_max_shear_ratio", None)
+                    sq_boost = getattr(s, "pick_place_reactive_squeeze_boost_n", None)
+                    r_active = bool(getattr(s, "pick_place_reactive_active", False))
+                    telemetry_rows.append(
+                        (
+                            "Thumb Contact",
+                            f"{float(thumb_f):.2f} N"
+                            if thumb_f is not None
+                            else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Index Contact",
+                            f"{float(index_f):.2f} N"
+                            if index_f is not None
+                            else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Peak Shear Ratio",
+                            f"{float(shear_r):.3f}"
+                            if shear_r is not None
+                            else "-",
+                        )
+                    )
+                    if r_active and sq_boost is not None:
+                        if float(sq_boost) > 0.005:
+                            reactive_label = f"active (+{float(sq_boost):.2f} N)"
+                        else:
+                            reactive_label = "active (thumb opp.)"
+                    elif sq_boost is not None:
+                        reactive_label = "standby"
+                    else:
+                        reactive_label = "-"
+                    telemetry_rows.append(("Reactive Grasp", reactive_label))
                 for label, val in telemetry_rows:
                     imgui.TableNextRow()
                     imgui.TableNextColumn()
