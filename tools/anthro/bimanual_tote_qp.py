@@ -197,13 +197,45 @@ def collect_bimanual_tote_contacts(
     )
 
 
+def compute_tote_base_corner_clearance_mm(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    *,
+    tabletop_z: float = compose_anthro_scene.WORKBENCH_SURFACE_Z,
+    base_geom_id: int | None = None,
+) -> float | None:
+    """Compute exact minimum world-Z clearance (mm) across all 8 tote-base corners."""
+    gid = (
+        int(mujoco.mj_name2id(model, int(mujoco.mjtObj.mjOBJ_GEOM), "tote_tote_base_col"))
+        if base_geom_id is None
+        else int(base_geom_id)
+    )
+    if gid < 0 or gid >= int(model.ngeom):
+        return None
+    gpos = data.geom_xpos[gid]
+    gmat = data.geom_xmat[gid].reshape(3, 3)
+    sx, sy, sz = (
+        float(model.geom_size[gid, 0]),
+        float(model.geom_size[gid, 1]),
+        float(model.geom_size[gid, 2]),
+    )
+    min_corner_z = float(gpos[2]) - (
+        abs(float(gmat[2, 0])) * sx
+        + abs(float(gmat[2, 1])) * sy
+        + abs(float(gmat[2, 2])) * sz
+    )
+    if not math.isfinite(min_corner_z):
+        return None
+    return (min_corner_z - float(tabletop_z)) * 1000.0
+
+
 def evaluate_bilateral_grasp_dwell(
     snapshots: list[BimanualToteContactSnapshot] | tuple[BimanualToteContactSnapshot, ...],
     *,
     required_dwell_substeps: int = 5,
     min_normal_force_n: float = 0.5,
 ) -> dict[str, Any]:
-    """Require simultaneous positive bilateral hand-tote contact for consecutive substeps."""
+    """Require simultaneous bilateral handle-rim contact for consecutive ending substeps."""
     if required_dwell_substeps < 1:
         raise ValueError("required_dwell_substeps must be >= 1")
     if not math.isfinite(min_normal_force_n) or min_normal_force_n <= 0.0:
@@ -213,6 +245,8 @@ def evaluate_bilateral_grasp_dwell(
     rim_qualified = 0
     current_dwell = 0
     max_dwell = 0
+    current_rim_dwell = 0
+    max_rim_dwell = 0
     for snap in snapshots:
         fr = float(snap.right_hand_tote_force_n)
         fl = float(snap.left_hand_tote_force_n)
@@ -223,14 +257,23 @@ def evaluate_bilateral_grasp_dwell(
             and fr >= min_normal_force_n
             and fl >= min_normal_force_n
         )
+        rim_ok = bool(
+            ok
+            and int(snap.right_handle_rim_contacts) > 0
+            and int(snap.left_handle_rim_contacts) > 0
+        )
         if ok:
             qualified += 1
             current_dwell += 1
             max_dwell = max(max_dwell, current_dwell)
         else:
             current_dwell = 0
-        if ok and snap.right_handle_rim_contacts > 0 and snap.left_handle_rim_contacts > 0:
+        if rim_ok:
             rim_qualified += 1
+            current_rim_dwell += 1
+            max_rim_dwell = max(max_rim_dwell, current_rim_dwell)
+        else:
+            current_rim_dwell = 0
 
     return {
         "actual_substeps": int(len(snapshots)),
@@ -239,7 +282,12 @@ def evaluate_bilateral_grasp_dwell(
         "rim_qualified_substeps": int(rim_qualified),
         "max_consecutive_qualified_substeps": int(max_dwell),
         "end_consecutive_qualified_substeps": int(current_dwell),
-        "acquired": bool(current_dwell >= required_dwell_substeps and rim_qualified >= required_dwell_substeps),
+        "max_consecutive_rim_qualified_substeps": int(max_rim_dwell),
+        "end_consecutive_rim_qualified_substeps": int(current_rim_dwell),
+        "acquired": bool(
+            current_dwell >= required_dwell_substeps
+            and current_rim_dwell >= required_dwell_substeps
+        ),
     }
 
 
@@ -300,7 +348,7 @@ def _solve_symmetric_handle_ik(
 class BimanualToteStepper:
     """Symmetric 71-DOF Hill-muscle FISTA QP controller for bimanual tote manipulation."""
 
-    DEFAULT_LIFT_HEIGHT_M: float = 0.085
+    DEFAULT_LIFT_HEIGHT_M: float = 0.126
     DEFAULT_LATERAL_SHIFT_M: float = 0.055
 
     def __init__(
@@ -326,9 +374,15 @@ class BimanualToteStepper:
         self.right_handle_init = wqp._required_vector3(right_handle_pos, "right_handle_pos")
         self.lift_height_m = float(lift_height_m)
         self.lateral_shift_m = float(lateral_shift_m)
-        self.phase_steps = dict(
-            DEFAULT_BIMANUAL_PHASE_STEPS if phase_steps is None else phase_steps
-        )
+        merged_steps = dict(DEFAULT_BIMANUAL_PHASE_STEPS)
+        if phase_steps is not None:
+            for pname, count in phase_steps.items():
+                if pname not in merged_steps:
+                    raise ValueError(f"Unknown bimanual phase {pname!r}")
+                if int(count) < 1:
+                    raise ValueError("all phase steps must be >= 1")
+                merged_steps[pname] = int(count)
+        self.phase_steps = merged_steps
         self.robot_body_ids = wqp._robot_body_ids(model)
         try:
             self.table_body_id = int(model.body("workbench_workbench_table").id)
@@ -689,16 +743,20 @@ def run_bimanual_tote_harness(
     if not math.isfinite(min_normal_force_n) or float(min_normal_force_n) <= 0.0:
         raise ValueError("min_normal_force_n must be positive and finite")
 
+    shift_requested_mm = abs(float(lateral_shift_m)) * 1000.0
     thresholds: dict[str, float | int] = {
         "grasp_dwell_substeps": int(grasp_dwell_substeps),
         "min_normal_force_n": float(min_normal_force_n),
         "min_lift_end_clearance_mm": 15.0,
         "min_lift_peak_clearance_mm": 20.0,
         "min_hold_clearance_mm": 10.0,
+        "min_base_corner_clearance_mm": 1.0,
         "min_bilateral_retention_ratio": 0.85,
-        "min_airborne_ratio": 0.75,
+        "min_airborne_ratio": 0.95,
         "min_transport_upright_cosine": 0.94,
-        "min_lateral_shift_mm": max(15.0, abs(float(lateral_shift_m)) * 1000.0 * 0.65),
+        "min_lateral_shift_mm": (
+            max(15.0, shift_requested_mm * 0.65) if shift_requested_mm >= 0.1 else 0.0
+        ),
         "max_settle_base_height_error_mm": 5.0,
         "min_settle_upright_cosine": 0.98,
         "max_settling_speed_mps": 0.025,
@@ -722,6 +780,9 @@ def run_bimanual_tote_harness(
 
     tote_body = "tote_calibration_tote"
     tote_id = int(model.body(tote_body).id)
+    tote_base_gid = int(
+        mujoco.mj_name2id(model, int(mujoco.mjtObj.mjOBJ_GEOM), "tote_tote_base_col")
+    )
     table_id = int(model.body("workbench_workbench_table").id)
     tote_mass_kg = float(model.body_mass[tote_id])
     tote_init_pos = data.body(tote_id).xpos.copy()
@@ -780,6 +841,7 @@ def run_bimanual_tote_harness(
 
         contacts_trace: list[BimanualToteContactSnapshot] = []
         tote_positions: list[np.ndarray] = []
+        base_corner_clearances_mm: list[float] = []
         uprights: list[float] = []
         hand_table_pens = 0
         min_hand_clr_mm = math.inf
@@ -841,6 +903,14 @@ def run_bimanual_tote_harness(
                     hand_table_pens += 1
                 contacts_trace.append(snap)
                 tote_positions.append(data.body(tote_id).xpos.copy())
+                corner_clr = compute_tote_base_corner_clearance_mm(
+                    model,
+                    data,
+                    tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+                    base_geom_id=tote_base_gid,
+                )
+                if corner_clr is not None:
+                    base_corner_clearances_mm.append(float(corner_clr))
                 uprights.append(float(data.body(tote_id).xmat[8]))
             if aborted:
                 break
@@ -931,6 +1001,16 @@ def run_bimanual_tote_harness(
             ),
             "end_lift_clearance_mm": (
                 wqp._nullable_float(float(dz_mm[-1]), 4) if dz_mm is not None else None
+            ),
+            "min_base_corner_clearance_mm": (
+                wqp._nullable_float(min(base_corner_clearances_mm), 4)
+                if base_corner_clearances_mm
+                else None
+            ),
+            "end_base_corner_clearance_mm": (
+                wqp._nullable_float(base_corner_clearances_mm[-1], 4)
+                if base_corner_clearances_mm
+                else None
             ),
             "end_lateral_shift_x_mm": (
                 wqp._nullable_float(end_shift_x_mm, 4)
@@ -1065,6 +1145,12 @@ def run_bimanual_tote_harness(
             or float(hold_m["airborne_ratio"]) < float(thresholds["min_airborne_ratio"])
         ):
             failure_reasons.append("hold_airborne_ratio_below_threshold")
+        if (
+            hold_m.get("min_base_corner_clearance_mm") is None
+            or float(hold_m["min_base_corner_clearance_mm"])
+            < float(thresholds["min_base_corner_clearance_mm"])
+        ):
+            failure_reasons.append("hold_base_corner_clearance_below_threshold")
 
         shift_m = by_phase["shift"]["metrics"]
         if (
@@ -1073,8 +1159,15 @@ def run_bimanual_tote_harness(
         ):
             failure_reasons.append("shift_airborne_ratio_below_threshold")
         if (
+            shift_m.get("min_base_corner_clearance_mm") is None
+            or float(shift_m["min_base_corner_clearance_mm"])
+            < float(thresholds["min_base_corner_clearance_mm"])
+        ):
+            failure_reasons.append("shift_base_corner_clearance_below_threshold")
+        shift_sign = 1.0 if float(lateral_shift_m) >= 0.0 else -1.0
+        if float(thresholds["min_lateral_shift_mm"]) > 0.0 and (
             shift_m.get("end_lateral_shift_x_mm") is None
-            or abs(float(shift_m["end_lateral_shift_x_mm"]))
+            or float(shift_m["end_lateral_shift_x_mm"]) * shift_sign
             < float(thresholds["min_lateral_shift_mm"])
         ):
             failure_reasons.append("shift_lateral_displacement_below_threshold")
@@ -1113,9 +1206,9 @@ def run_bimanual_tote_harness(
             > float(thresholds["max_settle_base_height_error_mm"])
         ):
             failure_reasons.append("settle_base_height_error_above_threshold")
-        if (
+        if float(thresholds["min_lateral_shift_mm"]) > 0.0 and (
             settle_m.get("end_lateral_shift_x_mm") is None
-            or abs(float(settle_m["end_lateral_shift_x_mm"]))
+            or float(settle_m["end_lateral_shift_x_mm"]) * shift_sign
             < float(thresholds["min_lateral_shift_mm"])
         ):
             failure_reasons.append("settle_lateral_shift_below_threshold")
@@ -1192,8 +1285,10 @@ def run_bimanual_tote_harness(
             "lift_end_clearance_mm": lift_m.get("end_lift_clearance_mm"),
             "lift_peak_clearance_mm": lift_m.get("max_lift_clearance_mm"),
             "hold_min_clearance_mm": hold_m.get("min_lift_clearance_mm"),
+            "hold_min_base_corner_clearance_mm": hold_m.get("min_base_corner_clearance_mm"),
             "hold_airborne_ratio": hold_m.get("airborne_ratio"),
             "shift_end_lateral_x_mm": shift_m.get("end_lateral_shift_x_mm"),
+            "shift_min_base_corner_clearance_mm": shift_m.get("min_base_corner_clearance_mm"),
             "shift_airborne_ratio": shift_m.get("airborne_ratio"),
             "settle_lateral_x_mm": settle_m.get("end_lateral_shift_x_mm"),
             "settle_lateral_y_mm": settle_m.get("end_lateral_shift_y_mm"),

@@ -3804,8 +3804,10 @@ def _build_perturbed_pick_place_scene(
     if float(vial_friction_scale) < 1.0:
         # MuJoCo combines equal-priority contact friction via max(geom1, geom2).
         # Scale left-hand contact geoms by vial_friction_scale when < 1.0 so
-        # low-friction vial perturbations genuinely reduce hand-vial sliding
-        # friction instead of being masked by the 1.0 default finger friction.
+        # low-friction vial perturbations (0.90x, 0.08x) genuinely reduce
+        # hand-vial sliding friction instead of being masked by the 1.0 default
+        # finger friction; scales >= 1.0 leave hand friction at 1.0 (scaling
+        # vial-table friction only) to preserve M15/M16 high-friction semantics.
         hand_l_bids = {int(model.body(bname).id) for bname in HAND_COLLISION_BODIES_L}
         for gid in range(model.ngeom):
             if int(model.geom_bodyid[gid]) not in hand_l_bids:
@@ -4993,6 +4995,10 @@ def run_workbench_vial_to_tote_harness(
         )
     }
     tote_bid = int(model.body(tote_body).id)
+    wrist_vel_dofs: dict[str, int] = {
+        jname: int(topology.ind_dofadr[topology.name_to_ind[jname]])
+        for jname in WRIST_VELOCITY_JOINTS_L
+    }
 
     phase_reports: list[dict[str, Any]] = []
     nan_free = True
@@ -5039,6 +5045,9 @@ def run_workbench_vial_to_tote_harness(
         start_upright = float(data.body(vial_body).xmat[8])
         start_wrist = data.body(wrist_body).xpos.copy()
         trace = _new_pick_place_trace()
+        wrist_vel_max: dict[str, float] = {jn: 0.0 for jn in WRIST_VELOCITY_JOINTS_L}
+        wrist_vel_sq_sum: dict[str, float] = {jn: 0.0 for jn in WRIST_VELOCITY_JOINTS_L}
+        wrist_vel_samples = 0
         hand_tote_contact_substeps = 0
         hand_tote_pen_substeps = 0
         hand_tote_max_pen = 0
@@ -5136,6 +5145,12 @@ def run_workbench_vial_to_tote_harness(
                 )
                 trace["upright"].append(float(data.body(vial_body).xmat[8]))
                 trace["tote"].append(tote_pos)
+                for jn, d_idx in wrist_vel_dofs.items():
+                    v_abs = abs(float(data.qvel[d_idx]))
+                    if v_abs > wrist_vel_max[jn]:
+                        wrist_vel_max[jn] = v_abs
+                    wrist_vel_sq_sum[jn] += v_abs * v_abs
+                wrist_vel_samples += 1
             if aborted:
                 break
 
@@ -5254,6 +5269,23 @@ def run_workbench_vial_to_tote_harness(
                 ),
                 "contact_evidence": _phase_contact_evidence(trace["contacts"]),
                 "hand_table": _phase_hand_table_metrics(trace),
+                "wrist_velocity_rad_s": {
+                    "max": {
+                        jn: _nullable_float(wrist_vel_max[jn], 4)
+                        for jn in WRIST_VELOCITY_JOINTS_L
+                    },
+                    "rms": {
+                        jn: (
+                            _nullable_float(
+                                math.sqrt(wrist_vel_sq_sum[jn] / float(wrist_vel_samples)),
+                                4,
+                            )
+                            if wrist_vel_samples > 0
+                            else None
+                        )
+                        for jn in WRIST_VELOCITY_JOINTS_L
+                    },
+                },
                 "hand_tote": {
                     "contact_substeps": int(hand_tote_contact_substeps),
                     "penetration_substeps": int(hand_tote_pen_substeps),

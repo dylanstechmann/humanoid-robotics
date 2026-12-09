@@ -1898,6 +1898,16 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
                 self.assertLess(float(wvel["max"][jn]), 1.5)
                 self.assertLess(float(wvel["rms"][jn]), 0.8)
 
+        nom_v2t = wqp.run_workbench_vial_to_tote_harness()
+        json.dumps(nom_v2t, allow_nan=False)
+        self.assertTrue(nom_v2t["passed"])
+        for phase_idx in (1, 2):
+            wvel = nom_v2t["phases"][phase_idx]["wrist_velocity_rad_s"]
+            self.assertIsNotNone(wvel)
+            for jn in ("pro_sup_l", "deviation_l", "flexion_l"):
+                self.assertLess(float(wvel["max"][jn]), 1.5)
+                self.assertLess(float(wvel["rms"][jn]), 0.8)
+
         ma_tabletop = wqp.run_workbench_multi_axis_gauntlet(task="tabletop")
         json.dumps(ma_tabletop, allow_nan=False)
         self.assertEqual(ma_tabletop["schema"], wqp.MULTI_AXIS_GAUNTLET_SCHEMA)
@@ -1968,10 +1978,48 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             )
         )
 
-        # 3. Track B: dynamic bimanual calibration_tote handle grasp/lift/shift/settle
-        #    and fail-closed truncated grasp.
+        # 3. Track B: dynamic bimanual calibration_tote handle grasp/lift/shift/settle,
+        #    consecutive rim-contact dwell gating, partial phase_steps safety, pure
+        #    vertical lift (lateral_shift_m=0.0), and fail-closed truncated grasp.
         with self.assertRaises(ValueError):
             bmqp.run_bimanual_tote_harness(frame_skip=0)
+
+        non_rim_end = (
+            [
+                bmqp.BimanualToteContactSnapshot(
+                    right_hand_tote_force_n=10.0,
+                    left_hand_tote_force_n=10.0,
+                    right_handle_rim_contacts=1,
+                    left_handle_rim_contacts=1,
+                )
+            ]
+            * 5
+            + [bmqp.BimanualToteContactSnapshot()] * 5
+            + [
+                bmqp.BimanualToteContactSnapshot(
+                    right_hand_tote_force_n=10.0,
+                    left_hand_tote_force_n=10.0,
+                    right_handle_rim_contacts=0,
+                    left_handle_rim_contacts=0,
+                )
+            ]
+            * 5
+        )
+        non_rim_eval = bmqp.evaluate_bilateral_grasp_dwell(non_rim_end)
+        self.assertFalse(non_rim_eval["acquired"])
+        self.assertEqual(non_rim_eval["end_consecutive_rim_qualified_substeps"], 0)
+
+        partial_stepper = bmqp.BimanualToteStepper.from_scene_data(
+            model_wb, wqp.build_coupling_topology(), data_wb, phase_steps={"approach": 10}
+        )
+        self.assertEqual(partial_stepper.phase_info_at(20)[0], "pre_grasp")
+        with self.assertRaises(ValueError):
+            bmqp.BimanualToteStepper.from_scene_data(
+                model_wb,
+                wqp.build_coupling_topology(),
+                data_wb,
+                phase_steps={"unknown_phase": 5},
+            )
 
         bm_report = bmqp.run_bimanual_tote_harness()
         json.dumps(bm_report, allow_nan=False)
@@ -1993,16 +2041,26 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertTrue(bm_sum["bilateral_grasp_acquired"])
         self.assertGreaterEqual(bm_sum["lift_end_clearance_mm"], 15.0)
         self.assertGreaterEqual(bm_sum["hold_min_clearance_mm"], 10.0)
-        self.assertGreaterEqual(bm_sum["hold_airborne_ratio"], 0.70)
-        self.assertGreaterEqual(abs(bm_sum["shift_end_lateral_x_mm"]), 30.0)
-        self.assertGreaterEqual(bm_sum["settle_upright_cosine"], 0.95)
-        self.assertLessEqual(bm_sum["settle_base_height_error_mm"], 10.0)
+        self.assertGreaterEqual(bm_sum["hold_min_base_corner_clearance_mm"], 1.0)
+        self.assertGreaterEqual(bm_sum["hold_airborne_ratio"], 0.95)
+        self.assertGreaterEqual(bm_sum["shift_min_base_corner_clearance_mm"], 1.0)
+        self.assertGreaterEqual(bm_sum["shift_airborne_ratio"], 0.95)
+        self.assertGreaterEqual(bm_sum["shift_end_lateral_x_mm"], 35.75)
+        self.assertGreaterEqual(bm_sum["settle_upright_cosine"], 0.98)
+        self.assertLessEqual(bm_sum["settle_base_height_error_mm"], 5.0)
         self.assertTrue(bm_sum["settle_table_supported"])
         self.assertTrue(bm_sum["settle_both_hands_released"])
         self.assertGreaterEqual(bm_sum["settle_dwell_substeps"], 10)
         self.assertGreaterEqual(bm_sum["peak_right_hand_tote_force_n"], 2.0)
         self.assertGreaterEqual(bm_sum["peak_left_hand_tote_force_n"], 2.0)
         self.assertEqual(bm_sum["total_hand_table_penetration_substeps"], 0)
+
+        bm_vertical = bmqp.run_bimanual_tote_harness(lateral_shift_m=0.0)
+        json.dumps(bm_vertical, allow_nan=False)
+        self.assertTrue(bm_vertical["passed"], msg=bm_vertical["failure_reasons"])
+        self.assertEqual(bm_vertical["thresholds"]["min_lateral_shift_mm"], 0.0)
+        self.assertGreaterEqual(bm_vertical["summary"]["hold_airborne_ratio"], 0.95)
+        self.assertGreaterEqual(bm_vertical["summary"]["shift_airborne_ratio"], 0.95)
 
         bm_fail = bmqp.run_bimanual_tote_harness(
             phase_steps={"approach": 5, "pre_grasp": 5, "grasp_close": 1}
@@ -2014,13 +2072,22 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         self.assertTrue(all(p["status"] == "skipped" for p in bm_fail["phases"][3:]))
 
         # 4. Track C: unwelded floating-base 416-muscle standing balance + push
-        #    recovery + fail-closed baselines.
+        #    recovery + fail-closed baselines + min_duration_s enforcement.
         with self.assertRaises(ValueError):
             sbqp.run_stand_balance_harness(mode="bad_mode")
         with self.assertRaises(ValueError):
             sbqp.run_stand_balance_harness(duration_s=0.0)
         with self.assertRaises(ValueError):
             sbqp.run_stand_balance_harness(frame_skip=0)
+        with self.assertRaises(ValueError):
+            sbqp.run_stand_balance_harness(min_duration_s=0.0)
+
+        sb_short = sbqp.run_stand_balance_harness(
+            duration_s=1.0, mode="qp_balance", trial_name="short_below_min_duration"
+        )
+        json.dumps(sb_short, allow_nan=False)
+        self.assertFalse(sb_short["passed"])
+        self.assertIn("duration_below_threshold", sb_short["failure_reasons"])
 
         sb_suite = sbqp.run_stand_balance_suite()
         json.dumps(sb_suite, allow_nan=False)
@@ -2049,13 +2116,25 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             "push_lateral_neg_x_12ns",
         ):
             self.assertTrue(by_name[push_name]["passed"])
-            self.assertGreater(
-                by_name[push_name]["perturbation"]["push_applied_substeps"], 0
+            self.assertEqual(
+                by_name[push_name]["perturbation"]["push_applied_substeps"], 75
+            )
+            self.assertAlmostEqual(
+                by_name[push_name]["perturbation"]["push_impulse_ns"], 12.0, places=4
             )
         self.assertFalse(by_name["tonic_baseline_collapse"]["passed"])
         self.assertTrue(by_name["tonic_baseline_collapse"]["matched_expectation"])
         self.assertFalse(by_name["extreme_push_fail_closed_87p5ns"]["passed"])
         self.assertTrue(by_name["extreme_push_fail_closed_87p5ns"]["matched_expectation"])
+        self.assertEqual(
+            by_name["extreme_push_fail_closed_87p5ns"]["perturbation"]["push_applied_substeps"],
+            125,
+        )
+        self.assertAlmostEqual(
+            by_name["extreme_push_fail_closed_87p5ns"]["perturbation"]["push_impulse_ns"],
+            87.5,
+            places=4,
+        )
 
         # 5. Cross-CPU determinism across OPENBLAS_CORETYPE (PRESCOTT vs Haswell)
         #    for Track B (bimanual tote) and Track C (unwelded stand balance).

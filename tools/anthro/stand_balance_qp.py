@@ -486,6 +486,7 @@ def run_stand_balance_harness(
     push_start_s: float = 2.0,
     push_duration_s: float = 0.15,
     trial_name: str = "quiet_stand",
+    min_duration_s: float | None = None,
 ) -> dict[str, Any]:
     """Run unwelded floating-base dynamic standing or push-recovery verification."""
     if mode not in ("qp_balance", "tonic_baseline"):
@@ -503,6 +504,10 @@ def run_stand_balance_harness(
         raise ValueError("push_duration_s must be non-negative and finite")
 
     thresholds = dict(DEFAULT_STAND_BALANCE_THRESHOLDS)
+    if min_duration_s is not None:
+        if not math.isfinite(min_duration_s) or float(min_duration_s) <= 0.0:
+            raise ValueError("min_duration_s must be positive and finite")
+        thresholds["min_duration_s"] = float(min_duration_s)
     topology = wqp.build_coupling_topology()
     spec = compose_anthro_scene.build_anthro_visual_spec(
         lod="lod1",
@@ -548,7 +553,11 @@ def run_stand_balance_harness(
     fbuf = np.zeros(6, dtype=np.float64)
 
     has_push = bool(float(wqp._det_norm(push_vec)) > 0.0 and float(push_duration_s) > 0.0)
-    push_end_s = float(push_start_s) + float(push_duration_s)
+    push_start_substep = int(round(float(push_start_s) / dt_s)) if has_push else 0
+    push_duration_substeps = (
+        max(1, int(round(float(push_duration_s) / dt_s))) if has_push else 0
+    )
+    push_end_substep = push_start_substep + push_duration_substeps
 
     nan_free = True
     actual_steps = 0
@@ -573,7 +582,7 @@ def run_stand_balance_harness(
         aborted = False
         for _ in range(int(frame_skip)):
             data.xfrc_applied[:] = 0.0
-            if has_push and float(push_start_s) <= float(data.time) < push_end_s:
+            if has_push and push_start_substep <= actual_substeps < push_end_substep:
                 data.xfrc_applied[torso_id, :3] = push_vec
                 push_applied_substeps += 1
             mujoco.mj_step(model, data)
@@ -646,7 +655,7 @@ def run_stand_balance_harness(
     failure_reasons: list[str] = []
     if not nan_free:
         failure_reasons.append("nonfinite_state")
-    if sim_time_s + 1e-6 < min(float(duration_s), float(thresholds["min_duration_s"])):
+    if sim_time_s + 1e-6 < float(thresholds["min_duration_s"]):
         failure_reasons.append("duration_below_threshold")
     if not math.isfinite(min_com_z) or min_com_z < float(thresholds["min_com_z_m"]):
         failure_reasons.append("com_z_below_collapse_threshold")
@@ -677,7 +686,11 @@ def run_stand_balance_harness(
         failure_reasons.append("end_com_speed_above_threshold")
 
     passed = bool(nan_free and not failure_reasons)
-    push_impulse_ns = float(wqp._det_norm(push_vec)) * float(push_duration_s) if has_push else 0.0
+    push_impulse_ns = (
+        float(wqp._det_norm(push_vec)) * float(push_applied_substeps) * dt_s
+        if has_push
+        else 0.0
+    )
 
     return {
         "schema": STAND_BALANCE_SCHEMA,

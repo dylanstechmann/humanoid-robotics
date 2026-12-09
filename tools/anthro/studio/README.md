@@ -66,8 +66,9 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   index contact force, peak shear ratio, reactive grasp status, bimanual
   phase / bilateral force / tote lift / lateral shift telemetry, unwelded
   pelvis tilt / upright / bilateral foot support telemetry,
-  and live ImPlot telemetry traces for COM-Z height (`m`) and bilateral foot
-  contact forces (`N`), decoupled from physics execution.
+  and live ImPlot telemetry traces for COM-Z height (`m`), pelvis tilt (`deg`
+  in `physics_stand_balance_qp`), and bilateral foot contact forces (`N`),
+  decoupled from physics execution.
 
 ## Launch
 

@@ -55,39 +55,46 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
 
     _trace_x: list[float] | None = None
     _trace_com_z: list[float] | None = None
+    _trace_pelvis_tilt: list[float] | None = None
     _trace_r_force: list[float] | None = None
     _trace_l_force: list[float] | None = None
     _trace_mode: str = ""
     _trace_sample_idx: int = 0
 
-    def _ensure_trace_buffers(self) -> tuple[list[float], list[float], list[float], list[float]]:
+    def _ensure_trace_buffers(
+        self,
+    ) -> tuple[list[float], list[float], list[float], list[float], list[float]]:
         if (
             self._trace_x is None
             or self._trace_com_z is None
+            or self._trace_pelvis_tilt is None
             or self._trace_r_force is None
             or self._trace_l_force is None
         ):
             self._trace_x = []
             self._trace_com_z = []
+            self._trace_pelvis_tilt = []
             self._trace_r_force = []
             self._trace_l_force = []
         return (
             self._trace_x,
             self._trace_com_z,
+            self._trace_pelvis_tilt,
             self._trace_r_force,
             self._trace_l_force,
         )
 
     def _clear_traces(self) -> None:
-        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
         xs.clear()
         coms.clear()
+        tilts.clear()
         rfs.clear()
         lfs.clear()
         self._trace_sample_idx = 0
 
     def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
-        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
         mode = snapshot.play_mode
         is_physics = mode in (
             "physics_tonic",
@@ -103,12 +110,14 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             self._clear_traces()
             self._trace_mode = mode
 
+        tilt_val = float(getattr(snapshot, "pelvis_tilt_deg", 0.0))
         if is_physics:
             x_val = float(snapshot.sim_time)
             if xs and x_val < xs[-1]:
                 self._clear_traces()
             if xs and abs(x_val - xs[-1]) < 1e-9:
                 coms[-1] = float(snapshot.com_z)
+                tilts[-1] = tilt_val
                 rfs[-1] = float(snapshot.r_foot_force_n)
                 lfs[-1] = float(snapshot.l_foot_force_n)
                 return
@@ -118,6 +127,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
 
         xs.append(x_val)
         coms.append(float(snapshot.com_z))
+        tilts.append(tilt_val)
         rfs.append(float(snapshot.r_foot_force_n))
         lfs.append(float(snapshot.l_foot_force_n))
 
@@ -126,6 +136,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             overflow = len(xs) - limit
             del xs[:overflow]
             del coms[:overflow]
+            del tilts[:overflow]
             del rfs[:overflow]
             del lfs[:overflow]
 
@@ -746,7 +757,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             int(imgui.TreeNodeFlags.DefaultOpen),
         ):
             return
-        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
         is_physics = self.state.play_mode in (
             "physics_tonic",
             "physics_smoke_untrained",
@@ -769,6 +780,17 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     implot.PlotLine("COM z", xs, coms)
             finally:
                 implot.EndPlot()
+
+        if self.state.play_mode == "physics_stand_balance_qp":
+            if implot.BeginPlot(
+                "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
+            ):
+                try:
+                    implot.SetupAxes(x_label, "deg", axis_flags, axis_flags)
+                    if xs:
+                        implot.PlotLine("Pelvis tilt (deg)", xs, tilts)
+                finally:
+                    implot.EndPlot()
 
         if implot.BeginPlot(
             "Foot Contact Forces##AnthroFootForcePlot", imgui.Vec2(-1.0, 110.0)

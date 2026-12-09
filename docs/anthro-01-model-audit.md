@@ -289,7 +289,7 @@ All runs remain exploratory agent-run simulation-only hobby work (`simulation_on
 
 In M16, high wrist orientation stiffness (`kp_r=85`, `imp_p=9`) and small FISTA smoothing (`reg_smooth=1e-3`, no proximal EMA) on the low-inertia `lunate_l` wrist during `pre_grasp` and `pinch_close` produced `2.96-3.31` rad/s wrist chatter that caused `vial_to_tote` `friction_high_1p05` to sit at `34.4526` mm slip (`0.55` mm headroom) and caused combined low-friction + mass corners (`mass_light_0p95_friction_low_0p90`, `mass_heavy_1p15_friction_low_0p90`) to lose thumb contact at the end of `pinch_close`.
 
-M17 adds Stage-2-only proximal/wrist damping (`WRIST_DAMP_PRE_GRASP=1.0`, `WRIST_DAMP_PINCH_CLOSE=1.0`, `WRIST_DAMP_REG_SMOOTH=0.18`, `WRIST_DAMP_PROX_EMA=0.45`) during `pre_grasp` and `pinch_close`, leaving Stage 1 (`ti_musc` finger closure) responsive while damping the wrist orientation loop and proximal muscle FISTA solve. In addition, `_build_perturbed_pick_place_scene` scales left-hand contact geoms by `vial_friction_scale` whenever `vial_friction_scale < 1.0` so MuJoCo's equal-priority `max(geom1, geom2)` contact-friction rule does not mask low-friction perturbations (`0.90x`, `0.08x`) behind the `1.0` default finger friction. Additive `wrist_velocity_rad_s` telemetry (`pro_sup_l`, `deviation_l`, `flexion_l` max and RMS) on nominal tabletop pick-and-place (`--mode pick_place`, `hold_max_drift_mm = 14.8357` mm `< 15.0` mm) drops sharply:
+M17 adds Stage-2-only proximal/wrist damping (`WRIST_DAMP_PRE_GRASP=1.0`, `WRIST_DAMP_PINCH_CLOSE=1.0`, `WRIST_DAMP_REG_SMOOTH=0.18`, `WRIST_DAMP_PROX_EMA=0.45`) during `pre_grasp` and `pinch_close`, leaving Stage 1 (`ti_musc` finger closure) responsive while damping the wrist orientation loop and proximal muscle FISTA solve. In addition, `_build_perturbed_pick_place_scene` scales left-hand contact geoms by `vial_friction_scale` whenever `vial_friction_scale < 1.0` so MuJoCo's equal-priority `max(geom1, geom2)` contact-friction rule does not mask low-friction perturbations (`0.90x`, `0.08x`) behind the `1.0` default finger friction (scales `>= 1.0` keep left-hand friction at `1.0` and scale vial-table friction only, preserving M15/M16 high-friction semantics). Additive `wrist_velocity_rad_s` telemetry (`pro_sup_l`, `deviation_l`, `flexion_l` max and RMS) on both tabletop (`--mode pick_place`, `hold_max_drift_mm = 14.8357` mm `< 15.0` mm) and vial-into-tote (`--mode vial_to_tote`) drops sharply:
 
 | Phase | M16 Max `(pro_sup_l, deviation_l, flexion_l)` rad/s | M17 Max `(pro_sup_l, deviation_l, flexion_l)` rad/s | M16 RMS rad/s | M17 RMS rad/s |
 | :--- | :---: | :---: | :---: | :---: |
@@ -352,19 +352,19 @@ Out-of-envelope perturbations (`0.08x` friction on both tabletop and vial-to-tot
 
 `tools/anthro/bimanual_tote_qp.py` (CLI `--mode bimanual_tote`, schema `humanoid-robotics/bimanual-tote-harness/1`) executes a 9-phase (`990` steps / `4,950` substeps = `9.9` s) dynamic bimanual tote handling sequence on the `1.2` kg `calibration_tote` (`include_workbench=True`, `include_tote=True`, `include_prop=False`, `dynamic_props=True`, `pelvis_weld_stand=True`) using symmetric bilateral arm/hand coupling-aware IK (`ARM_IND_JOINTS_R | ARM_IND_JOINTS_L | TRUNK_IND_JOINTS`), a unified 71-DOF 416-muscle FISTA QP controller, and bilateral zero-oracle fingertip tactile sensing (`read_bilateral_hand_tactile_feedback`). Without crossing arms, the right hand hooks through `tote_left_handle_site` (`-X` cutout) and the left hand hooks through `tote_right_handle_site` (`+X` cutout, `0.248` m handle span) beneath both handle rim bars:
 
-| Phase | Steps / Substeps | End Lift Clr (mm) | Peak Lift Clr (mm) | Airborne Ratio | End Lateral X (mm) | End R / L Tote Force (N) | End Upright Cos | Hand/Table Pen |
-| :--- | :---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: |
-| `approach` | `140 / 700` | `-0.0009` | `0.0105` | `0.0014` | `-0.2042` | `0.00 / 0.00` | `1.0000` | `0` |
-| `pre_grasp` | `80 / 400` | `-0.0498` | `0.3333` | `0.0350` | `-1.8401` | `0.00 / 9.92` | `1.0000` | `0` |
-| `grasp_close` | `110 / 550` | `-0.0117` | `0.7752` | `0.1218` | `+1.1542` | `93.93 / 131.81` | `1.0000` | `0` |
-| `lift` | `140 / 700` | `+34.8584` | `+36.6063` | `0.5986` | `+0.1379` | `95.81 / 68.10` | `0.9828` | `0` |
-| `hold` | `60 / 300` | `+19.7751` | `+35.3526` | `0.8933` | `+1.6641` | `99.06 / 89.23` | `0.9944` | `0` |
-| `shift` | `140 / 700` | `+23.8944` | `+28.1063` | `0.9171` | `+57.3632` | `51.06 / 117.40` | `0.9932` | `0` |
-| `lower` | `120 / 600` | `-0.0041` | `+24.8140` | `0.4300` | `+59.8525` | `93.98 / 128.16` | `1.0000` | `0` |
-| `release` | `90 / 450` | `+0.1274` | `+1.2897` | `0.0378` | `+59.6254` | `0.00 / 3.21` | `1.0000` | `0` |
-| `settle` | `110 / 550` | `-0.0009` | `+0.1096` | `0.0018` | `+59.6057` | `0.00 / 0.00` | `1.0000` | `0` |
+| Phase | Steps / Substeps | End Lift Clr (mm) | Peak Lift Clr (mm) | Min Base-Corner Clr (mm) | Airborne Ratio | End Lateral X (mm) | End R / L Tote Force (N) | End Upright Cos | Hand/Table Pen |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: | ---: |
+| `approach` | `140 / 700` | `-0.0009` | `0.0105` | `-0.1109` | `0.0014` | `-0.2042` | `0.00 / 0.00` | `1.0000` | `0` |
+| `pre_grasp` | `80 / 400` | `-0.0498` | `0.3333` | `-0.2222` | `0.0350` | `-1.8401` | `0.00 / 9.92` | `1.0000` | `0` |
+| `grasp_close` | `110 / 550` | `-0.0117` | `0.7752` | `-0.3399` | `0.1218` | `+1.1542` | `93.93 / 131.81` | `1.0000` | `0` |
+| `lift` | `140 / 700` | `+87.9471` | `+92.6530` | `-0.7303` | `0.6929` | `+1.8922` | `102.29 / 94.11` | `0.9537` | `0` |
+| `hold` | `60 / 300` | `+46.9602` | `+89.4202` | `+1.6950` | `1.0000` | `+0.2107` | `109.37 / 101.15` | `0.9738` | `0` |
+| `shift` | `140 / 700` | `+58.7970` | `+73.6202` | `+3.9619` | `1.0000` | `+52.4552` | `106.53 / 76.83` | `0.9703` | `0` |
+| `lower` | `120 / 600` | `+0.4962` | `+59.8732` | `-0.7642` | `0.5483` | `+56.8282` | `82.81 / 109.79` | `1.0000` | `0` |
+| `release` | `90 / 450` | `+0.0039` | `+0.6841` | `-0.3322` | `0.0556` | `+57.5891` | `0.00 / 16.56` | `1.0000` | `0` |
+| `settle` | `110 / 550` | `-0.0009` | `+0.4527` | `-0.1518` | `0.0000` | `+57.6802` | `0.00 / 0.00` | `1.0000` | `0` |
 
-Summary gates: `passed: true`, `completed: true`, `failure_reasons: []`, `bilateral_grasp_acquired: true` (`384` consecutive bilateral rim-contact substeps), `lift_end_clearance_mm: 34.8584` (`>= 15.0` mm), `hold_min_clearance_mm: 19.7035` (`>= 10.0` mm), `hold_airborne_ratio: 0.893333` (`>= 0.70`), `shift_end_lateral_x_mm: 57.3632` (`>= 30.0` mm), `settle_lateral_x_mm: 59.6057`, `settle_base_height_error_mm: 0.0009` (`<= 10.0` mm), `settle_upright_cosine: 1.0` (`>= 0.95`), `settle_table_supported: true`, `settle_both_hands_released: true`, `settle_dwell_substeps: 243` (`>= 10`), `peak_right_hand_tote_force_n: 150.3799` N, `peak_left_hand_tote_force_n: 183.6111` N, `peak_right_tactile_force_n: 28.0360` N, `peak_left_tactile_force_n: 28.0984` N, `total_hand_table_penetration_substeps: 0`. Truncated grasp acquisition (`phase_steps={"approach": 5, "pre_grasp": 5, "grasp_close": 1}`) fails closed (`completed: false`, `passed: false`, `failure_reasons: ["bilateral_grasp_not_acquired"]`, downstream phases `skipped`).
+Summary gates: `passed: true`, `completed: true`, `failure_reasons: []`, `bilateral_grasp_acquired: true` (`384` consecutive bilateral rim-contact substeps), `lift_end_clearance_mm: 87.9471` (`>= 15.0` mm), `hold_min_clearance_mm: 45.5246` (`>= 10.0` mm), `hold_min_base_corner_clearance_mm: 1.6950` (`>= 1.0` mm), `hold_airborne_ratio: 1.0` (`>= 0.95`), `shift_min_base_corner_clearance_mm: 3.9619` (`>= 1.0` mm), `shift_airborne_ratio: 1.0` (`>= 0.95`), `shift_end_lateral_x_mm: +52.4552` (signed `>= 35.75` mm), `settle_lateral_x_mm: +57.6802`, `settle_lateral_y_mm: +0.0437`, `settle_base_height_error_mm: 0.0009` (`<= 5.0` mm), `settle_upright_cosine: 1.0` (`>= 0.98`), `settle_table_supported: true`, `settle_both_hands_released: true`, `settle_dwell_substeps: 242` (`>= 10`), `peak_right_hand_tote_force_n: 159.1404` N, `peak_left_hand_tote_force_n: 179.5532` N, `peak_right_tactile_force_n: 28.0360` N, `peak_left_tactile_force_n: 28.0984` N, `total_hand_table_penetration_substeps: 0`. Pure vertical lift (`lateral_shift_m=0.0`) and negative lateral shift (`lateral_shift_m=-0.055`) also pass cleanly with `1.0` airborne hold/shift ratios, while truncated grasp acquisition (`phase_steps={"approach": 5, "pre_grasp": 5, "grasp_close": 1}`) and non-rim end dwell fail closed (`bilateral_grasp_not_acquired`).
 
 ### 9.3 Track C: Unwelded Floating-Base 416-Muscle Standing Balance & Push Recovery
 
@@ -376,23 +376,24 @@ Summary gates: `passed: true`, `completed: true`, `failure_reasons: []`, `bilate
 
 Measured MuJoCo `4.1.0` suite results (**7/7 matched expectations**, `passed: true`, `nan_free: true`, `failure_reasons: []`):
 
-| Trial | Mode | Expected | Passed | Sim Time (s) | Push Impulse | Min COM Z (m) | Max Tilt (deg) | End Tilt (deg) | Bilateral Ratio | End Speed (m/s) | End R/L Contact (N) | End R/L Sensor (N) |
+| Trial | Mode | Expected | Passed | Sim Time (s) | Push Impulse (Substeps) | Min COM Z (m) | Max Tilt (deg) | End Tilt (deg) | Bilateral Ratio | End Speed (m/s) | End R/L Contact (N) | End R/L Sensor (N) |
 | :--- | :--- | :---: | :---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | :---: | :---: |
-| `quiet_stand_6s` | `qp_balance` | `true` | `true` | `6.0` | none | `0.93334` | `8.2408` | `7.1647` | `1.0000` | `0.00687` | `399.6 / 502.5` | `131.5 / 133.7` |
-| `push_forward_12ns` | `qp_balance` | `true` | `true` | `5.5` | `-80 N Y x 0.15 s (12 N*s)` | `0.93270` | `8.5876` | `6.2634` | `1.0000` | `0.01949` | `410.6 / 362.8` | `122.3 / 238.6` |
-| `push_backward_12ns` | `qp_balance` | `true` | `true` | `5.5` | `+80 N Y x 0.15 s (12 N*s)` | `0.93395` | `7.5972` | `5.4947` | `1.0000` | `0.02252` | `412.6 / 436.1` | `189.6 / 419.6` |
-| `push_lateral_pos_x_12ns` | `qp_balance` | `true` | `true` | `5.5` | `+80 N X x 0.15 s (12 N*s)` | `0.93384` | `7.5972` | `5.6026` | `0.9852` | `0.02238` | `371.2 / 430.7` | `358.5 / 416.4` |
-| `push_lateral_neg_x_12ns` | `qp_balance` | `true` | `true` | `5.5` | `-80 N X x 0.15 s (12 N*s)` | `0.93395` | `7.6524` | `5.4787` | `0.9981` | `0.01905` | `449.9 / 363.3` | `144.9 / 333.0` |
-| `tonic_baseline_collapse` | `tonic_baseline` | `false` | `false` | `5.0` | none (`u = 0.05`) | `0.12434` | `126.2382` | `106.3994` | `0.8796` | `0.00032` | `61.4 / 61.8` | `75.9 / 76.2` |
-| `extreme_push_fail_closed_87p5ns` | `qp_balance` | `false` | `false` | `5.0` | `+350 N Y x 0.25 s (87.5 N*s)` | `0.12343` | `102.2297` | `91.0722` | `0.5612` | `0.00861` | `0.0 / 0.0` | `0.0 / 0.0` |
+| `quiet_stand_6s` | `qp_balance` | `true` | `true` | `6.0` | none (`0`) | `0.93334` | `8.2408` | `7.1647` | `1.0000` | `0.00687` | `399.6 / 502.5` | `131.5 / 133.7` |
+| `push_forward_12ns` | `qp_balance` | `true` | `true` | `5.5` | `-80 N Y x 0.15 s (12.0 N*s, 75)` | `0.93168` | `9.0600` | `4.9950` | `1.0000` | `0.01116` | `472.0 / 347.2` | `472.0 / 327.9` |
+| `push_backward_12ns` | `qp_balance` | `true` | `true` | `5.5` | `+80 N Y x 0.15 s (12.0 N*s, 75)` | `0.93395` | `7.5972` | `6.0878` | `1.0000` | `0.00385` | `437.8 / 324.6` | `412.9 / 215.6` |
+| `push_lateral_pos_x_12ns` | `qp_balance` | `true` | `true` | `5.5` | `+80 N X x 0.15 s (12.0 N*s, 75)` | `0.93395` | `7.5972` | `5.0568` | `0.9815` | `0.00742` | `434.1 / 355.4` | `422.4 / 333.8` |
+| `push_lateral_neg_x_12ns` | `qp_balance` | `true` | `true` | `5.5` | `-80 N X x 0.15 s (12.0 N*s, 75)` | `0.93357` | `7.8078` | `5.8326` | `0.9963` | `0.01614` | `508.0 / 372.0` | `470.4 / 317.2` |
+| `tonic_baseline_collapse` | `tonic_baseline` | `false` | `false` | `5.0` | none (`u = 0.05`, `0`) | `0.12434` | `126.2382` | `106.3994` | `0.8796` | `0.00032` | `61.4 / 61.8` | `75.9 / 76.2` |
+| `extreme_push_fail_closed_87p5ns` | `qp_balance` | `false` | `false` | `5.0` | `+350 N Y x 0.25 s (87.5 N*s, 125)` | `0.12359` | `100.9751` | `90.9642` | `0.5490` | `0.00984` | `0.0 / 0.0` | `0.0 / 0.0` |
 
-Honest physical scope caveat: Track C demonstrates static bilateral standing (`>= 6.0` s) and bounded `12.0` N*s horizontal torso push recovery on flat ground. It does **not** perform stepping, walking, uneven-terrain locomotion, or unwelded whole-body manipulation (Tracks A and B remain `pelvis_weld_stand=True`).
+Sub-threshold runs (e.g., `duration_s=1.0 < 5.0`) also fail closed (`duration_below_threshold`). Honest physical scope caveat: Track C demonstrates static bilateral standing (`>= 6.0` s; also verified to `15.0` s with `min_com_z=0.93334` m and `end_tilt=5.2847` deg) and bounded `12.0` N*s horizontal torso push recovery on flat ground. It does **not** perform stepping, walking, uneven-terrain locomotion, or unwelded whole-body manipulation (Tracks A and B remain `pelvis_weld_stand=True`).
 
 ### 9.4 Cross-CPU Bit-for-Bit Determinism & MuJoCo Studio Integration
 
 All linear algebra across Tracks A, B, and C uses MuJoCo C-BLAS (`_det_*`) helpers rather than OpenBLAS SIMD-dispatch matmuls, producing bit-for-bit identical SHA-256 JSON across all four `OPENBLAS_CORETYPE` architectures (`PRESCOTT`, `Haswell`, `SkylakeX`, `Zen`, `OPENBLAS_NUM_THREADS=1`):
 - Track A (`workbench_reach_qp.py --mode pick_place`): `ede383ba18380868a91b9bf6aa1c427252ea54b84b8e689fa5bfe7beb31d5f65`
-- Track B (`bimanual_tote_qp.py`): `d97ccac03cea0a586093efc4238901db8877e4c3d5448e0133178fc8235e37c0`
+- Track B (`bimanual_tote_qp.py`): `8741b95563ebd255e7e3a7a47640b45596f3ff096fdf4a0a301fa3606a4dcb96`
 - Track C (`stand_balance_qp.py --mode quiet --duration-s 6.0`): `f165cccafc3f9c7569ced6618543b81fa8eac55a7e954ee11bb3038d29e38b4c`
+- Track C (`stand_balance_qp.py --mode suite`): `cf04e5fc12aeba93cd223ae082fc8c3ca1e5becba133cb46e5ae7eb69007ee45`
 
-`tools/anthro/studio/` adds `bimanual_tote_lift` (`physics_bimanual_tote_qp`) and `unwelded_stand_balance` (`physics_stand_balance_qp`) to `WORKBENCH_PRESETS` / `PLAY_MODES` alongside backward-compatible `PlaybackStateSnapshot` fields (`bimanual_phase`, `bimanual_grasp_retained`, `bimanual_right_force_n`, `bimanual_left_force_n`, `bimanual_tote_lift_mm`, `bimanual_tote_shift_mm`, `pelvis_tilt_deg`, `balance_upright`, `balance_bilateral_support`), Dear ImGui preset buttons and telemetry rows, `ReplayPickPlaceEvent` routing, paused `SimHistory` scrub sync, bare-scene safety, and `OBS_DIM=1515` invariance.
+`tools/anthro/studio/` adds `bimanual_tote_lift` (`physics_bimanual_tote_qp`) and `unwelded_stand_balance` (`physics_stand_balance_qp`) to `WORKBENCH_PRESETS` / `PLAY_MODES` alongside backward-compatible `PlaybackStateSnapshot` fields (`bimanual_phase`, `bimanual_grasp_retained`, `bimanual_right_force_n`, `bimanual_left_force_n`, `bimanual_tote_lift_mm`, `bimanual_tote_shift_mm`, `pelvis_tilt_deg`, `balance_upright`, `balance_bilateral_support`), Dear ImGui preset buttons, telemetry rows, a live `Pelvis Tilt (deg)` ImPlot trace in `physics_stand_balance_qp`, `ReplayPickPlaceEvent` routing, exact control-grid/history resync across paused and resumed unaligned `SimHistory` scrubs, bare-scene safety, and `OBS_DIM=1515` invariance.

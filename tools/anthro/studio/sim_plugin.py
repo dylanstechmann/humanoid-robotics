@@ -337,6 +337,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _bm_left_force_n: float | None = None
     _bm_tote_lift_mm: float | None = None
     _bm_tote_shift_mm: float | None = None
+    _bm_ctrl_history: (
+        list[tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]
+        | None
+    ) = None
     _bal_controller: Any = None
     _bal_mod_gen: int = -1
     _bal_start_time: float | None = None
@@ -513,6 +517,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._bm_left_force_n = None
         self._bm_tote_lift_mm = None
         self._bm_tote_shift_mm = None
+        self._bm_ctrl_history = None
+        self._qp_wrist_error_mm = 0.0
 
     def _reset_balance_state(self) -> None:
         self._bal_controller = None
@@ -934,9 +940,44 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self._bm_tote_init_pos = None
             self._qp_resync_controller = True
         if self._qp_resync_controller:
-            self._bm_stepper.resync_from_data(model, data)
+            self._resync_bimanual_from_history_or_data(model, data)
             self._qp_resync_controller = False
         return bm_mod, self._bm_stepper
+
+    def _resync_bimanual_from_history_or_data(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._bm_stepper is None:
+            return
+        sim_t = float(data.time)
+        if self._bm_ctrl_history:
+            self._bm_ctrl_history = [
+                entry for entry in self._bm_ctrl_history if entry[0] <= sim_t + 1e-9
+            ]
+        if self._bm_ctrl_history:
+            grid_t, ctrl_h, int_before, ap_before, int_after, ap_after = (
+                self._bm_ctrl_history[-1]
+            )
+            dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
+            if sim_t <= grid_t + 1e-9:
+                # Resuming right at the start of this control interval: restore
+                # pre-step controller state so this control step runs once cleanly.
+                self._bm_stepper.controller._int_err[:] = int_before
+                self._bm_stepper.controller._a_prev[:] = ap_before
+                self._bm_ctrl_history.pop()
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                return
+            if sim_t < grid_t + dt_ctrl - 1e-9:
+                # Resuming mid-interval after this control step already fired:
+                # restore post-step controller state and hold the interval's ctrl
+                # until the next grid boundary.
+                self._bm_stepper.controller._int_err[:] = int_after
+                self._bm_stepper.controller._a_prev[:] = ap_after
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                return
+        self._bm_stepper.resync_from_data(model, data)
 
     def _update_bimanual_telemetry(
         self,
@@ -989,10 +1030,30 @@ class AnthroSimPlugin(plugin.SimPlugin):
         bm_mod, stepper = self._ensure_bimanual_tote_qp(model, data)
         t0 = 0.0 if self._bm_start_time is None else float(self._bm_start_time)
         elapsed = max(0.0, float(data.time) - t0)
-        ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
+        ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        grid_t = t0 + float(ctrl_step) * dt_ctrl
+        int_before = stepper.controller._int_err.copy()
+        ap_before = stepper.controller._a_prev.copy()
         ctrl, phase_name, target_wrists = stepper.step_at(
             model, data, ctrl_step, dt_ctrl
         )
+        if self._bm_ctrl_history is None:
+            self._bm_ctrl_history = []
+        self._bm_ctrl_history = [
+            entry for entry in self._bm_ctrl_history if entry[0] < grid_t - 1e-9
+        ]
+        self._bm_ctrl_history.append(
+            (
+                float(grid_t),
+                ctrl.copy(),
+                int_before,
+                ap_before,
+                stepper.controller._int_err.copy(),
+                stepper.controller._a_prev.copy(),
+            )
+        )
+        if len(self._bm_ctrl_history) > 2000:
+            del self._bm_ctrl_history[: len(self._bm_ctrl_history) - 2000]
         self._update_bimanual_telemetry(
             bm_mod, model, data, phase_name, target_wrists
         )
@@ -1074,7 +1135,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             dt_ctrl = float(model.opt.timestep) * max(
                 1, int(self.policy_frame_skip)
             )
-            ctrl_step = max(0, int(round(max(0.0, float(data.time) - t0) / dt_ctrl)))
+            ctrl_step = max(
+                0, int(math.floor(max(0.0, float(data.time) - t0) / dt_ctrl + 1e-9))
+            )
             phase_name, _, _, target_wrists = self._bm_stepper.phase_info_at(ctrl_step)
             self._update_bimanual_telemetry(
                 bm_mod, model, data, phase_name, target_wrists
@@ -1819,6 +1882,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
             dt_ctrl = float(event.model.opt.timestep) * max(
                 1, int(self.policy_frame_skip)
             )
+            if (
+                self._is_bimanual_mode(self.play_mode)
+                and self._qp_resync_controller
+                and self._bm_stepper is not None
+            ):
+                self._resync_bimanual_from_history_or_data(event.model, event.data)
+                self._qp_resync_controller = False
             need_ctrl = (
                 self._last_policy_ctrl is None
                 or self._last_policy_ctrl_time is None
@@ -1826,27 +1896,40 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 or (sim_time - self._last_policy_ctrl_time) >= (dt_ctrl - 1e-9)
             )
             if need_ctrl:
+                grid_t0: float | None = None
                 if self.play_mode == "physics_workbench_qp":
                     ctrl = self._compute_workbench_qp_ctrl(
                         event.model, event.data, dt_ctrl
                     )
+                    grid_t0 = self._qp_start_time
                 elif self._is_pick_place_mode(self.play_mode):
                     ctrl = self._compute_pick_place_qp_ctrl(
                         event.model, event.data, dt_ctrl
                     )
+                    grid_t0 = self._pp_start_time
                 elif self._is_bimanual_mode(self.play_mode):
                     ctrl = self._compute_bimanual_tote_qp_ctrl(
                         event.model, event.data, dt_ctrl
                     )
+                    grid_t0 = self._bm_start_time
                 elif self._is_balance_mode(self.play_mode):
                     ctrl = self._compute_balance_qp_ctrl(event.model, event.data)
+                    grid_t0 = self._bal_start_time
                 else:
                     obs = self._compute_obs_for_policy(event.model, event.data)
                     ctrl = export_policy.infer_compiled_policy_numpy(
                         self._ensure_compiled_policy(), obs
                     )
                 self._last_policy_ctrl = ctrl
-                self._last_policy_ctrl_time = sim_time
+                if grid_t0 is not None and dt_ctrl > 0.0:
+                    # Re-lock to the exact t0 + k * dt_ctrl control grid after
+                    # unaligned SimHistory backward scrub + resume.
+                    grid_k = math.floor(
+                        max(0.0, sim_time - float(grid_t0)) / dt_ctrl + 1e-9
+                    )
+                    self._last_policy_ctrl_time = float(grid_t0) + float(grid_k) * dt_ctrl
+                else:
+                    self._last_policy_ctrl_time = sim_time
             assert self._last_policy_ctrl is not None
             event.data.ctrl[:ANTHRO_NU] = self._last_policy_ctrl[:ANTHRO_NU]
 

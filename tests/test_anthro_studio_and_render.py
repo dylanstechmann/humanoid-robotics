@@ -303,6 +303,7 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
             "Tote Lift",
             "Tote Shift X",
             "Pelvis Tilt",
+            "AnthroPelvisTiltPlot",
             "Balance Upright",
             "Bilateral Support",
         ):
@@ -2694,6 +2695,8 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 imgui.NewFrame()
                 viewer_inst.build_gui()
                 imgui.EndFrame()
+                if snap_case.play_mode == "physics_stand_balance_qp":
+                    self.assertTrue(viewer_inst._trace_pelvis_tilt)
         finally:
             ui.close()
 
@@ -2772,16 +2775,20 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         self.assertEqual(bm_plugin.play_mode, "physics_bimanual_tote_qp")
         bm_plugin.on_post_model(studio_messages.PostModelEvent(model=bm_m, data=bm_d))
 
-        # Step through approach (700) + pre_grasp (400) + grasp_close (550) + early lift (250) = 1900 substeps.
-        early_approach_frame: dict[str, object] | None = None
+        # Step through approach (700) + pre_grasp (400) + grasp_close (550) + lift (700) = 2350 substeps
+        # while recording real MuJoCo Studio SimHistory frames.
+        bm_hist = studio_sim.SimHistory()
+        bm_ux_state = studio_ux.UxState()
+        studio_ux.reset_history(bm_hist, bm_ux_state, bm_m, bm_d)
         peak_bm_r = 0.0
         peak_bm_l = 0.0
         saw_bm_grasp = False
-        for step_idx in range(1900):
+        for _ in range(2350):
             bm_plugin.on_pre_step(studio_messages.PreStepEvent(model=bm_m, data=bm_d))
             bm_plugin.on_step(studio_messages.StepEvent(model=bm_m, data=bm_d))
             mujoco.mj_step(bm_m, bm_d)
             bm_plugin.on_post_step(studio_messages.PostStepEvent(model=bm_m, data=bm_d))
+            studio_ux.record_history(bm_hist, bm_ux_state, bm_m, bm_d)
             snap = bm_handle.sent_snapshots[-1]
             if snap.bimanual_right_force_n is not None:
                 peak_bm_r = max(peak_bm_r, float(snap.bimanual_right_force_n))
@@ -2789,13 +2796,6 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 peak_bm_l = max(peak_bm_l, float(snap.bimanual_left_force_n))
             if snap.bimanual_grasp_retained:
                 saw_bm_grasp = True
-            if step_idx == 100:
-                early_approach_frame = {
-                    "qpos": bm_d.qpos.copy(),
-                    "qvel": bm_d.qvel.copy(),
-                    "act": bm_d.act.copy(),
-                    "time": float(bm_d.time),
-                }
 
         bm_obs = bm_plugin._compute_obs_for_policy(bm_m, bm_d)
         self.assertEqual(bm_obs.shape, (export_policy.OBS_DIM,))
@@ -2807,20 +2807,47 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         self.assertGreater(peak_bm_r, 5.0)
         self.assertGreater(peak_bm_l, 5.0)
         self.assertIsNotNone(bm_lift_snap.bimanual_tote_lift_mm)
+        self.assertGreaterEqual(float(bm_lift_snap.bimanual_tote_lift_mm), 40.0)
         self.assertIsNotNone(bm_lift_snap.bimanual_tote_shift_mm)
 
-        # Paused backward SimHistory scrub back to approach restores bimanual_phase.
-        assert early_approach_frame is not None
-        bm_d.qpos[:] = early_approach_frame["qpos"]
-        bm_d.qvel[:] = early_approach_frame["qvel"]
-        bm_d.act[:] = early_approach_frame["act"]
-        bm_d.time = float(early_approach_frame["time"])
-        mujoco.mj_forward(bm_m, bm_d)
-        bm_plugin.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-100))
+        # Paused backward SimHistory scrub to an UNALIGNED mid-interval frame
+        # restores bimanual_phase AND resumes cleanly back through lift without
+        # losing grasp or phase-shifting the control grid.
+        scrub_back = 1249  # t = 2.202s (mid-interval in grasp_close)
+        studio_ux.load_history_frame(bm_hist, bm_m, bm_d, -scrub_back)
+        bm_plugin.on_sim_history_scrub(
+            studio_sim_history.SimHistorySnapshot(index=-scrub_back)
+        )
         bm_plugin.on_pre_step(studio_messages.PreStepEvent(model=bm_m, data=bm_d))
         bm_plugin.on_post_step(studio_messages.PostStepEvent(model=bm_m, data=bm_d))
         bm_scrub_snap = bm_handle.sent_snapshots[-1]
-        self.assertEqual(bm_scrub_snap.bimanual_phase, "approach")
+        self.assertEqual(bm_scrub_snap.bimanual_phase, "grasp_close")
+
+        bm_plugin.on_pause(
+            studio_messages.RequestPauseEvent(
+                pause_state=studio_sim.PauseState.UNPAUSED
+            )
+        )
+        for _ in range(scrub_back):
+            bm_plugin.on_pre_step(studio_messages.PreStepEvent(model=bm_m, data=bm_d))
+            bm_plugin.on_step(studio_messages.StepEvent(model=bm_m, data=bm_d))
+            mujoco.mj_step(bm_m, bm_d)
+            bm_plugin.on_post_step(studio_messages.PostStepEvent(model=bm_m, data=bm_d))
+        bm_resumed_snap = bm_handle.sent_snapshots[-1]
+        self.assertEqual(bm_resumed_snap.bimanual_phase, "lift")
+        self.assertTrue(bm_resumed_snap.bimanual_grasp_retained)
+        self.assertIsNotNone(bm_resumed_snap.bimanual_tote_lift_mm)
+        self.assertGreaterEqual(float(bm_resumed_snap.bimanual_tote_lift_mm), 40.0)
+
+        # Scrubbing earlier than _bm_start_time resets stale qp_wrist_error_mm to 0.0.
+        bm_plugin._bm_start_time = 1.0
+        bm_d.time = 0.2
+        bm_plugin.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-10))
+        bm_plugin.on_pre_step(studio_messages.PreStepEvent(model=bm_m, data=bm_d))
+        bm_plugin.on_post_step(studio_messages.PostStepEvent(model=bm_m, data=bm_d))
+        bm_early_snap = bm_handle.sent_snapshots[-1]
+        self.assertEqual(bm_early_snap.bimanual_phase, "")
+        self.assertEqual(bm_early_snap.qp_wrist_error_mm, 0.0)
 
         # ReplayPickPlaceEvent replays bimanual mode cleanly from t = 0 without extra reload.
         reloads_before = bm_handle.reloaded
@@ -2893,11 +2920,15 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         self.assertEqual(bal_plugin.play_mode, "physics_stand_balance_qp")
         bal_plugin.on_post_model(studio_messages.PostModelEvent(model=bal_m, data=bal_d))
 
+        bal_hist = studio_sim.SimHistory()
+        bal_ux_state = studio_ux.UxState()
+        studio_ux.reset_history(bal_hist, bal_ux_state, bal_m, bal_d)
         for _ in range(500):
             bal_plugin.on_pre_step(studio_messages.PreStepEvent(model=bal_m, data=bal_d))
             bal_plugin.on_step(studio_messages.StepEvent(model=bal_m, data=bal_d))
             mujoco.mj_step(bal_m, bal_d)
             bal_plugin.on_post_step(studio_messages.PostStepEvent(model=bal_m, data=bal_d))
+            studio_ux.record_history(bal_hist, bal_ux_state, bal_m, bal_d)
 
         bal_obs = bal_plugin._compute_obs_for_policy(bal_m, bal_d)
         self.assertEqual(bal_obs.shape, (export_policy.OBS_DIM,))
@@ -2909,6 +2940,26 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         self.assertLessEqual(bal_snap.pelvis_tilt_deg, 15.0)
         self.assertTrue(bal_snap.balance_upright)
         self.assertTrue(bal_snap.balance_bilateral_support)
+
+        # Unaligned SimHistory scrub + resume in unwelded balance stays upright.
+        studio_ux.load_history_frame(bal_hist, bal_m, bal_d, -251)
+        bal_plugin.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-251))
+        bal_plugin.on_pre_step(studio_messages.PreStepEvent(model=bal_m, data=bal_d))
+        bal_plugin.on_post_step(studio_messages.PostStepEvent(model=bal_m, data=bal_d))
+        bal_plugin.on_pause(
+            studio_messages.RequestPauseEvent(
+                pause_state=studio_sim.PauseState.UNPAUSED
+            )
+        )
+        for _ in range(251):
+            bal_plugin.on_pre_step(studio_messages.PreStepEvent(model=bal_m, data=bal_d))
+            bal_plugin.on_step(studio_messages.StepEvent(model=bal_m, data=bal_d))
+            mujoco.mj_step(bal_m, bal_d)
+            bal_plugin.on_post_step(studio_messages.PostStepEvent(model=bal_m, data=bal_d))
+        bal_resumed_snap = bal_handle.sent_snapshots[-1]
+        self.assertGreaterEqual(bal_resumed_snap.com_z, 0.78)
+        self.assertLessEqual(bal_resumed_snap.pelvis_tilt_deg, 15.0)
+        self.assertTrue(bal_resumed_snap.balance_upright)
 
         bal_reloads_before = bal_handle.reloaded
         bal_plugin.on_replay_pick_place(msg_mod.ReplayPickPlaceEvent())
@@ -2963,6 +3014,8 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 imgui.NewFrame()
                 viewer_inst.build_gui()
                 imgui.EndFrame()
+                if snap_case.play_mode == "physics_stand_balance_qp":
+                    self.assertTrue(viewer_inst._trace_pelvis_tilt)
         finally:
             ui.close()
 
