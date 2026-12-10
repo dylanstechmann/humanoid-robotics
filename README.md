@@ -136,4 +136,41 @@ uv run --no-project rl/train_ppo.py \
   --quality-label trained_candidate
 ```
 
+## Milestone 18 Tactile Centering & Unwelded Manipulation (MuJoCo 4.1.0 Simulation Only)
+
+In this personal hobby and learning repository, agent-run MuJoCo `4.1.0`
+simulations (built on `MyoHub/myo_sim` `0.2.5` Apache-2.0 anatomy and
+MuJoCo `4.1.0` Apache-2.0 physics; distinct from owner-reviewed checks) extend
+whole-body control across two new tracks while keeping canonical assets
+(`robots/anthro-01/model/*`), `OBS_DIM=1515`, `ACTION_DIM=416`, `simulation_only: true`,
+`physical_operation_authorized: false`, `manufacturing_release: false`, and
+`BG-001..BG-015` `UNRESOLVED` intact:
+
+- **Track A (`tools/anthro/bimanual_tote_qp.py`):** Zero-oracle bilateral
+  tactile handle-centering (`distal + midph2..5` sensors only) and compliant
+  force landing cut nominal peak hand-on-tote seating force from M17's
+  `159-180 N` down to `128.05 N` (`10/10` in-envelope gauntlet trials pass
+  including `+1 mm` X offset at `111.35 N`, `+2 mm` X offset at `96.56 N`,
+  `-1.5 mm` X offset at `152.81 N`, `1.10x` mass at `126.90 N`, `1.20x` mass at
+  `117.95 N`; `3/3` out-of-envelope fail closed cleanly; `0` penetrations).
+- **Track B (`tools/anthro/unwelded_manipulation_qp.py`):** Unwelded
+  floating-base `416`-muscle manipulation (`pelvis_weld_stand=False`, zero
+  pelvis weld equality constraints, zero external stabilizing root wrenches,
+  zero moving-object oracle) passes both tabletop vial pick-and-place
+  (`place_horizontal_error_mm=24.0029`, `place_base_height_error_mm=0.0007`,
+  `upright_cosine=1.0`, `bilateral_support_ratio=1.0`, `max_pelvis_tilt_deg=13.3083`)
+  and vial-into-tote insertion (`inside_cavity=True`, `radial_center_error_mm=54.0127`,
+  `min_vial_edge_wall_clearance_mm=38.5203`, `upright_cosine=1.0`, `0`
+  hand-table/hand-tote penetrations, `bilateral_support_ratio=1.0`,
+  `max_pelvis_tilt_deg=13.7235`), while failing closed on truncated grasp and
+  unrecoverable torso pushes. Stretch-goal unwelded bimanual `calibration_tote`
+  lifting stays balanced (`bilateral_support_ratio=1.0`, `138.65 mm` lift
+  clearance) and honestly fails closed on lateral shift upright/displacement
+  gates without physics shortcuts.
+- **MuJoCo Studio & Cross-CPU Determinism:** Adds presets
+  (`tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
+  `unwelded_bimanual_tote`), live tactile centering + balance telemetry with
+  `SimHistory` synchronization, and bit-for-bit identical JSON SHA-256 outputs
+  across `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen` (`OPENBLAS_NUM_THREADS=1`).
+
 See [architecture and ownership](docs/architecture.md) for repository boundaries, the [roadmap](docs/roadmap.md) for the path from symbolic simulation through whole-body modeling, subsystem evidence and fabrication readiness, and the [Antigravity workflow playbook](docs/antigravity-workflow-playbook.md) for repo-local agent rules and MuJoCo skill workflows.

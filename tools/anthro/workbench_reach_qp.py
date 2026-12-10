@@ -5946,7 +5946,12 @@ def main(argv: list[str] | None = None) -> int:
             "vial_to_tote_gauntlet",
             "vial_to_tote_multi_axis_gauntlet",
             "bimanual_tote",
+            "bimanual_tote_gauntlet",
             "stand_balance",
+            "unwelded_pick_place",
+            "unwelded_vial_to_tote",
+            "unwelded_bimanual_tote",
+            "unwelded_suite",
             "both",
         ),
         default="both",
@@ -5976,10 +5981,30 @@ def main(argv: list[str] | None = None) -> int:
         from tools.anthro import bimanual_tote_qp
 
         payload = bimanual_tote_qp.run_bimanual_tote_harness()
+    elif args.mode == "bimanual_tote_gauntlet":
+        from tools.anthro import bimanual_tote_qp
+
+        payload = bimanual_tote_qp.run_bimanual_tote_gauntlet()
     elif args.mode == "stand_balance":
         from tools.anthro import stand_balance_qp
 
         payload = stand_balance_qp.run_stand_balance_suite()
+    elif args.mode == "unwelded_pick_place":
+        from tools.anthro import unwelded_manipulation_qp
+
+        payload = unwelded_manipulation_qp.run_unwelded_pick_place_harness()
+    elif args.mode == "unwelded_vial_to_tote":
+        from tools.anthro import unwelded_manipulation_qp
+
+        payload = unwelded_manipulation_qp.run_unwelded_vial_to_tote_harness()
+    elif args.mode == "unwelded_bimanual_tote":
+        from tools.anthro import unwelded_manipulation_qp
+
+        payload = unwelded_manipulation_qp.run_unwelded_bimanual_tote_harness()
+    elif args.mode == "unwelded_suite":
+        from tools.anthro import unwelded_manipulation_qp
+
+        payload = unwelded_manipulation_qp.run_unwelded_manipulation_suite()
     else:
         payload = {
             "reach_benchmark": run_workbench_reach_benchmark(steps=args.steps),

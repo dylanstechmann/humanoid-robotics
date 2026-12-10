@@ -49,6 +49,9 @@ _BIMANUAL_GEN: int = 0
 _BALANCE_MOD: Any = None
 _BALANCE_MTIME: float = 0.0
 _BALANCE_GEN: int = 0
+_UNWELDED_MOD: Any = None
+_UNWELDED_MTIME: float = 0.0
+_UNWELDED_GEN: int = 0
 
 ANTHRO_NQ = 129
 ANTHRO_NV = 128
@@ -173,6 +176,36 @@ def _get_fresh_balance() -> tuple[Any, int]:
         _BALANCE_MTIME = cur_mtime
         _BALANCE_GEN += 1
     return _BALANCE_MOD, _BALANCE_GEN
+
+
+def _get_fresh_unwelded() -> tuple[Any, int]:
+    global _UNWELDED_MOD, _UNWELDED_MTIME, _UNWELDED_GEN
+    _get_fresh_qp()
+    _get_fresh_bimanual()
+    _get_fresh_balance()
+    if _UNWELDED_MOD is None:
+        from tools.anthro import unwelded_manipulation_qp as mod
+
+        _UNWELDED_MOD = mod
+        _UNWELDED_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _UNWELDED_MTIME = path.stat().st_mtime
+        except OSError:
+            _UNWELDED_MTIME = 0.0
+        return _UNWELDED_MOD, _UNWELDED_GEN
+    path = Path(_UNWELDED_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _UNWELDED_MOD, _UNWELDED_GEN
+    if cur_mtime != _UNWELDED_MTIME or not hasattr(
+        _UNWELDED_MOD, "UnweldedPickPlaceStepper"
+    ):
+        _UNWELDED_MOD = importlib.reload(_UNWELDED_MOD)
+        _UNWELDED_MTIME = cur_mtime
+        _UNWELDED_GEN += 1
+    return _UNWELDED_MOD, _UNWELDED_GEN
 
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
@@ -328,7 +361,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _pp_reactive_active: bool = False
     _pp_reactive_samples: list[tuple[float, float, bool]] | None = None
     _bm_stepper: Any = None
+    _bm_mode: str = ""
     _bm_mod_gen: int = -1
+    _uw_mod_gen: int = -1
     _bm_start_time: float | None = None
     _bm_tote_init_pos: np.ndarray | None = None
     _bm_phase: str = ""
@@ -337,10 +372,17 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _bm_left_force_n: float | None = None
     _bm_tote_lift_mm: float | None = None
     _bm_tote_shift_mm: float | None = None
-    _bm_ctrl_history: (
-        list[tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]
-        | None
-    ) = None
+    _bm_tactile_xc_mm: float | None = None
+    _bm_tactile_yc_mm: float | None = None
+    _bm_tactile_dw_r_mm: float | None = None
+    _bm_tactile_dw_l_mm: float | None = None
+    _bm_tactile_dz_sag_mm: float | None = None
+    _bm_tactile_dz_diff_mm: float | None = None
+    _bm_right_tip_load_n: float | None = None
+    _bm_left_tip_load_n: float | None = None
+    _bm_both_seated: bool = False
+    _bm_ctrl_history: list[tuple[float, np.ndarray, tuple[Any, ...], tuple[Any, ...]]] | None = None
+    _pp_uw_ctrl_history: list[tuple[float, np.ndarray, tuple[Any, ...], tuple[Any, ...]]] | None = None
     _bal_controller: Any = None
     _bal_mod_gen: int = -1
     _bal_start_time: float | None = None
@@ -355,16 +397,41 @@ class AnthroSimPlugin(plugin.SimPlugin):
         return mode in ("physics_smoke_untrained", "physics_policy")
 
     @staticmethod
+    def _is_unwelded_pick_place_mode(mode: str) -> bool:
+        return mode in (
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+        )
+
+    @staticmethod
     def _is_pick_place_mode(mode: str) -> bool:
-        return mode in ("physics_pick_place_qp", "physics_vial_to_tote_qp")
+        return mode in (
+            "physics_pick_place_qp",
+            "physics_vial_to_tote_qp",
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+        )
+
+    @staticmethod
+    def _is_unwelded_bimanual_mode(mode: str) -> bool:
+        return mode == "physics_unwelded_bimanual_tote_qp"
 
     @staticmethod
     def _is_bimanual_mode(mode: str) -> bool:
-        return mode == "physics_bimanual_tote_qp"
+        return mode in (
+            "physics_bimanual_tote_qp",
+            "physics_tactile_bimanual_tote_qp",
+            "physics_unwelded_bimanual_tote_qp",
+        )
 
     @staticmethod
     def _is_balance_mode(mode: str) -> bool:
-        return mode == "physics_stand_balance_qp"
+        return mode in (
+            "physics_stand_balance_qp",
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+            "physics_unwelded_bimanual_tote_qp",
+        )
 
     @staticmethod
     def _is_physics_mode(mode: str) -> bool:
@@ -377,6 +444,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_vial_to_tote_qp",
             "physics_bimanual_tote_qp",
             "physics_stand_balance_qp",
+            "physics_tactile_bimanual_tote_qp",
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+            "physics_unwelded_bimanual_tote_qp",
         )
 
     def _resolve_active_preset(self) -> str:
@@ -509,6 +580,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
     def _reset_bimanual_state(self) -> None:
         self._bm_stepper = None
+        self._bm_mode = ""
         self._bm_start_time = None
         self._bm_tote_init_pos = None
         self._bm_phase = ""
@@ -517,6 +589,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._bm_left_force_n = None
         self._bm_tote_lift_mm = None
         self._bm_tote_shift_mm = None
+        self._bm_tactile_xc_mm = None
+        self._bm_tactile_yc_mm = None
+        self._bm_tactile_dw_r_mm = None
+        self._bm_tactile_dw_l_mm = None
+        self._bm_tactile_dz_sag_mm = None
+        self._bm_tactile_dz_diff_mm = None
+        self._bm_right_tip_load_n = None
+        self._bm_left_tip_load_n = None
+        self._bm_both_seated = False
         self._bm_ctrl_history = None
         self._qp_wrist_error_mm = 0.0
 
@@ -538,6 +619,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._pp_start_time = None
         self._pp_phase = ""
         self._pp_grasp_retained = False
+        self._pp_uw_ctrl_history = None
         self._reset_pp_slip_state()
         self._reset_pp_contact_state()
         self._reset_bimanual_state()
@@ -678,17 +760,107 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
         return ctrl
 
+    @staticmethod
+    def _capture_pp_state(stepper: Any) -> tuple[Any, ...]:
+        sb = getattr(stepper, "stand_balance", None)
+        return (
+            stepper.ap.copy(),
+            stepper.ipos.copy(),
+            stepper.iori.copy(),
+            stepper.iti.copy(),
+            stepper.ijnt.copy(),
+            None if stepper._w_h_act is None else stepper._w_h_act.copy(),
+            None if stepper._q_h_act is None else stepper._q_h_act.copy(),
+            None if stepper._q_ti_seated is None else stepper._q_ti_seated.copy(),
+            stepper._seated_gap_m,
+            int(stepper._ix_contact_steps),
+            int(stepper._th_ramp_step),
+            float(stepper._epl_boost),
+            float(stepper._sq_th_boost),
+            float(stepper._sq_ix_boost),
+            None if sb is None else sb._a_prev.copy(),
+        )
+
+    @staticmethod
+    def _restore_pp_state(stepper: Any, state: tuple[Any, ...]) -> None:
+        (
+            ap,
+            ipos,
+            iori,
+            iti,
+            ijnt,
+            w_h_act,
+            q_h_act,
+            q_ti_seated,
+            seated_gap_m,
+            ix_steps,
+            th_step,
+            epl_boost,
+            sq_th,
+            sq_ix,
+            sb_a_prev,
+        ) = state
+        stepper.ap[:] = ap
+        stepper.ipos[:] = ipos
+        stepper.iori[:] = iori
+        stepper.iti[:] = iti
+        stepper.ijnt[:] = ijnt
+        stepper._w_h_act = None if w_h_act is None else w_h_act.copy()
+        stepper._q_h_act = None if q_h_act is None else q_h_act.copy()
+        stepper._q_ti_seated = None if q_ti_seated is None else q_ti_seated.copy()
+        stepper._seated_gap_m = seated_gap_m
+        stepper._ix_contact_steps = int(ix_steps)
+        stepper._th_ramp_step = int(th_step)
+        stepper._epl_boost = float(epl_boost)
+        stepper._sq_th_boost = float(sq_th)
+        stepper._sq_ix_boost = float(sq_ix)
+        sb = getattr(stepper, "stand_balance", None)
+        if sb is not None and sb_a_prev is not None:
+            sb._a_prev[:] = sb_a_prev
+
+    def _resync_pick_place_from_history_or_data(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._pp_stepper is None:
+            return
+        sim_t = float(data.time)
+        if self._pp_uw_ctrl_history:
+            self._pp_uw_ctrl_history = [
+                entry for entry in self._pp_uw_ctrl_history if entry[0] <= sim_t + 1e-9
+            ]
+        if self._pp_uw_ctrl_history:
+            grid_t, ctrl_h, state_before, state_after = self._pp_uw_ctrl_history[-1]
+            dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
+            if sim_t <= grid_t + 1e-9:
+                self._restore_pp_state(self._pp_stepper, state_before)
+                self._pp_uw_ctrl_history.pop()
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                return
+            if sim_t < grid_t + dt_ctrl - 1e-9:
+                self._restore_pp_state(self._pp_stepper, state_after)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                return
+        self._pp_stepper.resync_from_data(model, data)
+
     def _ensure_pick_place_qp(
         self, model: mujoco.MjModel, data: mujoco.MjData
     ) -> tuple[Any, Any]:
         qp_mod, qp_gen = _get_fresh_qp()
         composer = _get_fresh_composer()
-        if self._qp_mod_gen != qp_gen:
+        is_uw = self._is_unwelded_pick_place_mode(self.play_mode)
+        uw_mod: Any = None
+        uw_gen = self._uw_mod_gen
+        if is_uw:
+            uw_mod, uw_gen = _get_fresh_unwelded()
+        if self._qp_mod_gen != qp_gen or (is_uw and self._uw_mod_gen != uw_gen):
             self._qp_topology = None
             self._qp_controller = None
             self._pp_stepper = None
             self._pp_mode = ""
             self._qp_mod_gen = qp_gen
+            self._uw_mod_gen = uw_gen
         if self._qp_topology is None:
             self._qp_topology = qp_mod.build_coupling_topology(
                 self._ensure_rig_manifest()
@@ -707,8 +879,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
             tabletop_z = (
                 composer.WORKBENCH_SURFACE_Z if self.include_workbench else None
             )
-            if self.play_mode == "physics_vial_to_tote_qp":
-                self._pp_stepper = qp_mod.WorkbenchPickPlaceStepper.for_vial_to_tote(
+            stepper_cls = (
+                uw_mod.UnweldedPickPlaceStepper
+                if is_uw
+                else qp_mod.WorkbenchPickPlaceStepper
+            )
+            if self.play_mode in ("physics_vial_to_tote_qp", "physics_unwelded_vial_to_tote_qp"):
+                self._pp_stepper = stepper_cls.for_vial_to_tote(
                     model,
                     self._qp_topology,
                     data,
@@ -727,7 +904,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                         )
                     except KeyError:
                         pass
-                self._pp_stepper = qp_mod.WorkbenchPickPlaceStepper(
+                self._pp_stepper = stepper_cls(
                     model,
                     self._qp_topology,
                     initial_vial=vial_pos,
@@ -737,11 +914,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 )
             self._pp_mode = self.play_mode
             self._pp_start_time = float(data.time)
+            self._pp_uw_ctrl_history = []
             self._reset_pp_slip_state()
             self._reset_pp_contact_state()
             self._qp_resync_controller = True
         if self._qp_resync_controller:
-            self._pp_stepper.resync_from_data(model, data)
+            self._resync_pick_place_from_history_or_data(model, data)
             self._qp_resync_controller = False
         return qp_mod, self._pp_stepper
 
@@ -902,22 +1080,95 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 else None
             )
 
+    @staticmethod
+    def _capture_bm_state(stepper: Any) -> tuple[Any, ...]:
+        sb = getattr(stepper, "stand_balance", None)
+        return (
+            stepper.controller._int_err.copy(),
+            stepper.controller._a_prev.copy(),
+            float(getattr(stepper, "_xc", 0.0)),
+            float(getattr(stepper, "_yc", 0.0)),
+            float(getattr(stepper, "_dw_r", 0.0)),
+            float(getattr(stepper, "_dw_l", 0.0)),
+            float(getattr(stepper, "_dz_sag", 0.0)),
+            float(getattr(stepper, "_dz_diff", 0.0)),
+            float(getattr(stepper, "_load_filt", 0.0)),
+            float(getattr(stepper, "_peak_load_hold", 0.0)),
+            getattr(stepper, "_lower_freeze_alpha", None),
+            bool(getattr(stepper, "_both_seated", False)),
+            None if getattr(stepper, "_q_rel_start", None) is None else stepper._q_rel_start.copy(),
+            None if getattr(stepper, "_q_last_cmd", None) is None else stepper._q_last_cmd.copy(),
+            dict(getattr(stepper, "last_tactile_centering", {}) or {}),
+            None if sb is None else sb._a_prev.copy(),
+        )
+
+    @staticmethod
+    def _restore_bm_state(stepper: Any, state: tuple[Any, ...]) -> None:
+        (
+            int_err,
+            ap,
+            xc,
+            yc,
+            dw_r,
+            dw_l,
+            dz_sag,
+            dz_diff,
+            load_filt,
+            pk_hold,
+            freeze_alpha,
+            both_seated,
+            q_rel_start,
+            q_last_cmd,
+            last_tc,
+            sb_a_prev,
+        ) = state
+        stepper.controller._int_err[:] = int_err
+        stepper.controller._a_prev[:] = ap
+        stepper._xc = float(xc)
+        stepper._yc = float(yc)
+        stepper._dw_r = float(dw_r)
+        stepper._dw_l = float(dw_l)
+        stepper._dz_sag = float(dz_sag)
+        stepper._dz_diff = float(dz_diff)
+        stepper._load_filt = float(load_filt)
+        stepper._peak_load_hold = float(pk_hold)
+        stepper._lower_freeze_alpha = freeze_alpha
+        stepper._both_seated = bool(both_seated)
+        stepper._q_rel_start = None if q_rel_start is None else q_rel_start.copy()
+        stepper._q_last_cmd = None if q_last_cmd is None else q_last_cmd.copy()
+        if last_tc:
+            stepper.last_tactile_centering = dict(last_tc)
+        sb = getattr(stepper, "stand_balance", None)
+        if sb is not None and sb_a_prev is not None:
+            sb._a_prev[:] = sb_a_prev
+
     def _ensure_bimanual_tote_qp(
         self, model: mujoco.MjModel, data: mujoco.MjData
     ) -> tuple[Any, Any]:
         qp_mod, qp_gen = _get_fresh_qp()
         bm_mod, bm_gen = _get_fresh_bimanual()
         composer = _get_fresh_composer()
-        if self._qp_mod_gen != qp_gen or self._bm_mod_gen != bm_gen:
+        is_uw = self._is_unwelded_bimanual_mode(self.play_mode)
+        uw_mod: Any = None
+        uw_gen = self._uw_mod_gen
+        if is_uw:
+            uw_mod, uw_gen = _get_fresh_unwelded()
+        if (
+            self._qp_mod_gen != qp_gen
+            or self._bm_mod_gen != bm_gen
+            or (is_uw and self._uw_mod_gen != uw_gen)
+        ):
             self._qp_topology = None
             self._bm_stepper = None
+            self._bm_mode = ""
             self._qp_mod_gen = qp_gen
             self._bm_mod_gen = bm_gen
+            self._uw_mod_gen = uw_gen
         if self._qp_topology is None:
             self._qp_topology = qp_mod.build_coupling_topology(
                 self._ensure_rig_manifest()
             )
-        if (
+        if self._bm_mode != self.play_mode or (
             self._bm_start_time is not None
             and float(data.time) < float(self._bm_start_time) - 1e-9
         ):
@@ -926,13 +1177,17 @@ class AnthroSimPlugin(plugin.SimPlugin):
             tabletop_z = (
                 composer.WORKBENCH_SURFACE_Z if self.include_workbench else None
             )
-            self._bm_stepper = bm_mod.BimanualToteStepper.from_scene_data(
+            stepper_cls = (
+                uw_mod.UnweldedBimanualToteStepper if is_uw else bm_mod.BimanualToteStepper
+            )
+            self._bm_stepper = stepper_cls.from_scene_data(
                 model,
                 self._qp_topology,
                 data,
                 q_start=data.qpos[:ANTHRO_NQ].copy(),
                 tabletop_z=tabletop_z,
             )
+            self._bm_mode = self.play_mode
             self._bm_start_time = float(data.time)
             try:
                 self._bm_tote_init_pos = data.body("tote_calibration_tote").xpos.copy()
@@ -955,25 +1210,16 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 entry for entry in self._bm_ctrl_history if entry[0] <= sim_t + 1e-9
             ]
         if self._bm_ctrl_history:
-            grid_t, ctrl_h, int_before, ap_before, int_after, ap_after = (
-                self._bm_ctrl_history[-1]
-            )
+            grid_t, ctrl_h, state_before, state_after = self._bm_ctrl_history[-1]
             dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
             if sim_t <= grid_t + 1e-9:
-                # Resuming right at the start of this control interval: restore
-                # pre-step controller state so this control step runs once cleanly.
-                self._bm_stepper.controller._int_err[:] = int_before
-                self._bm_stepper.controller._a_prev[:] = ap_before
+                self._restore_bm_state(self._bm_stepper, state_before)
                 self._bm_ctrl_history.pop()
                 self._last_policy_ctrl = None
                 self._last_policy_ctrl_time = None
                 return
             if sim_t < grid_t + dt_ctrl - 1e-9:
-                # Resuming mid-interval after this control step already fired:
-                # restore post-step controller state and hold the interval's ctrl
-                # until the next grid boundary.
-                self._bm_stepper.controller._int_err[:] = int_after
-                self._bm_stepper.controller._a_prev[:] = ap_after
+                self._restore_bm_state(self._bm_stepper, state_after)
                 self._last_policy_ctrl = ctrl_h.copy()
                 self._last_policy_ctrl_time = float(grid_t)
                 return
@@ -1023,6 +1269,27 @@ class AnthroSimPlugin(plugin.SimPlugin):
         else:
             self._bm_tote_lift_mm = None
             self._bm_tote_shift_mm = None
+        tc = getattr(self._bm_stepper, "last_tactile_centering", None)
+        if isinstance(tc, dict):
+            self._bm_tactile_xc_mm = float(tc.get("xc_mm", 0.0))
+            self._bm_tactile_yc_mm = float(tc.get("yc_mm", 0.0))
+            self._bm_tactile_dw_r_mm = float(tc.get("dw_r_mm", 0.0))
+            self._bm_tactile_dw_l_mm = float(tc.get("dw_l_mm", 0.0))
+            self._bm_tactile_dz_sag_mm = float(tc.get("dz_sag_mm", 0.0))
+            self._bm_tactile_dz_diff_mm = float(tc.get("dz_diff_mm", 0.0))
+            self._bm_right_tip_load_n = float(tc.get("right_tip_load_n", 0.0))
+            self._bm_left_tip_load_n = float(tc.get("left_tip_load_n", 0.0))
+            self._bm_both_seated = bool(tc.get("both_seated", False))
+        else:
+            self._bm_tactile_xc_mm = None
+            self._bm_tactile_yc_mm = None
+            self._bm_tactile_dw_r_mm = None
+            self._bm_tactile_dw_l_mm = None
+            self._bm_tactile_dz_sag_mm = None
+            self._bm_tactile_dz_diff_mm = None
+            self._bm_right_tip_load_n = None
+            self._bm_left_tip_load_n = None
+            self._bm_both_seated = False
 
     def _compute_bimanual_tote_qp_ctrl(
         self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
@@ -1032,25 +1299,18 @@ class AnthroSimPlugin(plugin.SimPlugin):
         elapsed = max(0.0, float(data.time) - t0)
         ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
         grid_t = t0 + float(ctrl_step) * dt_ctrl
-        int_before = stepper.controller._int_err.copy()
-        ap_before = stepper.controller._a_prev.copy()
+        state_before = self._capture_bm_state(stepper)
         ctrl, phase_name, target_wrists = stepper.step_at(
             model, data, ctrl_step, dt_ctrl
         )
+        state_after = self._capture_bm_state(stepper)
         if self._bm_ctrl_history is None:
             self._bm_ctrl_history = []
         self._bm_ctrl_history = [
             entry for entry in self._bm_ctrl_history if entry[0] < grid_t - 1e-9
         ]
         self._bm_ctrl_history.append(
-            (
-                float(grid_t),
-                ctrl.copy(),
-                int_before,
-                ap_before,
-                stepper.controller._int_err.copy(),
-                stepper.controller._a_prev.copy(),
-            )
+            (float(grid_t), ctrl.copy(), state_before, state_after)
         )
         if len(self._bm_ctrl_history) > 2000:
             del self._bm_ctrl_history[: len(self._bm_ctrl_history) - 2000]
@@ -1125,18 +1385,27 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 record_sample=False,
             )
         elif self._is_bimanual_mode(self.play_mode):
-            if self._bm_stepper is None:
+            if self._bm_stepper is None or self._bm_mode != self.play_mode:
                 return
             t0 = 0.0 if self._bm_start_time is None else float(self._bm_start_time)
-            if float(data.time) < t0 - 1e-9:
+            sim_t = float(data.time)
+            if sim_t < t0 - 1e-9:
                 self._reset_bimanual_state()
                 return
+            if self._bm_ctrl_history:
+                self._bm_ctrl_history = [
+                    entry for entry in self._bm_ctrl_history if entry[0] <= sim_t + 1e-9
+                ]
+                if self._bm_ctrl_history:
+                    grid_t, _, state_before, state_after = self._bm_ctrl_history[-1]
+                    use_state = state_before if sim_t <= grid_t + 1e-9 else state_after
+                    self._restore_bm_state(self._bm_stepper, use_state)
             bm_mod, _ = _get_fresh_bimanual()
             dt_ctrl = float(model.opt.timestep) * max(
                 1, int(self.policy_frame_skip)
             )
             ctrl_step = max(
-                0, int(math.floor(max(0.0, float(data.time) - t0) / dt_ctrl + 1e-9))
+                0, int(math.floor(max(0.0, sim_t - t0) / dt_ctrl + 1e-9))
             )
             phase_name, _, _, target_wrists = self._bm_stepper.phase_info_at(ctrl_step)
             self._update_bimanual_telemetry(
@@ -1162,9 +1431,24 @@ class AnthroSimPlugin(plugin.SimPlugin):
         t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
         elapsed = max(0.0, float(data.time) - t0)
         ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
+        grid_t = t0 + float(ctrl_step) * dt_ctrl
+        is_uw = self._is_unwelded_pick_place_mode(self.play_mode)
+        state_before = self._capture_pp_state(stepper) if is_uw else None
         ctrl, phase_name, target_wrist = stepper.step_at(
             model, data, ctrl_step, dt_ctrl
         )
+        if is_uw and state_before is not None:
+            state_after = self._capture_pp_state(stepper)
+            if self._pp_uw_ctrl_history is None:
+                self._pp_uw_ctrl_history = []
+            self._pp_uw_ctrl_history = [
+                entry for entry in self._pp_uw_ctrl_history if entry[0] < grid_t - 1e-9
+            ]
+            self._pp_uw_ctrl_history.append(
+                (float(grid_t), ctrl.copy(), state_before, state_after)
+            )
+            if len(self._pp_uw_ctrl_history) > 2000:
+                del self._pp_uw_ctrl_history[: len(self._pp_uw_ctrl_history) - 2000]
         self._update_pick_place_telemetry(
             qp_mod,
             stepper,
@@ -1364,6 +1648,46 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if is_bm and self._bm_tote_shift_mm is not None
             else None
         )
+        bm_xc = (
+            round(float(self._bm_tactile_xc_mm), 2)
+            if is_bm and self._bm_tactile_xc_mm is not None
+            else None
+        )
+        bm_yc = (
+            round(float(self._bm_tactile_yc_mm), 2)
+            if is_bm and self._bm_tactile_yc_mm is not None
+            else None
+        )
+        bm_dw_r = (
+            round(float(self._bm_tactile_dw_r_mm), 2)
+            if is_bm and self._bm_tactile_dw_r_mm is not None
+            else None
+        )
+        bm_dw_l = (
+            round(float(self._bm_tactile_dw_l_mm), 2)
+            if is_bm and self._bm_tactile_dw_l_mm is not None
+            else None
+        )
+        bm_dz_sag = (
+            round(float(self._bm_tactile_dz_sag_mm), 2)
+            if is_bm and self._bm_tactile_dz_sag_mm is not None
+            else None
+        )
+        bm_dz_diff = (
+            round(float(self._bm_tactile_dz_diff_mm), 2)
+            if is_bm and self._bm_tactile_dz_diff_mm is not None
+            else None
+        )
+        bm_rtip = (
+            round(float(self._bm_right_tip_load_n), 2)
+            if is_bm and self._bm_right_tip_load_n is not None
+            else None
+        )
+        bm_ltip = (
+            round(float(self._bm_left_tip_load_n), 2)
+            if is_bm and self._bm_left_tip_load_n is not None
+            else None
+        )
         return user_messages.PlaybackStateSnapshot(
             clip=self.clip,
             phase=round(float(self.phase), 4),
@@ -1406,6 +1730,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
             pelvis_tilt_deg=round(pelvis_tilt_deg, 2),
             balance_upright=balance_upright,
             balance_bilateral_support=balance_bilateral,
+            bimanual_tactile_xc_mm=bm_xc,
+            bimanual_tactile_yc_mm=bm_yc,
+            bimanual_tactile_dw_r_mm=bm_dw_r,
+            bimanual_tactile_dw_l_mm=bm_dw_l,
+            bimanual_tactile_dz_sag_mm=bm_dz_sag,
+            bimanual_tactile_dz_diff_mm=bm_dz_diff,
+            bimanual_right_tip_load_n=bm_rtip,
+            bimanual_left_tip_load_n=bm_ltip,
+            bimanual_both_seated=(bool(self._bm_both_seated) if is_bm else False),
         )
 
     def _publish_snapshot(
@@ -1469,6 +1802,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._qp_mod_gen = -1
             self._bm_mod_gen = -1
             self._bal_mod_gen = -1
+            self._uw_mod_gen = -1
             self._reset_qp_state()
             self.handle.reload()
 
@@ -1800,8 +2134,16 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "pick_place_vial_to_tote"
         elif self.play_mode == "physics_bimanual_tote_qp":
             target_preset = "bimanual_tote_lift"
+        elif self.play_mode == "physics_tactile_bimanual_tote_qp":
+            target_preset = "tactile_bimanual_tote"
         elif self.play_mode == "physics_stand_balance_qp":
             target_preset = "unwelded_stand_balance"
+        elif self.play_mode == "physics_unwelded_pick_place_qp":
+            target_preset = "unwelded_pick_place"
+        elif self.play_mode == "physics_unwelded_vial_to_tote_qp":
+            target_preset = "unwelded_vial_to_tote"
+        elif self.play_mode == "physics_unwelded_bimanual_tote_qp":
+            target_preset = "unwelded_bimanual_tote"
         else:
             target_preset = "pick_place_tabletop"
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
@@ -1888,6 +2230,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 and self._bm_stepper is not None
             ):
                 self._resync_bimanual_from_history_or_data(event.model, event.data)
+                self._qp_resync_controller = False
+            elif (
+                self._is_unwelded_pick_place_mode(self.play_mode)
+                and self._qp_resync_controller
+                and self._pp_stepper is not None
+            ):
+                self._resync_pick_place_from_history_or_data(event.model, event.data)
                 self._qp_resync_controller = False
             need_ctrl = (
                 self._last_policy_ctrl is None

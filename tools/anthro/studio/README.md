@@ -103,3 +103,28 @@ uv run --no-project --with mujoco==4.1.0 --with numpy \
 
 Check `<runtime_dir>/status.json` for `"ok": true` across `scene`, `messages`,
 `sim_plugin`, and `viewer_plugin`.
+
+## Milestone 18 Presets, Play Modes & Tactile / Unwelded Telemetry
+
+Four one-click Milestone 18 presets and play modes extend the studio workspace
+while keeping the six M14-M17 presets, ten earlier play modes, and `OBS_DIM=1515`
+policy observation shape unchanged:
+
+- `tactile_bimanual_tote` -> `physics_tactile_bimanual_tote_qp`: tactile
+  handle-centering and force-compliant bimanual `calibration_tote` lift & shift.
+- `unwelded_pick_place` -> `physics_unwelded_pick_place_qp`: unwelded floating-base
+  (`pelvis_weld_stand=False`, `416` Hill muscles, zero external root wrenches)
+  tabletop vial pick-and-place with live balance & grip telemetry.
+- `unwelded_vial_to_tote` -> `physics_unwelded_vial_to_tote_qp`: unwelded
+  floating-base vial-into-tote cavity insertion with live balance & grip telemetry.
+- `unwelded_bimanual_tote` -> `physics_unwelded_bimanual_tote_qp`: stretch-goal
+  unwelded floating-base bimanual `calibration_tote` manipulation.
+
+`PlaybackStateSnapshot` exposes live tactile handle-centering fields
+(`bimanual_tactile_xc_mm`, `bimanual_tactile_yc_mm`, `bimanual_tactile_dw_r_mm`,
+`bimanual_tactile_dw_l_mm`, `bimanual_tactile_dz_sag_mm`,
+`bimanual_tactile_dz_diff_mm`, `bimanual_right_tip_load_n`,
+`bimanual_left_tip_load_n`, `bimanual_both_seated`) and unwelded balance
+telemetry (`pelvis_tilt_deg`, `balance_upright`, `balance_bilateral_support`,
+plus live `Pelvis Tilt (deg)` ImPlot trace), synchronized across pause, replay,
+and backward `SimHistory` scrubbing.
