@@ -105,6 +105,10 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_vial_to_tote_qp",
             "physics_bimanual_tote_qp",
             "physics_stand_balance_qp",
+            "physics_tactile_bimanual_tote_qp",
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+            "physics_unwelded_bimanual_tote_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
@@ -260,6 +264,26 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_stand_balance",
                 "Unwelded Stand Balance###PresetUnweldedBalanceBtn",
                 "One-click floating-base unwelded\n416-muscle standing balance QP.",
+            ),
+            (
+                "tactile_bimanual_tote",
+                "Tactile Bimanual Tote###PresetTactileBimanualBtn",
+                "One-click tactile-centered bimanual\n1.2 kg tote lift & force compliance.",
+            ),
+            (
+                "unwelded_pick_place",
+                "Unwelded Pick & Place###PresetUnweldedPickPlaceBtn",
+                "One-click unwelded standing\ntabletop vial pick-and-place QP.",
+            ),
+            (
+                "unwelded_vial_to_tote",
+                "Unwelded Vial-to-Tote###PresetUnweldedVialToToteBtn",
+                "One-click unwelded standing\nvial-into-tote insertion QP.",
+            ),
+            (
+                "unwelded_bimanual_tote",
+                "Unwelded Bimanual Tote###PresetUnweldedBimanualBtn",
+                "One-click unwelded standing\nbimanual calibration_tote lift QP.",
             ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
@@ -592,6 +616,10 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_pick_place_qp",
                     "physics_vial_to_tote_qp",
                     "physics_bimanual_tote_qp",
+                    "physics_tactile_bimanual_tote_qp",
+                    "physics_unwelded_pick_place_qp",
+                    "physics_unwelded_vial_to_tote_qp",
+                    "physics_unwelded_bimanual_tote_qp",
                 ):
                     telemetry_rows.append(
                         (
@@ -602,6 +630,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 if s.play_mode in (
                     "physics_pick_place_qp",
                     "physics_vial_to_tote_qp",
+                    "physics_unwelded_pick_place_qp",
+                    "physics_unwelded_vial_to_tote_qp",
                 ):
                     telemetry_rows.append(
                         (
@@ -674,11 +704,24 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     else:
                         reactive_label = "-"
                     telemetry_rows.append(("Reactive Grasp", reactive_label))
-                if s.play_mode == "physics_bimanual_tote_qp":
+                if s.play_mode in (
+                    "physics_bimanual_tote_qp",
+                    "physics_tactile_bimanual_tote_qp",
+                    "physics_unwelded_bimanual_tote_qp",
+                ):
                     bm_r = getattr(s, "bimanual_right_force_n", None)
                     bm_l = getattr(s, "bimanual_left_force_n", None)
                     bm_lift = getattr(s, "bimanual_tote_lift_mm", None)
                     bm_shift = getattr(s, "bimanual_tote_shift_mm", None)
+                    bm_xc = getattr(s, "bimanual_tactile_xc_mm", None)
+                    bm_yc = getattr(s, "bimanual_tactile_yc_mm", None)
+                    bm_dwr = getattr(s, "bimanual_tactile_dw_r_mm", None)
+                    bm_dwl = getattr(s, "bimanual_tactile_dw_l_mm", None)
+                    bm_dzs = getattr(s, "bimanual_tactile_dz_sag_mm", None)
+                    bm_dzd = getattr(s, "bimanual_tactile_dz_diff_mm", None)
+                    bm_rtip = getattr(s, "bimanual_right_tip_load_n", None)
+                    bm_ltip = getattr(s, "bimanual_left_tip_load_n", None)
+                    bm_seated = bool(getattr(s, "bimanual_both_seated", False))
                     telemetry_rows.append(
                         (
                             "Bimanual Phase",
@@ -695,6 +738,12 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     )
                     telemetry_rows.append(
                         (
+                            "Hands Seated",
+                            "yes" if bm_seated else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
                             "Right Hand Force",
                             f"{float(bm_r):.2f} N" if bm_r is not None else "-",
                         )
@@ -703,6 +752,38 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                         (
                             "Left Hand Force",
                             f"{float(bm_l):.2f} N" if bm_l is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tip Load R / L",
+                            f"{float(bm_rtip):.1f} / {float(bm_ltip):.1f} N"
+                            if (bm_rtip is not None and bm_ltip is not None)
+                            else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tactile Center X/Y",
+                            f"{float(bm_xc):+.2f} / {float(bm_yc):+.2f} mm"
+                            if (bm_xc is not None and bm_yc is not None)
+                            else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Width Adj R / L",
+                            f"{float(bm_dwr):+.2f} / {float(bm_dwl):+.2f} mm"
+                            if (bm_dwr is not None and bm_dwl is not None)
+                            else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Compl. Sag / Diff",
+                            f"{float(bm_dzs):+.2f} / {float(bm_dzd):+.2f} mm"
+                            if (bm_dzs is not None and bm_dzd is not None)
+                            else "-",
                         )
                     )
                     telemetry_rows.append(
@@ -719,7 +800,12 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             else "-",
                         )
                     )
-                if s.play_mode == "physics_stand_balance_qp":
+                if s.play_mode in (
+                    "physics_stand_balance_qp",
+                    "physics_unwelded_pick_place_qp",
+                    "physics_unwelded_vial_to_tote_qp",
+                    "physics_unwelded_bimanual_tote_qp",
+                ):
                     telemetry_rows.append(
                         (
                             "Pelvis Tilt",
@@ -767,6 +853,10 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_vial_to_tote_qp",
             "physics_bimanual_tote_qp",
             "physics_stand_balance_qp",
+            "physics_tactile_bimanual_tote_qp",
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+            "physics_unwelded_bimanual_tote_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
@@ -781,7 +871,12 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             finally:
                 implot.EndPlot()
 
-        if self.state.play_mode == "physics_stand_balance_qp":
+        if self.state.play_mode in (
+            "physics_stand_balance_qp",
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+            "physics_unwelded_bimanual_tote_qp",
+        ):
             if implot.BeginPlot(
                 "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
             ):

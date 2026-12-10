@@ -57,6 +57,10 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_vial_to_tote_qp",
     "physics_bimanual_tote_qp",
     "physics_stand_balance_qp",
+    "physics_tactile_bimanual_tote_qp",
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+    "physics_unwelded_bimanual_tote_qp",
 )
 
 WORKBENCH_PRESETS: tuple[str, ...] = (
@@ -66,6 +70,10 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "pick_place_vial_to_tote",
     "bimanual_tote_lift",
     "unwelded_stand_balance",
+    "tactile_bimanual_tote",
+    "unwelded_pick_place",
+    "unwelded_vial_to_tote",
+    "unwelded_bimanual_tote",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -132,6 +140,50 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "pelvis_weld_stand": False,
         "dynamic_props": False,
         "play_mode": "physics_stand_balance_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "tactile_bimanual_tote": {
+        "label": "Tactile Bimanual Tote",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": False,
+        "pelvis_weld_stand": True,
+        "dynamic_props": True,
+        "play_mode": "physics_tactile_bimanual_tote_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_pick_place": {
+        "label": "Unwelded Pick & Place",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": True,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "play_mode": "physics_unwelded_pick_place_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_vial_to_tote": {
+        "label": "Unwelded Vial-to-Tote",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": True,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "play_mode": "physics_unwelded_vial_to_tote_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_bimanual_tote": {
+        "label": "Unwelded Bimanual Tote",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "play_mode": "physics_unwelded_bimanual_tote_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
@@ -331,6 +383,15 @@ class PlaybackStateSnapshot(messages.Snapshot):
     pelvis_tilt_deg: float = 0.0
     balance_upright: bool = True
     balance_bilateral_support: bool = False
+    bimanual_tactile_xc_mm: float | None = None
+    bimanual_tactile_yc_mm: float | None = None
+    bimanual_tactile_dw_r_mm: float | None = None
+    bimanual_tactile_dw_l_mm: float | None = None
+    bimanual_tactile_dz_sag_mm: float | None = None
+    bimanual_tactile_dz_diff_mm: float | None = None
+    bimanual_right_tip_load_n: float | None = None
+    bimanual_left_tip_load_n: float | None = None
+    bimanual_both_seated: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

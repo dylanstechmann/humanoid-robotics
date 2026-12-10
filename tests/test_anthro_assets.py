@@ -10,8 +10,10 @@ from __future__ import annotations
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -270,6 +272,28 @@ class AnthroAssetsStdlibTests(unittest.TestCase):
             )
             self.assertGreater(vcount, 0, col_obj.name)
             self.assertLessEqual(vcount, 64, col_obj.name)
+
+    def test_m18_unwelded_manipulation_hygiene_and_safety_markers(self) -> None:
+        uw_path = REPO_ROOT / "tools" / "anthro" / "unwelded_manipulation_qp.py"
+        bm_path = REPO_ROOT / "tools" / "anthro" / "bimanual_tote_qp.py"
+        wb_path = REPO_ROOT / "tools" / "anthro" / "workbench_reach_qp.py"
+        host_re = re.compile(
+            "|".join(("/work" + "space/", "/ho" + "me/", "/Us" + "ers/", r"[A-Za-z]:\\"))
+        )
+        for path in (uw_path, bm_path, wb_path):
+            self.assertTrue(path.is_file(), str(path))
+            raw = path.read_bytes()
+            raw.decode("ascii")
+            text = raw.decode("ascii")
+            self.assertIsNone(host_re.search(text), f"host path found in {path}")
+        uw_text = uw_path.read_text(encoding="ascii")
+        self.assertIn("UNWELDED_PICK_PLACE_SCHEMA", uw_text)
+        self.assertIn("UNWELDED_VIAL_TO_TOTE_SCHEMA", uw_text)
+        self.assertIn("UNWELDED_BIMANUAL_TOTE_SCHEMA", uw_text)
+        self.assertIn("UNWELDED_MANIPULATION_SUITE_SCHEMA", uw_text)
+        self.assertIn('"simulation_only": True', uw_text)
+        self.assertIn('"physical_operation_authorized": False', uw_text)
+        self.assertIn('"manufacturing_release": False', uw_text)
 
 
 @unittest.skipUnless(HAS_MUJOCO, "mujoco and numpy are required")
@@ -2215,6 +2239,197 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
                 set(json.loads(buf_b.getvalue())),
                 {"reach_benchmark", "manipulation_harness"},
             )
+
+    def test_m18_tactile_bimanual_tote_gauntlet_compliance_and_fail_closed(self) -> None:
+        from tools.anthro import bimanual_tote_qp as bq
+
+        nominal = bq.run_bimanual_tote_harness()
+        self.assertTrue(nominal["passed"], nominal.get("failure_reasons"))
+        self.assertEqual(nominal["failure_reasons"], [])
+        self.assertTrue(nominal["controller"]["handle_targets_blind_to_perturbation"])
+        self.assertEqual(
+            nominal["controller"]["tactile_centering_mode"],
+            "bilateral_five_fingertip_centering_zero_oracle",
+        )
+        self.assertLess(
+            float(nominal["summary"]["peak_hand_tote_force_n"]),
+            159.0,
+        )
+        self.assertEqual(int(nominal["summary"]["total_hand_table_penetration_substeps"]), 0)
+        json.dumps(nominal, allow_nan=False)
+
+        gauntlet = bq.run_bimanual_tote_gauntlet()
+        self.assertTrue(gauntlet["passed"], gauntlet.get("failure_reasons"))
+        self.assertEqual(gauntlet["failure_reasons"], [])
+        self.assertEqual(int(gauntlet["in_envelope_total"]), 12)
+        self.assertEqual(int(gauntlet["in_envelope_passed_count"]), 12)
+        self.assertEqual(int(gauntlet["out_of_envelope_total"]), 4)
+        self.assertEqual(int(gauntlet["out_of_envelope_failed_closed_count"]), 4)
+        self.assertLess(
+            float(gauntlet["max_in_envelope_hand_tote_force_n"]),
+            159.0,
+        )
+        by_name = {t["name"]: t for t in gauntlet["trials"]}
+        for in_name in (
+            "nominal",
+            "offset_x_+1mm",
+            "offset_x_-1mm",
+            "offset_x_+2mm",
+            "offset_x_-1.5mm",
+            "offset_x_-2mm",
+            "offset_y_+2mm",
+            "offset_y_-2mm",
+            "mass_0.90x",
+            "mass_1.10x",
+            "mass_1.20x",
+            "offset_x_+1mm_mass_1.10x",
+        ):
+            self.assertTrue(by_name[in_name]["passed"], by_name[in_name].get("failure_reasons"))
+            self.assertEqual(int(by_name[in_name]["total_hand_table_penetration_substeps"]), 0)
+            self.assertLess(float(by_name[in_name]["peak_hand_tote_force_n"]), 159.0)
+        for oob_name in (
+            "oob_offset_x_+35mm",
+            "oob_offset_y_+18mm",
+            "oob_mass_4.50x",
+            "oob_truncated_grasp_close",
+        ):
+            self.assertFalse(by_name[oob_name]["passed"])
+            self.assertTrue(by_name[oob_name]["failure_reasons"])
+            self.assertTrue(by_name[oob_name]["nan_free"])
+        json.dumps(gauntlet, allow_nan=False)
+
+        # Cross-CPU bit-for-bit JSON SHA-256 check for tactile +1mm / 1.10x trial.
+        hashes: set[str] = set()
+        for cpu in ("PRESCOTT", "Zen"):
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(REPO_ROOT)
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["OPENBLAS_CORETYPE"] = cpu
+            code = (
+                "import hashlib, json; "
+                "from tools.anthro import bimanual_tote_qp as bq; "
+                "r = bq.run_bimanual_tote_harness(lateral_shift_m=0.0, tote_offset_xy_m=(0.001, 0.0), tote_mass_scale=1.10); "
+                "s = json.dumps(r, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False); "
+                "print(hashlib.sha256(s.encode()).hexdigest())"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", code],
+                env=env,
+                cwd=str(REPO_ROOT),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            hashes.add(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(len(hashes), 1)
+
+    def test_m18_unwelded_pick_place_vial_to_tote_stretch_and_cli(self) -> None:
+        from tools.anthro import (
+            bimanual_tote_qp as bq,
+            unwelded_manipulation_qp as uq,
+            workbench_reach_qp as wqp,
+        )
+
+        suite = uq.run_unwelded_manipulation_suite()
+        self.assertTrue(suite["passed"], suite.get("failure_reasons"))
+        self.assertEqual(
+            suite["required_checks"],
+            {
+                "unwelded_pick_place": True,
+                "unwelded_vial_to_tote": True,
+                "fail_closed_truncated_grasp": True,
+                "fail_closed_unrecoverable_push": True,
+            },
+        )
+        json.dumps(suite, allow_nan=False)
+
+        pp = suite["cases"]["unwelded_pick_place"]
+        v2t = suite["cases"]["unwelded_vial_to_tote"]
+        for rep in (pp, v2t):
+            self.assertTrue(rep["passed"])
+            self.assertFalse(rep["scene"]["pelvis_weld_stand"])
+            self.assertFalse(rep["scene"]["pelvis_weld_equality_present"])
+            self.assertFalse(rep["scene"]["external_stabilizing_wrench_used"])
+            self.assertTrue(rep["controller"]["zero_moving_object_oracle"])
+            self.assertTrue(rep["balance"]["passed"])
+            self.assertGreaterEqual(float(rep["balance"]["bilateral_support_ratio"]), 0.85)
+            self.assertEqual(int(rep["summary"]["total_hand_table_penetration_substeps"]), 0)
+        self.assertTrue(v2t["summary"]["place_cavity"]["inside_cavity"])
+        self.assertEqual(int(v2t["summary"]["total_hand_tote_penetration_substeps"]), 0)
+
+        for fc_key in ("fail_closed_truncated_grasp", "fail_closed_unrecoverable_push"):
+            fc = suite["cases"][fc_key]
+            self.assertFalse(fc["passed"])
+            self.assertTrue(fc["failure_reasons"])
+            self.assertTrue(fc["nan_free"])
+
+        # Stretch-goal unwelded bimanual tote lift & shift (no physics shortcuts).
+        for skey in (
+            "stretch_unwelded_bimanual_tote_vertical",
+            "stretch_unwelded_bimanual_tote_shift",
+        ):
+            st = suite["cases"][skey]
+            self.assertTrue(st["passed"], st.get("failure_reasons"))
+            self.assertEqual(st["failure_reasons"], [])
+            self.assertFalse(st["scene"]["pelvis_weld_stand"])
+            self.assertFalse(st["scene"]["pelvis_weld_equality_present"])
+            self.assertFalse(st["scene"]["external_stabilizing_wrench_used"])
+            self.assertTrue(st["controller"]["zero_moving_object_oracle"])
+            self.assertTrue(st["balance"]["passed"])
+            self.assertGreaterEqual(float(st["balance"]["bilateral_support_ratio"]), 0.85)
+            self.assertTrue(st["summary"]["bilateral_grasp_acquired"])
+            self.assertGreater(float(st["summary"]["lift_end_clearance_mm"]), 100.0)
+            self.assertEqual(int(st["summary"]["total_hand_table_penetration_substeps"]), 0)
+
+        # CLI routing checks (including zero regression on legacy --mode both).
+        with (
+            mock.patch.object(bq, "run_bimanual_tote_gauntlet", return_value={"schema": "gauntlet_ok"}) as g_spy,
+            mock.patch.object(uq, "run_unwelded_pick_place_harness", return_value={"schema": "uw_pp_ok"}) as pp_spy,
+            mock.patch.object(uq, "run_unwelded_vial_to_tote_harness", return_value={"schema": "uw_v2t_ok"}) as v2t_spy,
+            mock.patch.object(uq, "run_unwelded_bimanual_tote_harness", return_value={"schema": "uw_bm_ok"}) as bm_spy,
+            mock.patch.object(uq, "run_unwelded_manipulation_suite", return_value={"schema": "uw_suite_ok"}) as sw_spy,
+        ):
+            for mode_arg, exp_schema in (
+                ("bimanual_tote_gauntlet", "gauntlet_ok"),
+                ("unwelded_pick_place", "uw_pp_ok"),
+                ("unwelded_vial_to_tote", "uw_v2t_ok"),
+                ("unwelded_bimanual_tote", "uw_bm_ok"),
+                ("unwelded_suite", "uw_suite_ok"),
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    self.assertEqual(wqp.main(["--mode", mode_arg]), 0)
+                self.assertEqual(json.loads(buf.getvalue())["schema"], exp_schema)
+            self.assertEqual(g_spy.call_count, 1)
+            self.assertEqual(pp_spy.call_count, 1)
+            self.assertEqual(v2t_spy.call_count, 1)
+            self.assertEqual(bm_spy.call_count, 1)
+            self.assertEqual(sw_spy.call_count, 1)
+
+        # Cross-CPU bit-for-bit JSON SHA-256 parity on unwelded pick-place harness.
+        uw_hashes: set[str] = set()
+        for cpu in ("PRESCOTT", "SkylakeX"):
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(REPO_ROOT)
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["OPENBLAS_CORETYPE"] = cpu
+            code = (
+                "import hashlib, json; "
+                "from tools.anthro import unwelded_manipulation_qp as uq; "
+                "r = uq.run_unwelded_pick_place_harness(); "
+                "s = json.dumps(r, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False); "
+                "print(hashlib.sha256(s.encode()).hexdigest())"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", code],
+                env=env,
+                cwd=str(REPO_ROOT),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            uw_hashes.add(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(len(uw_hashes), 1)
 
 
 if __name__ == "__main__":

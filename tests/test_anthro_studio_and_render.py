@@ -333,6 +333,69 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
         self.assertIn("def configure_headless_gl", src)
         self.assertIn("def render_repo_rgb_and_depth", src)
 
+    def test_m18_studio_tactile_centering_and_unwelded_tokens(self) -> None:
+        msg_src = MESSAGES_PATH.read_text(encoding="utf-8")
+        sim_src = SIM_PLUGIN_PATH.read_text(encoding="utf-8")
+        viewer_src = VIEWER_PLUGIN_PATH.read_text(encoding="utf-8")
+        readme_src = STUDIO_README_PATH.read_text(encoding="utf-8")
+
+        for token in (
+            "physics_tactile_bimanual_tote_qp",
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+            "physics_unwelded_bimanual_tote_qp",
+            "tactile_bimanual_tote",
+            "unwelded_pick_place",
+            "unwelded_vial_to_tote",
+            "unwelded_bimanual_tote",
+            "bimanual_tactile_xc_mm",
+            "bimanual_tactile_yc_mm",
+            "bimanual_tactile_dw_r_mm",
+            "bimanual_tactile_dw_l_mm",
+            "bimanual_tactile_dz_sag_mm",
+            "bimanual_tactile_dz_diff_mm",
+            "bimanual_right_tip_load_n",
+            "bimanual_left_tip_load_n",
+            "bimanual_both_seated",
+        ):
+            self.assertIn(token, msg_src, f"messages.py missing {token}")
+
+        for token in (
+            "_get_fresh_unwelded",
+            "UnweldedPickPlaceStepper",
+            "UnweldedBimanualToteStepper",
+            "_capture_bm_state",
+            "_restore_bm_state",
+            "_capture_pp_state",
+            "_restore_pp_state",
+            "_resync_pick_place_from_history_or_data",
+        ):
+            self.assertIn(token, sim_src, f"sim_plugin.py missing {token}")
+
+        for token in (
+            "PresetTactileBimanualBtn",
+            "PresetUnweldedPickPlaceBtn",
+            "PresetUnweldedVialToToteBtn",
+            "PresetUnweldedBimanualBtn",
+            "Tactile Center X/Y",
+            "Width Adj R / L",
+            "Compl. Sag / Diff",
+            "Hands Seated",
+        ):
+            self.assertIn(token, viewer_src, f"viewer_plugin.py missing {token}")
+
+        for token in (
+            "tactile_bimanual_tote",
+            "unwelded_pick_place",
+            "unwelded_vial_to_tote",
+            "unwelded_bimanual_tote",
+            "physics_tactile_bimanual_tote_qp",
+            "physics_unwelded_pick_place_qp",
+            "physics_unwelded_vial_to_tote_qp",
+            "physics_unwelded_bimanual_tote_qp",
+        ):
+            self.assertIn(token, readme_src, f"studio README missing {token}")
+
 
 @unittest.skipUnless(
     HAS_MUJOCO_NUMPY,
@@ -2709,7 +2772,7 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
 
         # 1. Preset / play-mode tables and backward-compatible snapshot defaults.
         self.assertEqual(
-            msg_mod.WORKBENCH_PRESETS,
+            msg_mod.WORKBENCH_PRESETS[:6],
             (
                 "kinematic_stand",
                 "workbench_reach_qp",
@@ -3015,6 +3078,292 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 viewer_inst.build_gui()
                 imgui.EndFrame()
                 if snap_case.play_mode == "physics_stand_balance_qp":
+                    self.assertTrue(viewer_inst._trace_pelvis_tilt)
+        finally:
+            ui.close()
+
+    def test_m18_studio_tactile_centering_unwelded_presets_and_sim_history(self) -> None:
+        from rl import export_policy
+
+        imgui = studio_app_plugins.imgui
+        msg_mod, sim_mod, viewer_mod = self._load_studio_modules()
+
+        for preset in (
+            "tactile_bimanual_tote",
+            "unwelded_pick_place",
+            "unwelded_vial_to_tote",
+            "unwelded_bimanual_tote",
+        ):
+            self.assertIn(preset, msg_mod.WORKBENCH_PRESETS)
+            self.assertIn(preset, msg_mod.WORKBENCH_PRESET_SPECS)
+
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.model = m
+                self.data = d
+                self.sent_snapshots: list[object] = []
+                self.reloaded = 0
+
+            def send_to_viewer(self, snap: object) -> None:
+                self.sent_snapshots.append(snap)
+
+            def reload(self) -> None:
+                self.reloaded += 1
+
+            def set_model(self, spec: object, watch: object = None) -> None:
+                del spec, watch
+
+        # 1. Real SimHistory backward/forward/mid-interval scrub & exact resume across M18 presets.
+        def _snapshot_dict(snap: object) -> dict[str, object]:
+            return {
+                "sim_time": getattr(snap, "sim_time", None),
+                "pick_place_phase": getattr(snap, "pick_place_phase", None),
+                "bimanual_phase": getattr(snap, "bimanual_phase", None),
+                "bimanual_tactile_xc_mm": getattr(snap, "bimanual_tactile_xc_mm", None),
+                "bimanual_tactile_yc_mm": getattr(snap, "bimanual_tactile_yc_mm", None),
+                "bimanual_tactile_dw_r_mm": getattr(snap, "bimanual_tactile_dw_r_mm", None),
+                "bimanual_tactile_dw_l_mm": getattr(snap, "bimanual_tactile_dw_l_mm", None),
+                "bimanual_tactile_dz_sag_mm": getattr(snap, "bimanual_tactile_dz_sag_mm", None),
+                "bimanual_tactile_dz_diff_mm": getattr(snap, "bimanual_tactile_dz_diff_mm", None),
+                "bimanual_right_tip_load_n": getattr(snap, "bimanual_right_tip_load_n", None),
+                "bimanual_left_tip_load_n": getattr(snap, "bimanual_left_tip_load_n", None),
+                "bimanual_both_seated": getattr(snap, "bimanual_both_seated", None),
+                "pick_place_reactive_boost_n": getattr(snap, "pick_place_reactive_boost_n", None),
+                "pick_place_reactive_active": getattr(snap, "pick_place_reactive_active", None),
+                "unwelded_bilateral_support": getattr(snap, "unwelded_bilateral_support", None),
+            }
+
+        snap_bm = None
+        unpause_ev = studio_messages.StepControlSnapshot(
+            pause_state=studio_sim.PauseState.UNPAUSED, speed=100.0
+        )
+        for preset in (
+            "tactile_bimanual_tote",
+            "unwelded_pick_place",
+            "unwelded_vial_to_tote",
+            "unwelded_bimanual_tote",
+        ):
+            plugin_s = sim_mod.AnthroSimPlugin()
+            handle_s = _DummyHandle(None, None)
+            plugin_s.handle = handle_s
+            plugin_s.on_apply_preset(msg_mod.ApplyPresetEvent(preset=preset))
+            plugin_s.on_step_control(unpause_ev)
+            if preset == "tactile_bimanual_tote":
+                self.assertTrue(plugin_s.include_workbench)
+                self.assertTrue(plugin_s.include_tote)
+                self.assertFalse(plugin_s.include_prop)
+                self.assertTrue(plugin_s.pelvis_weld_stand)
+                self.assertTrue(plugin_s.dynamic_props)
+                self.assertEqual(plugin_s.play_mode, "physics_tactile_bimanual_tote_qp")
+            m_s = plugin_s._build_spec().compile()
+            d_s = mujoco.MjData(m_s)
+            mujoco.mj_resetDataKeyframe(m_s, d_s, 0)
+            mujoco.mj_forward(m_s, d_s)
+            self.assertEqual(
+                plugin_s._compute_obs_for_policy(m_s, d_s).shape,
+                (export_policy.OBS_DIM,),
+            )
+            handle_s.model = m_s
+            handle_s.data = d_s
+            plugin_s.on_post_model(studio_messages.PostModelEvent(model=m_s, data=d_s))
+            hist = studio_sim.SimHistory()
+            uxs = studio_ux.UxState()
+            studio_ux.reset_history(hist, uxs, m_s, d_s)
+
+            sub_snaps: list[dict[str, object]] = []
+            ctrl_qpos: list[object] = []
+            n_ctrl = 250
+            for _c in range(n_ctrl):
+                for _s in range(5):
+                    plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                    mujoco.mj_step(m_s, d_s)
+                    plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+                    studio_ux.record_history(hist, uxs, m_s, d_s)
+                    sub_snaps.append(_snapshot_dict(handle_s.sent_snapshots[-1]))
+                ctrl_qpos.append(d_s.qpos.copy())
+
+            if preset == "tactile_bimanual_tote":
+                snap_bm = handle_s.sent_snapshots[-1]
+                self.assertEqual(snap_bm.play_mode, "physics_tactile_bimanual_tote_qp")
+                self.assertIsNotNone(snap_bm.bimanual_tactile_xc_mm)
+                self.assertIsNotNone(snap_bm.bimanual_tactile_dw_r_mm)
+                self.assertIsNotNone(snap_bm.bimanual_right_tip_load_n)
+
+            head_idx = len(sub_snaps) - 1
+
+            def _scrub_to(abs_sub: int) -> dict[str, object]:
+                rel_idx = abs_sub - head_idx
+                studio_ux.load_history_frame(hist, m_s, d_s, rel_idx)
+                plugin_s.on_sim_history_scrub(
+                    studio_sim_history.SimHistorySnapshot(
+                        size=hist.size(),
+                        head_time=uxs.sim_head_time,
+                        tail_time=0.0,
+                        index=rel_idx,
+                    )
+                )
+                plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+                return _snapshot_dict(handle_s.sent_snapshots[-1])
+
+            sub_bwd = 220 * 5 + 4
+            sub_fwd = 240 * 5 + 4
+            sub_mid = 220 * 5 + 2
+            self.assertEqual(_scrub_to(sub_bwd), sub_snaps[sub_bwd])
+            self.assertEqual(_scrub_to(sub_fwd), sub_snaps[sub_fwd])
+            self.assertEqual(_scrub_to(sub_mid), sub_snaps[sub_mid])
+
+            _scrub_to(sub_bwd)
+            plugin_s.on_step_control(unpause_ev)
+            for _c in range(221, n_ctrl):
+                for _s in range(5):
+                    plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                    mujoco.mj_step(m_s, d_s)
+                    plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+            self.assertLessEqual(float(np.max(np.abs(d_s.qpos - ctrl_qpos[-1]))), 1e-12)
+
+            _scrub_to(sub_mid)
+            plugin_s.on_step_control(unpause_ev)
+            for _s in (3, 4):
+                plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                mujoco.mj_step(m_s, d_s)
+                plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+            for _c in range(221, n_ctrl):
+                for _s in range(5):
+                    plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                    mujoco.mj_step(m_s, d_s)
+                    plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+            self.assertLessEqual(float(np.max(np.abs(d_s.qpos - ctrl_qpos[-1]))), 1e-12)
+        assert snap_bm is not None
+
+        # 2. Unwelded Pick & Place and Unwelded Vial-to-Tote presets + live balance/grip telemetry.
+        for preset, mode, exp_prop in (
+            ("unwelded_pick_place", "physics_unwelded_pick_place_qp", True),
+            ("unwelded_vial_to_tote", "physics_unwelded_vial_to_tote_qp", True),
+            ("unwelded_bimanual_tote", "physics_unwelded_bimanual_tote_qp", False),
+        ):
+            p = sim_mod.AnthroSimPlugin()
+            h = _DummyHandle(None, None)
+            p.handle = h
+            p.on_apply_preset(msg_mod.ApplyPresetEvent(preset=preset))
+            self.assertFalse(p.pelvis_weld_stand)
+            self.assertTrue(p.dynamic_props)
+            self.assertEqual(p.include_prop, exp_prop)
+            self.assertEqual(p.play_mode, mode)
+            m = p._build_spec().compile()
+            d = mujoco.MjData(m)
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_forward(m, d)
+            eq_names = [
+                mujoco.mj_id2name(m, int(mujoco.mjtObj.mjOBJ_EQUALITY), i) or ""
+                for i in range(m.neq)
+            ]
+            self.assertFalse(any("pelvis" in nm for nm in eq_names))
+            self.assertEqual(p._compute_obs_for_policy(m, d).shape, (export_policy.OBS_DIM,))
+            h.model = m
+            h.data = d
+            p.on_post_model(studio_messages.PostModelEvent(model=m, data=d))
+            for _ in range(15):
+                p.on_pre_step(studio_messages.PreStepEvent(model=m, data=d))
+                mujoco.mj_step(m, d)
+                p.on_post_step(studio_messages.PostStepEvent(model=m, data=d))
+            snap = h.sent_snapshots[-1]
+            self.assertEqual(snap.play_mode, mode)
+            self.assertFalse(snap.pelvis_weld_stand)
+            self.assertTrue(snap.balance_upright)
+            self.assertTrue(snap.balance_bilateral_support)
+            self.assertGreater(float(snap.r_foot_force_n) + float(snap.l_foot_force_n), 50.0)
+            p.on_replay_pick_place(msg_mod.ReplayPickPlaceEvent())
+            self.assertEqual(h.reloaded, 1)
+
+        # 3. Real ViewerHandle + StepControl + SimHistory integration for unwelded preset switching.
+        viewer_ep, sim_ep = studio_launch_thread.make_thread_endpoints()
+        sc = studio_step_control.StepControl()
+        sh = studio_sim_history.SimHistory()
+        live_anthro = sim_mod.AnthroSimPlugin()
+        live_anthro.kinematic_step_sleep_s = 0.0
+        live_handle = studio_viewer_handle.ViewerHandle(
+            sim_ep, sim_plugins=[live_anthro, sc, sh]
+        )
+        try:
+            live_handle.dispatch(studio_messages.LoadModelEvent(path=""))
+            live_handle.sync()
+            viewer_ep.send_to_sim(msg_mod.ApplyPresetEvent(preset="unwelded_pick_place"))
+            for _ in range(10):
+                time.sleep(0.005)
+                live_handle.sync()
+            self.assertFalse(live_anthro.pelvis_weld_stand)
+            self.assertEqual(live_anthro.play_mode, "physics_unwelded_pick_place_qp")
+            self.assertGreater(float(live_handle.data.time), 0.0)
+        finally:
+            live_handle.close()
+            viewer_ep.close()
+
+        # 4. Headless Dear ImGui render pass across all 4 M18 play modes & tactile telemetry rows.
+        class _DummyViewer:
+            def __init__(self) -> None:
+                self.sent_events: list[object] = []
+
+            def send_to_sim(self, event: object) -> None:
+                self.sent_events.append(event)
+
+        viewer_inst = viewer_mod.AnthroViewerPlugin()
+        viewer_inst.viewer = _DummyViewer()
+        ui = studio_headless_ui.HeadlessUi(
+            "AnthroViewerM18", studio_web_viewer._find_assets_dir()
+        )
+        try:
+            ctx = ui.get_context()
+            imgui.SetCurrentContext(ctx)
+            studio_ux.set_imgui_context(ctx)
+            studio_ux.set_implot_context(ui.get_implot_context())
+            studio_implot.set_imgui_context(ctx)
+            studio_implot.set_implot_context(ui.get_implot_context())
+            for mode in (
+                "physics_tactile_bimanual_tote_qp",
+                "physics_unwelded_pick_place_qp",
+                "physics_unwelded_vial_to_tote_qp",
+                "physics_unwelded_bimanual_tote_qp",
+            ):
+                viewer_inst.on_state_snapshot(
+                    msg_mod.PlaybackStateSnapshot(
+                        play_mode=mode,
+                        include_workbench=True,
+                        include_tote=True,
+                        include_prop=("vial" in mode or "pick_place" in mode),
+                        pelvis_weld_stand=("tactile" in mode),
+                        dynamic_props=True,
+                        com_z=0.90,
+                        r_foot_force_n=420.0,
+                        l_foot_force_n=410.0,
+                        pelvis_tilt_deg=6.4,
+                        balance_upright=True,
+                        balance_bilateral_support=True,
+                        bimanual_phase="lift",
+                        bimanual_grasp_retained=True,
+                        bimanual_both_seated=True,
+                        bimanual_right_force_n=38.0,
+                        bimanual_left_force_n=39.0,
+                        bimanual_right_tip_load_n=12.4,
+                        bimanual_left_tip_load_n=11.9,
+                        bimanual_tactile_xc_mm=0.8,
+                        bimanual_tactile_yc_mm=-0.4,
+                        bimanual_tactile_dw_r_mm=1.2,
+                        bimanual_tactile_dw_l_mm=-1.1,
+                        bimanual_tactile_dz_sag_mm=-2.4,
+                        bimanual_tactile_dz_diff_mm=0.3,
+                        bimanual_tote_lift_mm=85.0,
+                        bimanual_tote_shift_mm=18.0,
+                        pick_place_phase="hold",
+                        pick_place_grasp_retained=True,
+                        sim_time=3.2,
+                        muscle_preview_rows=snap_bm.muscle_preview_rows,
+                    )
+                )
+                imgui.NewFrame()
+                viewer_inst.build_gui()
+                imgui.EndFrame()
+                if "unwelded" in mode:
                     self.assertTrue(viewer_inst._trace_pelvis_tilt)
         finally:
             ui.close()
