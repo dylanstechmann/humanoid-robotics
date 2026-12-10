@@ -1840,6 +1840,382 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
                 {"reach_benchmark", "manipulation_harness"},
             )
 
+    def test_m17_multiaxis_bimanual_and_unwelded_balance(self) -> None:
+        from contextlib import redirect_stdout
+        import hashlib
+        import io
+        import os
+        import subprocess
+        from unittest import mock
+
+        from tools.anthro import bimanual_tote_qp as bmqp
+        from tools.anthro import stand_balance_qp as sbqp
+        from tools.anthro import workbench_reach_qp as wqp
+
+        # 1. Bilateral fingertip tactile helper supports both hands symmetrically
+        #    and fails closed on invalid hand_side.
+        model_wb, data_wb, _ = wqp._build_perturbed_pick_place_scene()
+        bilateral_wb = wqp.read_bilateral_hand_tactile_feedback(model_wb, data_wb)
+        self.assertEqual(set(bilateral_wb.keys()), {"r", "l"})
+        for side in ("r", "l"):
+            fb = bilateral_wb[side]
+            self.assertTrue(fb.finite)
+            self.assertEqual(fb.thumb_normal_force_n, 0.0)
+            self.assertEqual(fb.index_normal_force_n, 0.0)
+            self.assertGreater(fb.fingertip_gap_m, 0.01)
+        with self.assertRaises(ValueError):
+            wqp.read_hand_tactile_feedback(model_wb, data_wb, hand_side="x")
+
+        tiny_m = mujoco.MjModel.from_xml_string(
+            "<mujoco><worldbody><body name='b1'><geom type='sphere' size='0.1'/></body></worldbody></mujoco>"
+        )
+        tiny_d = mujoco.MjData(tiny_m)
+        mujoco.mj_forward(tiny_m, tiny_d)
+        bilateral_tiny = wqp.read_bilateral_hand_tactile_feedback(tiny_m, tiny_d)
+        for side in ("r", "l"):
+            self.assertTrue(bilateral_tiny[side].finite)
+            self.assertEqual(bilateral_tiny[side].fingertip_gap_m, 0.0)
+
+        # 2. Track A: pre-grasp wrist damping metrics + combined multi-axis gauntlet
+        #    (8/8 tabletop, previously failing vial-to-tote combined corners, and
+        #    fail-closed out-of-envelope combined perturbation).
+        with self.assertRaises(ValueError):
+            wqp.run_workbench_multi_axis_gauntlet(trials=[])
+        with self.assertRaises(ValueError):
+            wqp.run_workbench_multi_axis_gauntlet(task="invalid_task")
+        with self.assertRaises(ValueError):
+            wqp.run_workbench_multi_axis_gauntlet(
+                trials=[{"name": "bad_xy", "vial_xy_offset_m": (0.0,)}]
+            )
+
+        nom_pp = wqp.run_workbench_pick_place_harness()
+        json.dumps(nom_pp, allow_nan=False)
+        self.assertTrue(nom_pp["passed"])
+        for phase_idx in (1, 2):
+            wvel = nom_pp["phases"][phase_idx]["wrist_velocity_rad_s"]
+            self.assertIsNotNone(wvel)
+            for jn in ("pro_sup_l", "deviation_l", "flexion_l"):
+                self.assertLess(float(wvel["max"][jn]), 1.5)
+                self.assertLess(float(wvel["rms"][jn]), 0.8)
+
+        nom_v2t = wqp.run_workbench_vial_to_tote_harness()
+        json.dumps(nom_v2t, allow_nan=False)
+        self.assertTrue(nom_v2t["passed"])
+        for phase_idx in (1, 2):
+            wvel = nom_v2t["phases"][phase_idx]["wrist_velocity_rad_s"]
+            self.assertIsNotNone(wvel)
+            for jn in ("pro_sup_l", "deviation_l", "flexion_l"):
+                self.assertLess(float(wvel["max"][jn]), 1.5)
+                self.assertLess(float(wvel["rms"][jn]), 0.8)
+
+        ma_tabletop = wqp.run_workbench_multi_axis_gauntlet(task="tabletop")
+        json.dumps(ma_tabletop, allow_nan=False)
+        self.assertEqual(ma_tabletop["schema"], wqp.MULTI_AXIS_GAUNTLET_SCHEMA)
+        self.assertEqual(ma_tabletop["task"], "tabletop")
+        self.assertTrue(ma_tabletop["simulation_only"])
+        self.assertFalse(ma_tabletop["physical_operation_authorized"])
+        self.assertFalse(ma_tabletop["manufacturing_release"])
+        self.assertTrue(ma_tabletop["nan_free"])
+        self.assertTrue(ma_tabletop["passed"])
+        self.assertEqual(ma_tabletop["total_trials"], 8)
+        self.assertEqual(ma_tabletop["passed_trials"], 8)
+        self.assertEqual(ma_tabletop["failed_trials"], 0)
+        self.assertAlmostEqual(ma_tabletop["pass_rate"], 1.0, places=6)
+        self.assertEqual(ma_tabletop["failure_reasons"], [])
+        self.assertEqual(
+            ma_tabletop["worst_case"]["total_hand_table_penetration_substeps"], 0
+        )
+        self.assertLessEqual(
+            ma_tabletop["worst_case"]["max_wrist_relative_slip_mm"], 35.0
+        )
+        self.assertGreaterEqual(
+            ma_tabletop["worst_case"]["min_grasp_retention_ratio"], 0.70
+        )
+        self.assertGreaterEqual(
+            ma_tabletop["worst_case"]["min_place_upright_cosine"], 0.95
+        )
+
+        v2t_corners = tuple(
+            trial
+            for trial in wqp.DEFAULT_MULTI_AXIS_GAUNTLET_TRIALS
+            if trial["name"]
+            in (
+                "mass_light_0p95_friction_low_0p90",
+                "mass_heavy_1p15_friction_low_0p90",
+                "xy_minus_5_4_mass_heavy_1p15_friction_low_0p90",
+            )
+        )
+        ma_v2t = wqp.run_workbench_multi_axis_gauntlet(
+            trials=v2t_corners, task="vial_to_tote"
+        )
+        json.dumps(ma_v2t, allow_nan=False)
+        self.assertEqual(ma_v2t["schema"], wqp.MULTI_AXIS_GAUNTLET_SCHEMA)
+        self.assertEqual(ma_v2t["task"], "vial_to_tote")
+        self.assertTrue(ma_v2t["passed"])
+        self.assertEqual(ma_v2t["passed_trials"], 3)
+        self.assertEqual(ma_v2t["worst_case"]["total_hand_table_penetration_substeps"], 0)
+        self.assertEqual(ma_v2t["worst_case"]["total_hand_tote_penetration_substeps"], 0)
+        self.assertEqual(ma_v2t["worst_case"]["total_hand_tote_contact_substeps"], 0)
+
+        ma_fail = wqp.run_workbench_multi_axis_gauntlet(
+            trials=(
+                {
+                    "name": "out_of_envelope_heavy_ice",
+                    "vial_xy_offset_m": (0.006, 0.0),
+                    "vial_mass_scale": 2.5,
+                    "vial_friction_scale": 0.10,
+                },
+            ),
+            task="tabletop",
+        )
+        json.dumps(ma_fail, allow_nan=False)
+        self.assertFalse(ma_fail["passed"])
+        self.assertEqual(ma_fail["failed_trials"], 1)
+        self.assertTrue(
+            any(
+                r.startswith("out_of_envelope_heavy_ice:")
+                for r in ma_fail["failure_reasons"]
+            )
+        )
+
+        # 3. Track B: dynamic bimanual calibration_tote handle grasp/lift/shift/settle,
+        #    consecutive rim-contact dwell gating, partial phase_steps safety, pure
+        #    vertical lift (lateral_shift_m=0.0), and fail-closed truncated grasp.
+        with self.assertRaises(ValueError):
+            bmqp.run_bimanual_tote_harness(frame_skip=0)
+
+        non_rim_end = (
+            [
+                bmqp.BimanualToteContactSnapshot(
+                    right_hand_tote_force_n=10.0,
+                    left_hand_tote_force_n=10.0,
+                    right_handle_rim_contacts=1,
+                    left_handle_rim_contacts=1,
+                )
+            ]
+            * 5
+            + [bmqp.BimanualToteContactSnapshot()] * 5
+            + [
+                bmqp.BimanualToteContactSnapshot(
+                    right_hand_tote_force_n=10.0,
+                    left_hand_tote_force_n=10.0,
+                    right_handle_rim_contacts=0,
+                    left_handle_rim_contacts=0,
+                )
+            ]
+            * 5
+        )
+        non_rim_eval = bmqp.evaluate_bilateral_grasp_dwell(non_rim_end)
+        self.assertFalse(non_rim_eval["acquired"])
+        self.assertEqual(non_rim_eval["end_consecutive_rim_qualified_substeps"], 0)
+
+        partial_stepper = bmqp.BimanualToteStepper.from_scene_data(
+            model_wb, wqp.build_coupling_topology(), data_wb, phase_steps={"approach": 10}
+        )
+        self.assertEqual(partial_stepper.phase_info_at(20)[0], "pre_grasp")
+        with self.assertRaises(ValueError):
+            bmqp.BimanualToteStepper.from_scene_data(
+                model_wb,
+                wqp.build_coupling_topology(),
+                data_wb,
+                phase_steps={"unknown_phase": 5},
+            )
+
+        bm_report = bmqp.run_bimanual_tote_harness()
+        json.dumps(bm_report, allow_nan=False)
+        self.assertEqual(bm_report["schema"], bmqp.BIMANUAL_TOTE_SCHEMA)
+        self.assertTrue(bm_report["simulation_only"])
+        self.assertFalse(bm_report["physical_operation_authorized"])
+        self.assertFalse(bm_report["manufacturing_release"])
+        self.assertTrue(bm_report["nan_free"])
+        self.assertTrue(bm_report["scene"]["tote_dynamic_under_gravity"])
+        self.assertFalse(bm_report["scene"]["attachment_or_object_qpos_rewrite_used"])
+        self.assertEqual(
+            bm_report["controller"]["tactile_feedback_mode"],
+            "bilateral_fingertip_contact_zero_oracle",
+        )
+        self.assertTrue(bm_report["completed"])
+        self.assertTrue(bm_report["passed"])
+        self.assertEqual(bm_report["failure_reasons"], [])
+        bm_sum = bm_report["summary"]
+        self.assertTrue(bm_sum["bilateral_grasp_acquired"])
+        self.assertGreaterEqual(bm_sum["lift_end_clearance_mm"], 15.0)
+        self.assertGreaterEqual(bm_sum["hold_min_clearance_mm"], 10.0)
+        self.assertGreaterEqual(bm_sum["hold_min_base_corner_clearance_mm"], 1.0)
+        self.assertGreaterEqual(bm_sum["hold_airborne_ratio"], 0.95)
+        self.assertGreaterEqual(bm_sum["shift_min_base_corner_clearance_mm"], 1.0)
+        self.assertGreaterEqual(bm_sum["shift_airborne_ratio"], 0.95)
+        self.assertGreaterEqual(bm_sum["shift_end_lateral_x_mm"], 35.75)
+        self.assertGreaterEqual(bm_sum["settle_upright_cosine"], 0.98)
+        self.assertLessEqual(bm_sum["settle_base_height_error_mm"], 5.0)
+        self.assertTrue(bm_sum["settle_table_supported"])
+        self.assertTrue(bm_sum["settle_both_hands_released"])
+        self.assertGreaterEqual(bm_sum["settle_dwell_substeps"], 10)
+        self.assertGreaterEqual(bm_sum["peak_right_hand_tote_force_n"], 2.0)
+        self.assertGreaterEqual(bm_sum["peak_left_hand_tote_force_n"], 2.0)
+        self.assertEqual(bm_sum["total_hand_table_penetration_substeps"], 0)
+
+        bm_vertical = bmqp.run_bimanual_tote_harness(lateral_shift_m=0.0)
+        json.dumps(bm_vertical, allow_nan=False)
+        self.assertTrue(bm_vertical["passed"], msg=bm_vertical["failure_reasons"])
+        self.assertEqual(bm_vertical["thresholds"]["min_lateral_shift_mm"], 0.0)
+        self.assertGreaterEqual(bm_vertical["summary"]["hold_airborne_ratio"], 0.95)
+        self.assertGreaterEqual(bm_vertical["summary"]["shift_airborne_ratio"], 0.95)
+
+        bm_fail = bmqp.run_bimanual_tote_harness(
+            phase_steps={"approach": 5, "pre_grasp": 5, "grasp_close": 1}
+        )
+        json.dumps(bm_fail, allow_nan=False)
+        self.assertFalse(bm_fail["completed"])
+        self.assertFalse(bm_fail["passed"])
+        self.assertIn("bilateral_grasp_not_acquired", bm_fail["failure_reasons"])
+        self.assertTrue(all(p["status"] == "skipped" for p in bm_fail["phases"][3:]))
+
+        # 4. Track C: unwelded floating-base 416-muscle standing balance + push
+        #    recovery + fail-closed baselines + min_duration_s enforcement.
+        with self.assertRaises(ValueError):
+            sbqp.run_stand_balance_harness(mode="bad_mode")
+        with self.assertRaises(ValueError):
+            sbqp.run_stand_balance_harness(duration_s=0.0)
+        with self.assertRaises(ValueError):
+            sbqp.run_stand_balance_harness(frame_skip=0)
+        with self.assertRaises(ValueError):
+            sbqp.run_stand_balance_harness(min_duration_s=0.0)
+
+        sb_short = sbqp.run_stand_balance_harness(
+            duration_s=1.0, mode="qp_balance", trial_name="short_below_min_duration"
+        )
+        json.dumps(sb_short, allow_nan=False)
+        self.assertFalse(sb_short["passed"])
+        self.assertIn("duration_below_threshold", sb_short["failure_reasons"])
+
+        sb_suite = sbqp.run_stand_balance_suite()
+        json.dumps(sb_suite, allow_nan=False)
+        self.assertEqual(sb_suite["schema"], sbqp.STAND_BALANCE_SUITE_SCHEMA)
+        self.assertTrue(sb_suite["simulation_only"])
+        self.assertFalse(sb_suite["physical_operation_authorized"])
+        self.assertFalse(sb_suite["manufacturing_release"])
+        self.assertTrue(sb_suite["nan_free"])
+        self.assertTrue(sb_suite["passed"])
+        self.assertEqual(sb_suite["total_trials"], 7)
+        self.assertEqual(sb_suite["matched_trials"], 7)
+        self.assertEqual(sb_suite["failure_reasons"], [])
+
+        by_name = {t["trial_name"]: t for t in sb_suite["trials"]}
+        self.assertTrue(by_name["quiet_stand_6s"]["passed"])
+        self.assertGreaterEqual(by_name["quiet_stand_6s"]["sim_time_s"], 5.0)
+        self.assertGreaterEqual(by_name["quiet_stand_6s"]["metrics"]["min_com_z_m"], 0.78)
+        self.assertLessEqual(by_name["quiet_stand_6s"]["metrics"]["max_pelvis_tilt_deg"], 15.0)
+        self.assertGreaterEqual(
+            by_name["quiet_stand_6s"]["metrics"]["bilateral_support_ratio"], 0.90
+        )
+        for push_name in (
+            "push_forward_12ns",
+            "push_backward_12ns",
+            "push_lateral_pos_x_12ns",
+            "push_lateral_neg_x_12ns",
+        ):
+            self.assertTrue(by_name[push_name]["passed"])
+            self.assertEqual(
+                by_name[push_name]["perturbation"]["push_applied_substeps"], 75
+            )
+            self.assertAlmostEqual(
+                by_name[push_name]["perturbation"]["push_impulse_ns"], 12.0, places=4
+            )
+        self.assertFalse(by_name["tonic_baseline_collapse"]["passed"])
+        self.assertTrue(by_name["tonic_baseline_collapse"]["matched_expectation"])
+        self.assertFalse(by_name["extreme_push_fail_closed_87p5ns"]["passed"])
+        self.assertTrue(by_name["extreme_push_fail_closed_87p5ns"]["matched_expectation"])
+        self.assertEqual(
+            by_name["extreme_push_fail_closed_87p5ns"]["perturbation"]["push_applied_substeps"],
+            125,
+        )
+        self.assertAlmostEqual(
+            by_name["extreme_push_fail_closed_87p5ns"]["perturbation"]["push_impulse_ns"],
+            87.5,
+            places=4,
+        )
+
+        # 5. Cross-CPU determinism across OPENBLAS_CORETYPE (PRESCOTT vs Haswell)
+        #    for Track B (bimanual tote) and Track C (unwelded stand balance).
+        for script_rel, extra_args in (
+            ("tools/anthro/bimanual_tote_qp.py", []),
+            (
+                "tools/anthro/stand_balance_qp.py",
+                ["--mode", "quiet", "--duration-s", "5.0"],
+            ),
+        ):
+            det_hashes: list[str] = []
+            for coretype in ("PRESCOTT", "Haswell"):
+                env = dict(os.environ)
+                env["OPENBLAS_CORETYPE"] = coretype
+                env["OPENBLAS_NUM_THREADS"] = "1"
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(REPO_ROOT / script_rel), *extra_args],
+                    cwd=str(REPO_ROOT),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                parsed = json.loads(proc.stdout)
+                self.assertTrue(parsed["passed"])
+                if script_rel.endswith("stand_balance_qp.py"):
+                    self.assertFalse(parsed["scene"]["pelvis_weld_stand"])
+                    self.assertFalse(parsed["scene"]["pelvis_weld_equality_present"])
+                    self.assertFalse(parsed["scene"]["external_stabilizing_wrench_used"])
+                    self.assertEqual(parsed["scene"]["actuator_count"], 416)
+                det_hashes.append(hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest())
+            self.assertEqual(det_hashes[0], det_hashes[1], msg=f"determinism mismatch for {script_rel}")
+
+        # 6. CLI dispatch for new M17 modes preserves legacy --mode both.
+        with (
+            mock.patch.object(
+                wqp,
+                "run_workbench_multi_axis_gauntlet",
+                return_value={"schema": wqp.MULTI_AXIS_GAUNTLET_SCHEMA, "passed": True},
+            ) as ma_spy,
+            mock.patch.object(
+                bmqp,
+                "run_bimanual_tote_harness",
+                return_value={"schema": bmqp.BIMANUAL_TOTE_SCHEMA, "passed": True},
+            ) as bm_spy,
+            mock.patch.object(
+                sbqp,
+                "run_stand_balance_suite",
+                return_value={"schema": sbqp.STAND_BALANCE_SUITE_SCHEMA, "passed": True},
+            ) as sb_spy,
+            mock.patch.object(
+                wqp, "run_workbench_reach_benchmark", return_value={"reach": True}
+            ) as reach_spy,
+            mock.patch.object(
+                wqp, "run_workbench_manipulation_harness", return_value={"harness": True}
+            ) as harness_spy,
+        ):
+            for mode_arg, expected_schema in (
+                ("multi_axis_gauntlet", wqp.MULTI_AXIS_GAUNTLET_SCHEMA),
+                ("vial_to_tote_multi_axis_gauntlet", wqp.MULTI_AXIS_GAUNTLET_SCHEMA),
+                ("bimanual_tote", bmqp.BIMANUAL_TOTE_SCHEMA),
+                ("stand_balance", sbqp.STAND_BALANCE_SUITE_SCHEMA),
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    self.assertEqual(wqp.main(["--mode", mode_arg]), 0)
+                self.assertEqual(json.loads(buf.getvalue())["schema"], expected_schema)
+            self.assertEqual(ma_spy.call_count, 2)
+            self.assertEqual(bm_spy.call_count, 1)
+            self.assertEqual(sb_spy.call_count, 1)
+
+            buf_b = io.StringIO()
+            with redirect_stdout(buf_b):
+                self.assertEqual(wqp.main(["--mode", "both"]), 0)
+            self.assertEqual(reach_spy.call_count, 1)
+            self.assertEqual(harness_spy.call_count, 1)
+            self.assertEqual(
+                set(json.loads(buf_b.getvalue())),
+                {"reach_benchmark", "manipulation_harness"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

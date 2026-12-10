@@ -262,6 +262,62 @@ class AnthroStudioAndRenderStdlibTests(unittest.TestCase):
         ):
             self.assertIn(token, readme_src, f"studio README missing {token}")
 
+    def test_m17_studio_bimanual_and_unwelded_balance_tokens(self) -> None:
+        msg_src = MESSAGES_PATH.read_text(encoding="utf-8")
+        for token in (
+            "physics_bimanual_tote_qp",
+            "physics_stand_balance_qp",
+            "bimanual_tote_lift",
+            "unwelded_stand_balance",
+            "bimanual_phase",
+            "bimanual_grasp_retained",
+            "bimanual_right_force_n",
+            "bimanual_left_force_n",
+            "bimanual_tote_lift_mm",
+            "bimanual_tote_shift_mm",
+            "pelvis_tilt_deg",
+            "balance_upright",
+            "balance_bilateral_support",
+        ):
+            self.assertIn(token, msg_src, f"messages.py missing {token}")
+
+        sim_src = SIM_PLUGIN_PATH.read_text(encoding="utf-8")
+        for token in (
+            "physics_bimanual_tote_qp",
+            "physics_stand_balance_qp",
+            "bimanual_tote_qp",
+            "stand_balance_qp",
+            "bimanual_tote_lift",
+            "unwelded_stand_balance",
+        ):
+            self.assertIn(token, sim_src, f"sim_plugin.py missing {token}")
+
+        viewer_src = VIEWER_PLUGIN_PATH.read_text(encoding="utf-8")
+        for token in (
+            "PresetBimanualToteBtn",
+            "PresetUnweldedBalanceBtn",
+            "Bimanual Phase",
+            "Bilateral Grasp",
+            "Right Hand Force",
+            "Left Hand Force",
+            "Tote Lift",
+            "Tote Shift X",
+            "Pelvis Tilt",
+            "AnthroPelvisTiltPlot",
+            "Balance Upright",
+            "Bilateral Support",
+        ):
+            self.assertIn(token, viewer_src, f"viewer_plugin.py missing {token}")
+
+        readme_src = STUDIO_README_PATH.read_text(encoding="utf-8")
+        for token in (
+            "bimanual_tote_lift",
+            "unwelded_stand_balance",
+            "physics_bimanual_tote_qp",
+            "physics_stand_balance_qp",
+        ):
+            self.assertIn(token, readme_src, f"studio README missing {token}")
+
     def test_render_script_pep723_and_default_out_dir(self) -> None:
         deps = _extract_pep723_deps(RENDER_SCRIPT_PATH)
         self.assertIn("mujoco==4.1.0", deps)
@@ -1951,7 +2007,7 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         msg_mod, sim_mod, viewer_mod = self._load_studio_modules()
         self.assertIn("physics_vial_to_tote_qp", msg_mod.PLAY_MODES)
         self.assertEqual(
-            msg_mod.WORKBENCH_PRESETS,
+            msg_mod.WORKBENCH_PRESETS[:4],
             (
                 "kinematic_stand",
                 "workbench_reach_qp",
@@ -2639,6 +2695,327 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 imgui.NewFrame()
                 viewer_inst.build_gui()
                 imgui.EndFrame()
+                if snap_case.play_mode == "physics_stand_balance_qp":
+                    self.assertTrue(viewer_inst._trace_pelvis_tilt)
+        finally:
+            ui.close()
+
+    def test_m17_studio_bimanual_tote_and_unwelded_balance_presets(self) -> None:
+        from rl import export_policy
+        from tools.anthro import compose_anthro_scene
+
+        imgui = studio_app_plugins.imgui
+        msg_mod, sim_mod, viewer_mod = self._load_studio_modules()
+
+        # 1. Preset / play-mode tables and backward-compatible snapshot defaults.
+        self.assertEqual(
+            msg_mod.WORKBENCH_PRESETS,
+            (
+                "kinematic_stand",
+                "workbench_reach_qp",
+                "pick_place_tabletop",
+                "pick_place_vial_to_tote",
+                "bimanual_tote_lift",
+                "unwelded_stand_balance",
+            ),
+        )
+        self.assertIn("physics_bimanual_tote_qp", msg_mod.PLAY_MODES)
+        self.assertIn("physics_stand_balance_qp", msg_mod.PLAY_MODES)
+
+        default_snap = msg_mod.PlaybackStateSnapshot()
+        self.assertEqual(default_snap.bimanual_phase, "")
+        self.assertFalse(default_snap.bimanual_grasp_retained)
+        self.assertIsNone(default_snap.bimanual_right_force_n)
+        self.assertIsNone(default_snap.bimanual_left_force_n)
+        self.assertIsNone(default_snap.bimanual_tote_lift_mm)
+        self.assertIsNone(default_snap.bimanual_tote_shift_mm)
+        self.assertEqual(default_snap.pelvis_tilt_deg, 0.0)
+        self.assertTrue(default_snap.balance_upright)
+        self.assertFalse(default_snap.balance_bilateral_support)
+
+        class _DummyHandle:
+            def __init__(self, m: object, d: object) -> None:
+                self.sent_snapshots: list[object] = []
+                self.reloaded = 0
+                self.model = m
+                self.data = d
+
+            def send_to_viewer(self, msg: object) -> None:
+                self.sent_snapshots.append(msg)
+
+            def reload(self) -> None:
+                self.reloaded += 1
+
+        # 2. Bimanual Tote Lift preset: single reload, live bilateral forces &
+        #    lift telemetry, paused SimHistory backward scrub, ReplayPickPlace,
+        #    OBS_DIM=1515 invariance, and bare-scene safety.
+        bm_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=False,
+            dynamic_props=True,
+            pelvis_weld_stand=True,
+        )
+        bm_m = bm_spec.compile()
+        bm_d = mujoco.MjData(bm_m)
+
+        bm_plugin = sim_mod.AnthroSimPlugin()
+        bm_plugin.kinematic_step_sleep_s = 0.0
+        bm_handle = _DummyHandle(bm_m, bm_d)
+        bm_plugin.handle = bm_handle
+        bm_plugin.on_apply_preset(msg_mod.ApplyPresetEvent(preset="bimanual_tote_lift"))
+        self.assertEqual(bm_handle.reloaded, 1)
+        self.assertTrue(bm_plugin.include_workbench)
+        self.assertTrue(bm_plugin.include_tote)
+        self.assertFalse(bm_plugin.include_prop)
+        self.assertTrue(bm_plugin.pelvis_weld_stand)
+        self.assertTrue(bm_plugin.dynamic_props)
+        self.assertEqual(bm_plugin.play_mode, "physics_bimanual_tote_qp")
+        bm_plugin.on_post_model(studio_messages.PostModelEvent(model=bm_m, data=bm_d))
+
+        # Step through approach (700) + pre_grasp (400) + grasp_close (550) + lift (700) = 2350 substeps
+        # while recording real MuJoCo Studio SimHistory frames.
+        bm_hist = studio_sim.SimHistory()
+        bm_ux_state = studio_ux.UxState()
+        studio_ux.reset_history(bm_hist, bm_ux_state, bm_m, bm_d)
+        peak_bm_r = 0.0
+        peak_bm_l = 0.0
+        saw_bm_grasp = False
+        for _ in range(2350):
+            bm_plugin.on_pre_step(studio_messages.PreStepEvent(model=bm_m, data=bm_d))
+            bm_plugin.on_step(studio_messages.StepEvent(model=bm_m, data=bm_d))
+            mujoco.mj_step(bm_m, bm_d)
+            bm_plugin.on_post_step(studio_messages.PostStepEvent(model=bm_m, data=bm_d))
+            studio_ux.record_history(bm_hist, bm_ux_state, bm_m, bm_d)
+            snap = bm_handle.sent_snapshots[-1]
+            if snap.bimanual_right_force_n is not None:
+                peak_bm_r = max(peak_bm_r, float(snap.bimanual_right_force_n))
+            if snap.bimanual_left_force_n is not None:
+                peak_bm_l = max(peak_bm_l, float(snap.bimanual_left_force_n))
+            if snap.bimanual_grasp_retained:
+                saw_bm_grasp = True
+
+        bm_obs = bm_plugin._compute_obs_for_policy(bm_m, bm_d)
+        self.assertEqual(bm_obs.shape, (export_policy.OBS_DIM,))
+        self.assertTrue(np.all(np.isfinite(bm_obs)))
+        bm_lift_snap = bm_handle.sent_snapshots[-1]
+        self.assertEqual(bm_lift_snap.active_preset, "bimanual_tote_lift")
+        self.assertEqual(bm_lift_snap.bimanual_phase, "lift")
+        self.assertTrue(saw_bm_grasp)
+        self.assertGreater(peak_bm_r, 5.0)
+        self.assertGreater(peak_bm_l, 5.0)
+        self.assertIsNotNone(bm_lift_snap.bimanual_tote_lift_mm)
+        self.assertGreaterEqual(float(bm_lift_snap.bimanual_tote_lift_mm), 40.0)
+        self.assertIsNotNone(bm_lift_snap.bimanual_tote_shift_mm)
+
+        # Paused backward SimHistory scrub to an UNALIGNED mid-interval frame
+        # restores bimanual_phase AND resumes cleanly back through lift without
+        # losing grasp or phase-shifting the control grid.
+        scrub_back = 1249  # t = 2.202s (mid-interval in grasp_close)
+        studio_ux.load_history_frame(bm_hist, bm_m, bm_d, -scrub_back)
+        bm_plugin.on_sim_history_scrub(
+            studio_sim_history.SimHistorySnapshot(index=-scrub_back)
+        )
+        bm_plugin.on_pre_step(studio_messages.PreStepEvent(model=bm_m, data=bm_d))
+        bm_plugin.on_post_step(studio_messages.PostStepEvent(model=bm_m, data=bm_d))
+        bm_scrub_snap = bm_handle.sent_snapshots[-1]
+        self.assertEqual(bm_scrub_snap.bimanual_phase, "grasp_close")
+
+        bm_plugin.on_pause(
+            studio_messages.RequestPauseEvent(
+                pause_state=studio_sim.PauseState.UNPAUSED
+            )
+        )
+        for _ in range(scrub_back):
+            bm_plugin.on_pre_step(studio_messages.PreStepEvent(model=bm_m, data=bm_d))
+            bm_plugin.on_step(studio_messages.StepEvent(model=bm_m, data=bm_d))
+            mujoco.mj_step(bm_m, bm_d)
+            bm_plugin.on_post_step(studio_messages.PostStepEvent(model=bm_m, data=bm_d))
+        bm_resumed_snap = bm_handle.sent_snapshots[-1]
+        self.assertEqual(bm_resumed_snap.bimanual_phase, "lift")
+        self.assertTrue(bm_resumed_snap.bimanual_grasp_retained)
+        self.assertIsNotNone(bm_resumed_snap.bimanual_tote_lift_mm)
+        self.assertGreaterEqual(float(bm_resumed_snap.bimanual_tote_lift_mm), 40.0)
+
+        # Scrubbing earlier than _bm_start_time resets stale qp_wrist_error_mm to 0.0.
+        bm_plugin._bm_start_time = 1.0
+        bm_d.time = 0.2
+        bm_plugin.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-10))
+        bm_plugin.on_pre_step(studio_messages.PreStepEvent(model=bm_m, data=bm_d))
+        bm_plugin.on_post_step(studio_messages.PostStepEvent(model=bm_m, data=bm_d))
+        bm_early_snap = bm_handle.sent_snapshots[-1]
+        self.assertEqual(bm_early_snap.bimanual_phase, "")
+        self.assertEqual(bm_early_snap.qp_wrist_error_mm, 0.0)
+
+        # ReplayPickPlaceEvent replays bimanual mode cleanly from t = 0 without extra reload.
+        reloads_before = bm_handle.reloaded
+        bm_plugin.on_replay_pick_place(msg_mod.ReplayPickPlaceEvent())
+        self.assertEqual(bm_handle.reloaded, reloads_before)
+        self.assertEqual(float(bm_d.time), 0.0)
+        self.assertEqual(bm_plugin.play_mode, "physics_bimanual_tote_qp")
+
+        # Bare scene without workbench/tote steps safely in bimanual mode without KeyError.
+        bare_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=False,
+            include_tote=False,
+            include_prop=False,
+            dynamic_props=False,
+            pelvis_weld_stand=True,
+        )
+        bare_m = bare_spec.compile()
+        bare_d = mujoco.MjData(bare_m)
+        bare_plugin = sim_mod.AnthroSimPlugin()
+        bare_plugin.include_workbench = False
+        bare_plugin.include_tote = False
+        bare_plugin.include_prop = False
+        bare_plugin.pelvis_weld_stand = True
+        bare_plugin.handle = _DummyHandle(bare_m, bare_d)
+        bare_plugin.on_post_model(studio_messages.PostModelEvent(model=bare_m, data=bare_d))
+        bare_plugin.on_set_play_mode(
+            msg_mod.SetPlayModeEvent(play_mode="physics_bimanual_tote_qp")
+        )
+        for _ in range(10):
+            bare_plugin.on_pre_step(studio_messages.PreStepEvent(model=bare_m, data=bare_d))
+            mujoco.mj_step(bare_m, bare_d)
+            bare_plugin.on_post_step(studio_messages.PostStepEvent(model=bare_m, data=bare_d))
+        bare_bm_snap = bare_plugin.handle.sent_snapshots[-1]
+        self.assertEqual(bare_bm_snap.bimanual_phase, "approach")
+        self.assertIsNone(bare_bm_snap.bimanual_tote_lift_mm)
+        self.assertFalse(bare_bm_snap.bimanual_grasp_retained)
+
+        # 3. Unwelded Stand Balance preset: zero pelvis_weld_stand equality,
+        #    stable floating-base 416-muscle standing telemetry, OBS_DIM=1515.
+        bal_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=False,
+            include_tote=False,
+            include_prop=False,
+            dynamic_props=False,
+            pelvis_weld_stand=False,
+        )
+        bal_m = bal_spec.compile()
+        bal_d = mujoco.MjData(bal_m)
+        self.assertFalse(
+            any(
+                (mujoco.mj_id2name(bal_m, int(mujoco.mjtObj.mjOBJ_EQUALITY), i) or "")
+                == "pelvis_weld_stand"
+                for i in range(int(bal_m.neq))
+            )
+        )
+        bal_plugin = sim_mod.AnthroSimPlugin()
+        bal_plugin.kinematic_step_sleep_s = 0.0
+        bal_handle = _DummyHandle(bal_m, bal_d)
+        bal_plugin.handle = bal_handle
+        bal_plugin.on_apply_preset(
+            msg_mod.ApplyPresetEvent(preset="unwelded_stand_balance")
+        )
+        self.assertFalse(bal_plugin.pelvis_weld_stand)
+        self.assertFalse(bal_plugin.include_workbench)
+        self.assertFalse(bal_plugin.include_tote)
+        self.assertEqual(bal_plugin.play_mode, "physics_stand_balance_qp")
+        bal_plugin.on_post_model(studio_messages.PostModelEvent(model=bal_m, data=bal_d))
+
+        bal_hist = studio_sim.SimHistory()
+        bal_ux_state = studio_ux.UxState()
+        studio_ux.reset_history(bal_hist, bal_ux_state, bal_m, bal_d)
+        for _ in range(500):
+            bal_plugin.on_pre_step(studio_messages.PreStepEvent(model=bal_m, data=bal_d))
+            bal_plugin.on_step(studio_messages.StepEvent(model=bal_m, data=bal_d))
+            mujoco.mj_step(bal_m, bal_d)
+            bal_plugin.on_post_step(studio_messages.PostStepEvent(model=bal_m, data=bal_d))
+            studio_ux.record_history(bal_hist, bal_ux_state, bal_m, bal_d)
+
+        bal_obs = bal_plugin._compute_obs_for_policy(bal_m, bal_d)
+        self.assertEqual(bal_obs.shape, (export_policy.OBS_DIM,))
+        self.assertTrue(np.all(np.isfinite(bal_obs)))
+        bal_snap = bal_handle.sent_snapshots[-1]
+        self.assertEqual(bal_snap.active_preset, "unwelded_stand_balance")
+        self.assertEqual(bal_snap.play_mode, "physics_stand_balance_qp")
+        self.assertGreaterEqual(bal_snap.com_z, 0.78)
+        self.assertLessEqual(bal_snap.pelvis_tilt_deg, 15.0)
+        self.assertTrue(bal_snap.balance_upright)
+        self.assertTrue(bal_snap.balance_bilateral_support)
+
+        # Unaligned SimHistory scrub + resume in unwelded balance stays upright.
+        studio_ux.load_history_frame(bal_hist, bal_m, bal_d, -251)
+        bal_plugin.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-251))
+        bal_plugin.on_pre_step(studio_messages.PreStepEvent(model=bal_m, data=bal_d))
+        bal_plugin.on_post_step(studio_messages.PostStepEvent(model=bal_m, data=bal_d))
+        bal_plugin.on_pause(
+            studio_messages.RequestPauseEvent(
+                pause_state=studio_sim.PauseState.UNPAUSED
+            )
+        )
+        for _ in range(251):
+            bal_plugin.on_pre_step(studio_messages.PreStepEvent(model=bal_m, data=bal_d))
+            bal_plugin.on_step(studio_messages.StepEvent(model=bal_m, data=bal_d))
+            mujoco.mj_step(bal_m, bal_d)
+            bal_plugin.on_post_step(studio_messages.PostStepEvent(model=bal_m, data=bal_d))
+        bal_resumed_snap = bal_handle.sent_snapshots[-1]
+        self.assertGreaterEqual(bal_resumed_snap.com_z, 0.78)
+        self.assertLessEqual(bal_resumed_snap.pelvis_tilt_deg, 15.0)
+        self.assertTrue(bal_resumed_snap.balance_upright)
+
+        bal_reloads_before = bal_handle.reloaded
+        bal_plugin.on_replay_pick_place(msg_mod.ReplayPickPlaceEvent())
+        self.assertEqual(bal_handle.reloaded, bal_reloads_before)
+        self.assertEqual(float(bal_d.time), 0.0)
+        self.assertEqual(bal_plugin.play_mode, "physics_stand_balance_qp")
+
+        # 4. Headless Dear ImGui render pass renders both M17 preset buttons and
+        #    telemetry rows cleanly.
+        class _DummyViewer:
+            def __init__(self) -> None:
+                self.sent_events: list[object] = []
+
+            def send_to_sim(self, event: object) -> None:
+                self.sent_events.append(event)
+
+        viewer_inst = viewer_mod.AnthroViewerPlugin()
+        viewer_inst.viewer = _DummyViewer()
+        ui = studio_headless_ui.HeadlessUi(
+            "AnthroViewerM17", studio_web_viewer._find_assets_dir()
+        )
+        try:
+            ctx = ui.get_context()
+            imgui.SetCurrentContext(ctx)
+            studio_ux.set_imgui_context(ctx)
+            studio_ux.set_implot_context(ui.get_implot_context())
+            studio_implot.set_imgui_context(ctx)
+            studio_implot.set_implot_context(ui.get_implot_context())
+            for snap_case in (
+                bm_lift_snap,
+                bal_snap,
+                msg_mod.PlaybackStateSnapshot(
+                    play_mode="physics_bimanual_tote_qp",
+                    active_preset="bimanual_tote_lift",
+                    include_workbench=True,
+                    include_tote=True,
+                    include_prop=False,
+                    pelvis_weld_stand=True,
+                    dynamic_props=True,
+                    bimanual_phase="shift",
+                    bimanual_grasp_retained=True,
+                    bimanual_right_force_n=45.0,
+                    bimanual_left_force_n=48.5,
+                    bimanual_tote_lift_mm=34.2,
+                    bimanual_tote_shift_mm=57.4,
+                    com_z=0.94,
+                    sim_time=5.5,
+                    muscle_preview_rows=bm_lift_snap.muscle_preview_rows,
+                ),
+            ):
+                viewer_inst.on_state_snapshot(snap_case)
+                imgui.NewFrame()
+                viewer_inst.build_gui()
+                imgui.EndFrame()
+                if snap_case.play_mode == "physics_stand_balance_qp":
+                    self.assertTrue(viewer_inst._trace_pelvis_tilt)
         finally:
             ui.close()
 

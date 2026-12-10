@@ -55,6 +55,8 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_workbench_qp",
     "physics_pick_place_qp",
     "physics_vial_to_tote_qp",
+    "physics_bimanual_tote_qp",
+    "physics_stand_balance_qp",
 )
 
 WORKBENCH_PRESETS: tuple[str, ...] = (
@@ -62,6 +64,8 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "workbench_reach_qp",
     "pick_place_tabletop",
     "pick_place_vial_to_tote",
+    "bimanual_tote_lift",
+    "unwelded_stand_balance",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -106,6 +110,28 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "pelvis_weld_stand": True,
         "dynamic_props": True,
         "play_mode": "physics_vial_to_tote_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "bimanual_tote_lift": {
+        "label": "Bimanual Tote Lift",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": False,
+        "pelvis_weld_stand": True,
+        "dynamic_props": True,
+        "play_mode": "physics_bimanual_tote_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_stand_balance": {
+        "label": "Unwelded Stand Balance",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "play_mode": "physics_stand_balance_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
@@ -296,6 +322,15 @@ class PlaybackStateSnapshot(messages.Snapshot):
     pick_place_max_shear_ratio: float | None = None
     pick_place_reactive_squeeze_boost_n: float | None = None
     pick_place_reactive_active: bool = False
+    bimanual_phase: str = ""
+    bimanual_grasp_retained: bool = False
+    bimanual_right_force_n: float | None = None
+    bimanual_left_force_n: float | None = None
+    bimanual_tote_lift_mm: float | None = None
+    bimanual_tote_shift_mm: float | None = None
+    pelvis_tilt_deg: float = 0.0
+    balance_upright: bool = True
+    balance_bilateral_support: bool = False
 
 
 @dataclasses.dataclass(frozen=True)

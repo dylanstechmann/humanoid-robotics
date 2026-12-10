@@ -55,39 +55,46 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
 
     _trace_x: list[float] | None = None
     _trace_com_z: list[float] | None = None
+    _trace_pelvis_tilt: list[float] | None = None
     _trace_r_force: list[float] | None = None
     _trace_l_force: list[float] | None = None
     _trace_mode: str = ""
     _trace_sample_idx: int = 0
 
-    def _ensure_trace_buffers(self) -> tuple[list[float], list[float], list[float], list[float]]:
+    def _ensure_trace_buffers(
+        self,
+    ) -> tuple[list[float], list[float], list[float], list[float], list[float]]:
         if (
             self._trace_x is None
             or self._trace_com_z is None
+            or self._trace_pelvis_tilt is None
             or self._trace_r_force is None
             or self._trace_l_force is None
         ):
             self._trace_x = []
             self._trace_com_z = []
+            self._trace_pelvis_tilt = []
             self._trace_r_force = []
             self._trace_l_force = []
         return (
             self._trace_x,
             self._trace_com_z,
+            self._trace_pelvis_tilt,
             self._trace_r_force,
             self._trace_l_force,
         )
 
     def _clear_traces(self) -> None:
-        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
         xs.clear()
         coms.clear()
+        tilts.clear()
         rfs.clear()
         lfs.clear()
         self._trace_sample_idx = 0
 
     def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
-        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
         mode = snapshot.play_mode
         is_physics = mode in (
             "physics_tonic",
@@ -96,17 +103,21 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_workbench_qp",
             "physics_pick_place_qp",
             "physics_vial_to_tote_qp",
+            "physics_bimanual_tote_qp",
+            "physics_stand_balance_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
             self._trace_mode = mode
 
+        tilt_val = float(getattr(snapshot, "pelvis_tilt_deg", 0.0))
         if is_physics:
             x_val = float(snapshot.sim_time)
             if xs and x_val < xs[-1]:
                 self._clear_traces()
             if xs and abs(x_val - xs[-1]) < 1e-9:
                 coms[-1] = float(snapshot.com_z)
+                tilts[-1] = tilt_val
                 rfs[-1] = float(snapshot.r_foot_force_n)
                 lfs[-1] = float(snapshot.l_foot_force_n)
                 return
@@ -116,6 +127,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
 
         xs.append(x_val)
         coms.append(float(snapshot.com_z))
+        tilts.append(tilt_val)
         rfs.append(float(snapshot.r_foot_force_n))
         lfs.append(float(snapshot.l_foot_force_n))
 
@@ -124,6 +136,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             overflow = len(xs) - limit
             del xs[:overflow]
             del coms[:overflow]
+            del tilts[:overflow]
             del rfs[:overflow]
             del lfs[:overflow]
 
@@ -238,6 +251,16 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "Vial-Into-Tote QP###PresetVialToToteBtn",
                 "One-click dynamic vial-into-tote\ninsertion rollout over tote rim.",
             ),
+            (
+                "bimanual_tote_lift",
+                "Bimanual Tote Lift###PresetBimanualToteBtn",
+                "One-click bimanual 1.2 kg dynamic\ncalibration_tote handle lift & shift.",
+            ),
+            (
+                "unwelded_stand_balance",
+                "Unwelded Stand Balance###PresetUnweldedBalanceBtn",
+                "One-click floating-base unwelded\n416-muscle standing balance QP.",
+            ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
             try:
@@ -260,7 +283,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             self._clear_traces()
             self.viewer.send_to_sim(user_messages.ReplayPickPlaceEvent())
         imgui.SetItemTooltip(
-            "Reset to t = 0 and replay the active\npick-and-place mode from hover."
+            "Reset to t = 0 and replay the active\n"
+            "pick/place, bimanual tote, or balance mode."
         )
 
     def build_controls_gui(self) -> None:
@@ -308,8 +332,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     )
                 imgui.SetItemTooltip(
                     "Select kinematic replay, physics policy,\n"
-                    "or FISTA QP workbench reach / pick-place.\n"
-                    "Enable Pelvis Weld Stand for QP modes."
+                    "FISTA QP manipulation (Pelvis Weld on),\n"
+                    "or unwelded 416-muscle stand balance."
                 )
 
                 imgui.TableNextRow()
@@ -567,6 +591,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_workbench_qp",
                     "physics_pick_place_qp",
                     "physics_vial_to_tote_qp",
+                    "physics_bimanual_tote_qp",
                 ):
                     telemetry_rows.append(
                         (
@@ -649,6 +674,74 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     else:
                         reactive_label = "-"
                     telemetry_rows.append(("Reactive Grasp", reactive_label))
+                if s.play_mode == "physics_bimanual_tote_qp":
+                    bm_r = getattr(s, "bimanual_right_force_n", None)
+                    bm_l = getattr(s, "bimanual_left_force_n", None)
+                    bm_lift = getattr(s, "bimanual_tote_lift_mm", None)
+                    bm_shift = getattr(s, "bimanual_tote_shift_mm", None)
+                    telemetry_rows.append(
+                        (
+                            "Bimanual Phase",
+                            str(getattr(s, "bimanual_phase", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Bilateral Grasp",
+                            "yes"
+                            if bool(getattr(s, "bimanual_grasp_retained", False))
+                            else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Right Hand Force",
+                            f"{float(bm_r):.2f} N" if bm_r is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Left Hand Force",
+                            f"{float(bm_l):.2f} N" if bm_l is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tote Lift",
+                            f"{float(bm_lift):.2f} mm" if bm_lift is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tote Shift X",
+                            f"{float(bm_shift):.2f} mm"
+                            if bm_shift is not None
+                            else "-",
+                        )
+                    )
+                if s.play_mode == "physics_stand_balance_qp":
+                    telemetry_rows.append(
+                        (
+                            "Pelvis Tilt",
+                            f"{float(getattr(s, 'pelvis_tilt_deg', 0.0)):.2f} deg",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Balance Upright",
+                            "yes"
+                            if bool(getattr(s, "balance_upright", False))
+                            else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Bilateral Support",
+                            "yes"
+                            if bool(getattr(s, "balance_bilateral_support", False))
+                            else "no",
+                        )
+                    )
                 for label, val in telemetry_rows:
                     imgui.TableNextRow()
                     imgui.TableNextColumn()
@@ -664,7 +757,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             int(imgui.TreeNodeFlags.DefaultOpen),
         ):
             return
-        xs, coms, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
         is_physics = self.state.play_mode in (
             "physics_tonic",
             "physics_smoke_untrained",
@@ -672,6 +765,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_workbench_qp",
             "physics_pick_place_qp",
             "physics_vial_to_tote_qp",
+            "physics_bimanual_tote_qp",
+            "physics_stand_balance_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
@@ -685,6 +780,17 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     implot.PlotLine("COM z", xs, coms)
             finally:
                 implot.EndPlot()
+
+        if self.state.play_mode == "physics_stand_balance_qp":
+            if implot.BeginPlot(
+                "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
+            ):
+                try:
+                    implot.SetupAxes(x_label, "deg", axis_flags, axis_flags)
+                    if xs:
+                        implot.PlotLine("Pelvis tilt (deg)", xs, tilts)
+                finally:
+                    implot.EndPlot()
 
         if implot.BeginPlot(
             "Foot Contact Forces##AnthroFootForcePlot", imgui.Vec2(-1.0, 110.0)
