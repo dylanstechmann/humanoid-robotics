@@ -415,22 +415,24 @@ owner-reviewed checks.
      `yc_mm`, `dw_r_mm`, `dw_l_mm`) and soften lower/release contact forces
      (`dz_sag_mm`, `dz_diff_mm`).
    - Measured nominal rollout (`run_bimanual_tote_harness()`): `passed=True`,
-     `peak_hand_tote_force_n=128.0472` (clearly below M17's `159-180 N` band),
-     `lift_end_clearance_mm=147.0593`, `hold_airborne_ratio=1.0`,
-     `shift_airborne_ratio=1.0`, `shift_end_lateral_x_mm=53.2777`,
+     `peak_hand_tote_force_n=106.6515` (clearly below M17's `159-180 N` band),
+     `lift_end_clearance_mm=143.9344`, `hold_airborne_ratio=1.0`,
+     `shift_airborne_ratio=1.0`, `shift_end_lateral_x_mm=61.632`,
      `settle_base_height_error_mm=0.0009`, `settle_upright_cosine=1.0`,
-     `settle_both_hands_released=True`, `settle_dwell_substeps=390`, `0`
+     `settle_both_hands_released=True`, `settle_dwell_substeps=466`, `0`
      hand-table penetrations.
-   - Measured 13-trial gauntlet (`run_bimanual_tote_gauntlet()`, `passed=True`,
-     `max_in_envelope_hand_tote_force_n=152.807`, `mean_in_envelope_hand_tote_force_n=120.8006`):
-     `10/10` in-envelope pass (`nominal=128.0472 N`, `offset_x_+1mm=111.3494 N`,
-     `offset_x_-1mm=118.6493 N`, `offset_x_+2mm=96.5622 N`,
-     `offset_x_-1.5mm=152.807 N`, `offset_y_+2mm=113.663 N`,
-     `offset_y_-2mm=115.5787 N`, `mass_0.90x=126.4922 N`, `mass_1.10x=126.9031 N`,
-     `mass_1.20x=117.9534 N`, all `0` hand-table penetrations) and `3/3`
-     out-of-envelope fail closed (`oob_offset_x_+12mm -> bilateral_grasp_not_acquired`,
-     `oob_mass_4.50x -> shift_airborne_ratio_below_threshold`,
-     `oob_truncated_grasp_close -> settle_dwell_below_threshold`).
+   - Measured 16-trial gauntlet (`run_bimanual_tote_gauntlet()`, `passed=True`,
+     `max_in_envelope_hand_tote_force_n=151.0545`, `mean_in_envelope_hand_tote_force_n=122.2067`):
+     `12/12` in-envelope pass (`nominal=106.6515 N`, `offset_x_+1mm=126.7645 N`,
+     `offset_x_-1mm=114.2647 N`, `offset_x_+2mm=108.1933 N`,
+     `offset_x_-1.5mm=112.0031 N`, `offset_x_-2mm=113.7249 N`,
+     `offset_y_+2mm=129.5612 N`, `offset_y_-2mm=151.0545 N`,
+     `mass_0.90x=116.0177 N`, `mass_1.10x=124.0883 N`, `mass_1.20x=148.6789 N`,
+     `offset_x_+1mm_mass_1.10x=115.4777 N`, all `0` hand-table penetrations) and
+     `4/4` out-of-envelope fail closed (`oob_offset_x_+35mm -> shift_lateral_displacement_below_threshold / settle_lateral_shift_below_threshold`,
+     `oob_offset_y_+18mm -> bilateral_grasp_not_acquired`,
+     `oob_mass_4.50x -> hold_base_corner_clearance_below_threshold / shift_base_corner_clearance_below_threshold`,
+     `oob_truncated_grasp_close -> lift_tote_upright_below_threshold`).
 2. **Track B -- Manipulation While Standing Unwelded (`tools/anthro/unwelded_manipulation_qp.py`):**
    - Combines disjoint `leg_musc` (`80` muscles, `UnweldedStandBalanceController`)
      with upper-body manipulation (`334` `up_musc` + hand muscles) under
@@ -458,19 +460,21 @@ owner-reviewed checks.
      `-320 N` for `0.35 s` at `2.0 s`): both `passed=False`, `nan_free=True`, with
      explicit non-empty failure reasons.
    - Stretch goal (`run_unwelded_bimanual_tote_harness`, vertical and `+55 mm`
-     shift): maintains bilateral foot support (`bilateral_support_ratio=1.0`,
-     `max_pelvis_tilt_deg=10.3508..10.6427`, `balance.passed=True`) and lifts
-     `138.6549 mm` airborne (`hold_airborne_ratio=1.0`, `settle_upright_cosine=1.0`),
-     while honestly failing closed on lateral shift upright (`0.468..0.765 < 0.94`)
-     and shift displacement (`-29.2778 mm` vs `>= 35.75 mm`) under full M17 gates.
+     shift): both pass all unrelaxed M17 + M18 unwelded balance gates cleanly
+     without physics shortcuts (`passed=True`, `bilateral_support_ratio=1.0`,
+     `max_pelvis_tilt_deg=10.5434`, `lift_end_clearance_mm=114.6876`,
+     `hold_airborne_ratio=1.0`, `shift_airborne_ratio=1.0`,
+     `shift_end_lateral_x_mm=93.8745`, `shift_min_upright_cosine=0.951023`,
+     `settle_upright_cosine=1.0`, `settle_both_hands_released=True`,
+     `peak_hand_tote_force_n=166.1115`, `0` hand-table penetrations).
 3. **Studio & Cross-CPU Determinism:**
    - Adds `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
      and `unwelded_bimanual_tote` presets/modes plus live tactile centering and
-     balance telemetry with `SimHistory` state preservation (`OBS_DIM=1515`
-     invariant).
+     balance telemetry with `SimHistory` aligned/mid-interval scrub and resume
+     parity (`OBS_DIM=1515` invariant).
    - Verified bit-for-bit identical canonical JSON SHA-256 hashes across
      `OPENBLAS_CORETYPE` variants `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen`
      (`OPENBLAS_NUM_THREADS=1`):
-     - `bimanual_tote_qp` nominal (`83689a4b93664067d6b93b90ef86dfb019d6aae71e639954c8ae61dea0cb38f3`)
-     - `bimanual_tote_qp` gauntlet (`6f0463725dbb1d2ce4f2efc4e8f8bdb018475e7da8f0793330f73d09c5773504`)
-     - `unwelded_manipulation_qp` suite (`79a7adb6b4702552cc612b9dde5e75bf7b7a365b646ac5fb2c4f441718ec902f`)
+     - `bimanual_tote_qp` nominal (`a1af53591b7e4d609a680927e999d255da0d58cb5f5984d1172d3b5dc4e7be1b`)
+     - `bimanual_tote_qp` gauntlet (`7609bab08f13af131ef18e9e62cb59f57865e9783bef7ef79cc86aa2d08c7c0f`)
+     - `unwelded_manipulation_qp` suite (`5a38537679ef12b5a57036bac26c2e60cb76c09a235bffdaad7cd076ef89027b`)

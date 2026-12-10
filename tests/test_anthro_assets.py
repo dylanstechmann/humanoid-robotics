@@ -2261,20 +2261,35 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         gauntlet = bq.run_bimanual_tote_gauntlet()
         self.assertTrue(gauntlet["passed"], gauntlet.get("failure_reasons"))
         self.assertEqual(gauntlet["failure_reasons"], [])
-        self.assertEqual(int(gauntlet["in_envelope_total"]), 10)
-        self.assertEqual(int(gauntlet["in_envelope_passed_count"]), 10)
-        self.assertEqual(int(gauntlet["out_of_envelope_total"]), 3)
-        self.assertEqual(int(gauntlet["out_of_envelope_failed_closed_count"]), 3)
+        self.assertEqual(int(gauntlet["in_envelope_total"]), 12)
+        self.assertEqual(int(gauntlet["in_envelope_passed_count"]), 12)
+        self.assertEqual(int(gauntlet["out_of_envelope_total"]), 4)
+        self.assertEqual(int(gauntlet["out_of_envelope_failed_closed_count"]), 4)
         self.assertLess(
             float(gauntlet["max_in_envelope_hand_tote_force_n"]),
             159.0,
         )
         by_name = {t["name"]: t for t in gauntlet["trials"]}
-        self.assertTrue(by_name["offset_x_+1mm"]["passed"])
-        self.assertTrue(by_name["mass_1.10x"]["passed"])
-        self.assertTrue(by_name["mass_1.20x"]["passed"])
+        for in_name in (
+            "nominal",
+            "offset_x_+1mm",
+            "offset_x_-1mm",
+            "offset_x_+2mm",
+            "offset_x_-1.5mm",
+            "offset_x_-2mm",
+            "offset_y_+2mm",
+            "offset_y_-2mm",
+            "mass_0.90x",
+            "mass_1.10x",
+            "mass_1.20x",
+            "offset_x_+1mm_mass_1.10x",
+        ):
+            self.assertTrue(by_name[in_name]["passed"], by_name[in_name].get("failure_reasons"))
+            self.assertEqual(int(by_name[in_name]["total_hand_table_penetration_substeps"]), 0)
+            self.assertLess(float(by_name[in_name]["peak_hand_tote_force_n"]), 159.0)
         for oob_name in (
-            "oob_offset_x_+12mm",
+            "oob_offset_x_+35mm",
+            "oob_offset_y_+18mm",
             "oob_mass_4.50x",
             "oob_truncated_grasp_close",
         ):
@@ -2348,16 +2363,20 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             self.assertTrue(fc["failure_reasons"])
             self.assertTrue(fc["nan_free"])
 
-        # Honest stretch-goal unwelded bimanual tote measurement (no physics shortcuts).
+        # Stretch-goal unwelded bimanual tote lift & shift (no physics shortcuts).
         for skey in (
             "stretch_unwelded_bimanual_tote_vertical",
             "stretch_unwelded_bimanual_tote_shift",
         ):
             st = suite["cases"][skey]
+            self.assertTrue(st["passed"], st.get("failure_reasons"))
+            self.assertEqual(st["failure_reasons"], [])
             self.assertFalse(st["scene"]["pelvis_weld_stand"])
             self.assertFalse(st["scene"]["pelvis_weld_equality_present"])
             self.assertFalse(st["scene"]["external_stabilizing_wrench_used"])
+            self.assertTrue(st["controller"]["zero_moving_object_oracle"])
             self.assertTrue(st["balance"]["passed"])
+            self.assertGreaterEqual(float(st["balance"]["bilateral_support_ratio"]), 0.85)
             self.assertTrue(st["summary"]["bilateral_grasp_acquired"])
             self.assertGreater(float(st["summary"]["lift_end_clearance_mm"]), 100.0)
             self.assertEqual(int(st["summary"]["total_hand_table_penetration_substeps"]), 0)

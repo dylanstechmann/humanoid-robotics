@@ -148,11 +148,13 @@ whole-body control across two new tracks while keeping canonical assets
 
 - **Track A (`tools/anthro/bimanual_tote_qp.py`):** Zero-oracle bilateral
   tactile handle-centering (`distal + midph2..5` sensors only) and compliant
-  force landing cut nominal peak hand-on-tote seating force from M17's
-  `159-180 N` down to `128.05 N` (`10/10` in-envelope gauntlet trials pass
-  including `+1 mm` X offset at `111.35 N`, `+2 mm` X offset at `96.56 N`,
-  `-1.5 mm` X offset at `152.81 N`, `1.10x` mass at `126.90 N`, `1.20x` mass at
-  `117.95 N`; `3/3` out-of-envelope fail closed cleanly; `0` penetrations).
+  lowering/release cut nominal peak hand-on-tote seating force from M17's
+  `159-180 N` down to `106.65 N` (`12/12` in-envelope gauntlet trials pass
+  including `offset_x_+1mm` at `126.76 N`, `offset_x_+2mm` at `108.19 N`,
+  `offset_x_-2mm` at `113.72 N`, `mass_1.10x` at `124.09 N`, `mass_1.20x` at
+  `148.68 N`, and combined `offset_x_+1mm_mass_1.10x` at `115.48 N`, max
+  in-envelope force `151.05 N`, mean `122.21 N`, `0` penetrations; `4/4`
+  out-of-envelope fail closed cleanly).
 - **Track B (`tools/anthro/unwelded_manipulation_qp.py`):** Unwelded
   floating-base `416`-muscle manipulation (`pelvis_weld_stand=False`, zero
   pelvis weld equality constraints, zero external stabilizing root wrenches,
@@ -164,9 +166,11 @@ whole-body control across two new tracks while keeping canonical assets
   hand-table/hand-tote penetrations, `bilateral_support_ratio=1.0`,
   `max_pelvis_tilt_deg=13.7235`), while failing closed on truncated grasp and
   unrecoverable torso pushes. Stretch-goal unwelded bimanual `calibration_tote`
-  lifting stays balanced (`bilateral_support_ratio=1.0`, `138.65 mm` lift
-  clearance) and honestly fails closed on lateral shift upright/displacement
-  gates without physics shortcuts.
+  vertical lifting and `+55 mm` lateral shift both pass all M17 + balance
+  gates cleanly (`bilateral_support_ratio=1.0`, `max_pelvis_tilt_deg=10.5434`,
+  `lift_end_clearance_mm=114.6876`, `shift_end_lateral_x_mm=93.8745`,
+  `shift_min_upright_cosine=0.951023`, `settle_upright_cosine=1.0`, `0`
+  hand-table penetrations) without physics shortcuts.
 - **MuJoCo Studio & Cross-CPU Determinism:** Adds presets
   (`tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
   `unwelded_bimanual_tote`), live tactile centering + balance telemetry with

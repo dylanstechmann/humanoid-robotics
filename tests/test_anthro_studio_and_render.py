@@ -3113,64 +3113,128 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             def set_model(self, spec: object, watch: object = None) -> None:
                 del spec, watch
 
-        # 1. Tactile Bimanual Tote preset + OBS_DIM=1515 invariance + SimHistory scrub/resume.
-        plugin_bm = sim_mod.AnthroSimPlugin()
-        bm_handle = _DummyHandle(None, None)
-        plugin_bm.handle = bm_handle
-        plugin_bm.on_apply_preset(msg_mod.ApplyPresetEvent(preset="tactile_bimanual_tote"))
-        self.assertTrue(plugin_bm.include_workbench)
-        self.assertTrue(plugin_bm.include_tote)
-        self.assertFalse(plugin_bm.include_prop)
-        self.assertTrue(plugin_bm.pelvis_weld_stand)
-        self.assertTrue(plugin_bm.dynamic_props)
-        self.assertEqual(plugin_bm.play_mode, "physics_tactile_bimanual_tote_qp")
+        # 1. Real SimHistory backward/forward/mid-interval scrub & exact resume across M18 presets.
+        def _snapshot_dict(snap: object) -> dict[str, object]:
+            return {
+                "sim_time": getattr(snap, "sim_time", None),
+                "pick_place_phase": getattr(snap, "pick_place_phase", None),
+                "bimanual_phase": getattr(snap, "bimanual_phase", None),
+                "bimanual_tactile_xc_mm": getattr(snap, "bimanual_tactile_xc_mm", None),
+                "bimanual_tactile_yc_mm": getattr(snap, "bimanual_tactile_yc_mm", None),
+                "bimanual_tactile_dw_r_mm": getattr(snap, "bimanual_tactile_dw_r_mm", None),
+                "bimanual_tactile_dw_l_mm": getattr(snap, "bimanual_tactile_dw_l_mm", None),
+                "bimanual_tactile_dz_sag_mm": getattr(snap, "bimanual_tactile_dz_sag_mm", None),
+                "bimanual_tactile_dz_diff_mm": getattr(snap, "bimanual_tactile_dz_diff_mm", None),
+                "bimanual_right_tip_load_n": getattr(snap, "bimanual_right_tip_load_n", None),
+                "bimanual_left_tip_load_n": getattr(snap, "bimanual_left_tip_load_n", None),
+                "bimanual_both_seated": getattr(snap, "bimanual_both_seated", None),
+                "pick_place_reactive_boost_n": getattr(snap, "pick_place_reactive_boost_n", None),
+                "pick_place_reactive_active": getattr(snap, "pick_place_reactive_active", None),
+                "unwelded_bilateral_support": getattr(snap, "unwelded_bilateral_support", None),
+            }
 
-        bm_model = plugin_bm._build_spec().compile()
-        bm_data = mujoco.MjData(bm_model)
-        mujoco.mj_resetDataKeyframe(bm_model, bm_data, 0)
-        mujoco.mj_forward(bm_model, bm_data)
-        self.assertEqual(
-            plugin_bm._compute_obs_for_policy(bm_model, bm_data).shape,
-            (export_policy.OBS_DIM,),
+        snap_bm = None
+        unpause_ev = studio_messages.StepControlSnapshot(
+            pause_state=studio_sim.PauseState.UNPAUSED, speed=100.0
         )
-        bm_handle.model = bm_model
-        bm_handle.data = bm_data
-        plugin_bm.on_post_model(studio_messages.PostModelEvent(model=bm_model, data=bm_data))
+        for preset in (
+            "tactile_bimanual_tote",
+            "unwelded_pick_place",
+            "unwelded_vial_to_tote",
+            "unwelded_bimanual_tote",
+        ):
+            plugin_s = sim_mod.AnthroSimPlugin()
+            handle_s = _DummyHandle(None, None)
+            plugin_s.handle = handle_s
+            plugin_s.on_apply_preset(msg_mod.ApplyPresetEvent(preset=preset))
+            plugin_s.on_step_control(unpause_ev)
+            if preset == "tactile_bimanual_tote":
+                self.assertTrue(plugin_s.include_workbench)
+                self.assertTrue(plugin_s.include_tote)
+                self.assertFalse(plugin_s.include_prop)
+                self.assertTrue(plugin_s.pelvis_weld_stand)
+                self.assertTrue(plugin_s.dynamic_props)
+                self.assertEqual(plugin_s.play_mode, "physics_tactile_bimanual_tote_qp")
+            m_s = plugin_s._build_spec().compile()
+            d_s = mujoco.MjData(m_s)
+            mujoco.mj_resetDataKeyframe(m_s, d_s, 0)
+            mujoco.mj_forward(m_s, d_s)
+            self.assertEqual(
+                plugin_s._compute_obs_for_policy(m_s, d_s).shape,
+                (export_policy.OBS_DIM,),
+            )
+            handle_s.model = m_s
+            handle_s.data = d_s
+            plugin_s.on_post_model(studio_messages.PostModelEvent(model=m_s, data=d_s))
+            hist = studio_sim.SimHistory()
+            uxs = studio_ux.UxState()
+            studio_ux.reset_history(hist, uxs, m_s, d_s)
 
-        frame_mid: dict[str, object] | None = None
-        for idx in range(280):
-            plugin_bm.on_pre_step(studio_messages.PreStepEvent(model=bm_model, data=bm_data))
-            mujoco.mj_step(bm_model, bm_data)
-            plugin_bm.on_post_step(studio_messages.PostStepEvent(model=bm_model, data=bm_data))
-            if idx == 240:
-                frame_mid = {
-                    "qpos": bm_data.qpos.copy(),
-                    "qvel": bm_data.qvel.copy(),
-                    "act": bm_data.act.copy(),
-                    "time": float(bm_data.time),
-                    "snap": bm_handle.sent_snapshots[-1],
-                }
-        assert frame_mid is not None
-        snap_bm = bm_handle.sent_snapshots[-1]
-        self.assertEqual(snap_bm.play_mode, "physics_tactile_bimanual_tote_qp")
-        self.assertIsNotNone(snap_bm.bimanual_tactile_xc_mm)
-        self.assertIsNotNone(snap_bm.bimanual_tactile_dw_r_mm)
-        self.assertIsNotNone(snap_bm.bimanual_right_tip_load_n)
+            sub_snaps: list[dict[str, object]] = []
+            ctrl_qpos: list[object] = []
+            n_ctrl = 250
+            for _c in range(n_ctrl):
+                for _s in range(5):
+                    plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                    mujoco.mj_step(m_s, d_s)
+                    plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+                    studio_ux.record_history(hist, uxs, m_s, d_s)
+                    sub_snaps.append(_snapshot_dict(handle_s.sent_snapshots[-1]))
+                ctrl_qpos.append(d_s.qpos.copy())
 
-        # Paused SimHistory backward scrub restores exact tactile centering snapshot & replays identically.
-        bm_data.qpos[:] = frame_mid["qpos"]
-        bm_data.qvel[:] = frame_mid["qvel"]
-        bm_data.act[:] = frame_mid["act"]
-        bm_data.time = float(frame_mid["time"])
-        mujoco.mj_forward(bm_model, bm_data)
-        plugin_bm.on_sim_history_scrub(studio_sim_history.SimHistorySnapshot(index=-39))
-        plugin_bm.on_pre_step(studio_messages.PreStepEvent(model=bm_model, data=bm_data))
-        plugin_bm.on_post_step(studio_messages.PostStepEvent(model=bm_model, data=bm_data))
-        scrub_snap = bm_handle.sent_snapshots[-1]
-        orig_mid_snap = frame_mid["snap"]
-        self.assertEqual(scrub_snap.bimanual_tactile_xc_mm, orig_mid_snap.bimanual_tactile_xc_mm)
-        self.assertEqual(scrub_snap.bimanual_tactile_dw_r_mm, orig_mid_snap.bimanual_tactile_dw_r_mm)
-        self.assertEqual(scrub_snap.bimanual_both_seated, orig_mid_snap.bimanual_both_seated)
+            if preset == "tactile_bimanual_tote":
+                snap_bm = handle_s.sent_snapshots[-1]
+                self.assertEqual(snap_bm.play_mode, "physics_tactile_bimanual_tote_qp")
+                self.assertIsNotNone(snap_bm.bimanual_tactile_xc_mm)
+                self.assertIsNotNone(snap_bm.bimanual_tactile_dw_r_mm)
+                self.assertIsNotNone(snap_bm.bimanual_right_tip_load_n)
+
+            head_idx = len(sub_snaps) - 1
+
+            def _scrub_to(abs_sub: int) -> dict[str, object]:
+                rel_idx = abs_sub - head_idx
+                studio_ux.load_history_frame(hist, m_s, d_s, rel_idx)
+                plugin_s.on_sim_history_scrub(
+                    studio_sim_history.SimHistorySnapshot(
+                        size=hist.size(),
+                        head_time=uxs.sim_head_time,
+                        tail_time=0.0,
+                        index=rel_idx,
+                    )
+                )
+                plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+                return _snapshot_dict(handle_s.sent_snapshots[-1])
+
+            sub_bwd = 220 * 5 + 4
+            sub_fwd = 240 * 5 + 4
+            sub_mid = 220 * 5 + 2
+            self.assertEqual(_scrub_to(sub_bwd), sub_snaps[sub_bwd])
+            self.assertEqual(_scrub_to(sub_fwd), sub_snaps[sub_fwd])
+            self.assertEqual(_scrub_to(sub_mid), sub_snaps[sub_mid])
+
+            _scrub_to(sub_bwd)
+            plugin_s.on_step_control(unpause_ev)
+            for _c in range(221, n_ctrl):
+                for _s in range(5):
+                    plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                    mujoco.mj_step(m_s, d_s)
+                    plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+            self.assertLessEqual(float(np.max(np.abs(d_s.qpos - ctrl_qpos[-1]))), 1e-12)
+
+            _scrub_to(sub_mid)
+            plugin_s.on_step_control(unpause_ev)
+            for _s in (3, 4):
+                plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                mujoco.mj_step(m_s, d_s)
+                plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+            for _c in range(221, n_ctrl):
+                for _s in range(5):
+                    plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                    mujoco.mj_step(m_s, d_s)
+                    plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+            self.assertLessEqual(float(np.max(np.abs(d_s.qpos - ctrl_qpos[-1]))), 1e-12)
+        assert snap_bm is not None
 
         # 2. Unwelded Pick & Place and Unwelded Vial-to-Tote presets + live balance/grip telemetry.
         for preset, mode, exp_prop in (

@@ -763,6 +763,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
     @staticmethod
     def _capture_pp_state(stepper: Any) -> tuple[Any, ...]:
         sb = getattr(stepper, "stand_balance", None)
+        pre_keep = getattr(stepper, "_pre_keep", None)
+        kd_null = getattr(stepper, "kd_null", None)
+        ltf = getattr(stepper, "last_tactile_feedback", None)
+        lrt = getattr(stepper, "last_reactive_telemetry", None)
+        lbi = getattr(stepper, "last_balance_info", None)
         return (
             stepper.ap.copy(),
             stepper.ipos.copy(),
@@ -779,6 +784,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
             float(stepper._sq_th_boost),
             float(stepper._sq_ix_boost),
             None if sb is None else sb._a_prev.copy(),
+            None if sb is None else float(getattr(sb, "COM_Y_OFFSET_M", 0.0)),
+            None if sb is None else sb.kd.copy(),
+            float(getattr(stepper, "_calm_kp_p", 2400.0)),
+            float(getattr(stepper, "_calm_kd_p", 0.0)),
+            None if kd_null is None else kd_null.copy(),
+            None if pre_keep is None else (pre_keep[0].copy(), pre_keep[1].copy()),
+            dict(lbi) if isinstance(lbi, dict) else None,
+            ltf,
+            dict(lrt) if isinstance(lrt, dict) else None,
         )
 
     @staticmethod
@@ -799,6 +813,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
             sq_th,
             sq_ix,
             sb_a_prev,
+            sb_com_y,
+            sb_kd,
+            calm_kp_p,
+            calm_kd_p,
+            kd_null,
+            pre_keep,
+            lbi,
+            ltf,
+            lrt,
         ) = state
         stepper.ap[:] = ap
         stepper.ipos[:] = ipos
@@ -814,9 +837,32 @@ class AnthroSimPlugin(plugin.SimPlugin):
         stepper._epl_boost = float(epl_boost)
         stepper._sq_th_boost = float(sq_th)
         stepper._sq_ix_boost = float(sq_ix)
+        if hasattr(stepper, "_calm_kp_p"):
+            stepper._calm_kp_p = float(calm_kp_p)
+        if hasattr(stepper, "_calm_kd_p"):
+            stepper._calm_kd_p = float(calm_kd_p)
+        if kd_null is not None and hasattr(stepper, "kd_null"):
+            stepper.kd_null[:] = kd_null
+        if hasattr(stepper, "_pre_keep"):
+            stepper._pre_keep = (
+                None
+                if pre_keep is None
+                else (pre_keep[0].copy(), pre_keep[1].copy())
+            )
+        if lbi is not None and hasattr(stepper, "last_balance_info"):
+            stepper.last_balance_info = dict(lbi)
+        if ltf is not None and hasattr(stepper, "last_tactile_feedback"):
+            stepper.last_tactile_feedback = ltf
+        if lrt is not None and hasattr(stepper, "last_reactive_telemetry"):
+            stepper.last_reactive_telemetry = dict(lrt)
         sb = getattr(stepper, "stand_balance", None)
-        if sb is not None and sb_a_prev is not None:
-            sb._a_prev[:] = sb_a_prev
+        if sb is not None:
+            if sb_a_prev is not None:
+                sb._a_prev[:] = sb_a_prev
+            if sb_com_y is not None:
+                sb.COM_Y_OFFSET_M = float(sb_com_y)
+            if sb_kd is not None:
+                sb.kd[:] = sb_kd
 
     def _resync_pick_place_from_history_or_data(
         self, model: mujoco.MjModel, data: mujoco.MjData
@@ -832,15 +878,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
             grid_t, ctrl_h, state_before, state_after = self._pp_uw_ctrl_history[-1]
             dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
             if sim_t <= grid_t + 1e-9:
-                self._restore_pp_state(self._pp_stepper, state_before)
-                self._pp_uw_ctrl_history.pop()
-                self._last_policy_ctrl = None
-                self._last_policy_ctrl_time = None
+                self._restore_pp_state(self._pp_stepper, state_after)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
                 return
             if sim_t < grid_t + dt_ctrl - 1e-9:
                 self._restore_pp_state(self._pp_stepper, state_after)
                 self._last_policy_ctrl = ctrl_h.copy()
                 self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t <= grid_t + dt_ctrl + 1e-9:
+                self._restore_pp_state(self._pp_stepper, state_after)
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
                 return
         self._pp_stepper.resync_from_data(model, data)
 
@@ -971,13 +1023,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self._pp_index_force_n = None
                 self._pp_max_shear_ratio = None
 
-        if self._pp_reactive_samples:
+        if record_sample and self._pp_reactive_samples:
             self._pp_reactive_samples = [
                 sample for sample in self._pp_reactive_samples if sample[0] <= sim_t + 1e-9
             ]
 
         if phase_name in ("hover", "pre_grasp"):
-            self._pp_reactive_samples = None
+            if record_sample:
+                self._pp_reactive_samples = None
             self._pp_reactive_squeeze_boost_n = 0.0
             self._pp_reactive_active = False
         elif record_sample and stepper is not None:
@@ -1001,38 +1054,53 @@ class AnthroSimPlugin(plugin.SimPlugin):
             else:
                 self._pp_reactive_samples.append((sample_t, boost_val, active_val))
         else:
-            if self._pp_reactive_samples:
-                _, boost_val, active_val = self._pp_reactive_samples[-1]
+            matching_reactive = (
+                [s for s in self._pp_reactive_samples if s[0] <= sim_t + 1e-9]
+                if self._pp_reactive_samples
+                else []
+            )
+            if matching_reactive:
+                _, boost_val, active_val = matching_reactive[-1]
                 self._pp_reactive_squeeze_boost_n = float(boost_val)
                 self._pp_reactive_active = bool(active_val)
             else:
                 self._pp_reactive_squeeze_boost_n = 0.0
                 self._pp_reactive_active = False
 
-        if self._pp_slip_samples:
+        if record_sample and self._pp_slip_samples:
             self._pp_slip_samples = [
                 (t, s) for t, s in self._pp_slip_samples if t <= sim_t + 1e-9
             ]
 
         if phase_name in ("hover", "pre_grasp", "pinch_close"):
-            self._reset_pp_slip_state()
-            if stepper is not None:
-                stepper._q_ti_seated = None
+            if record_sample:
+                self._reset_pp_slip_state()
+                if stepper is not None:
+                    stepper._q_ti_seated = None
+                    if phase_name == "hover":
+                        stepper._w_h_act = None
+                        stepper._q_h_act = None
+            else:
+                self._pp_wrist_local_slip_mm = None
+                self._pp_peak_wrist_local_slip_mm = None
                 if (
-                    not record_sample
+                    stepper is not None
                     and phase_name in ("hover", "pre_grasp")
                     and hasattr(stepper, "_clear_reactive_state")
                 ):
                     stepper._clear_reactive_state()
-                if phase_name == "hover":
-                    stepper._w_h_act = None
-                    stepper._q_h_act = None
         elif phase_name in ("lift", "hold", "transport"):
             if (
-                self._pp_slip_anchor_time is not None
+                record_sample
+                and self._pp_slip_anchor_time is not None
                 and sim_t < float(self._pp_slip_anchor_time) - 1e-9
             ):
                 self._reset_pp_slip_state()
+            matching_slip = (
+                [s for t, s in self._pp_slip_samples if t <= sim_t + 1e-9]
+                if self._pp_slip_samples
+                else []
+            )
             try:
                 cur_offset = qp_mod.compute_wrist_local_offset(
                     data.body("prop_calibration_vial").xpos,
@@ -1045,7 +1113,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 if self._pp_slip_reference is None and record_sample:
                     self._pp_slip_reference = cur_offset.copy()
                     self._pp_slip_anchor_time = sim_t
-                if self._pp_slip_reference is not None:
+                if self._pp_slip_reference is not None and (
+                    self._pp_slip_anchor_time is None
+                    or sim_t >= float(self._pp_slip_anchor_time) - 1e-9
+                ):
                     slip_mm = (
                         float(np.linalg.norm(cur_offset - self._pp_slip_reference))
                         * 1000.0
@@ -1062,27 +1133,35 @@ class AnthroSimPlugin(plugin.SimPlugin):
                                 self._pp_slip_samples[-1] = (sim_t, slip_mm)
                             else:
                                 self._pp_slip_samples.append((sim_t, slip_mm))
-                        peak_vals = [s for _, s in self._pp_slip_samples]
+                            matching_slip = [
+                                s for t, s in self._pp_slip_samples if t <= sim_t + 1e-9
+                            ]
+                        peak_vals = list(matching_slip)
                         peak_vals.append(slip_mm)
                         self._pp_peak_wrist_local_slip_mm = max(peak_vals)
                 else:
                     self._pp_wrist_local_slip_mm = None
                     self._pp_peak_wrist_local_slip_mm = (
-                        max(s for _, s in self._pp_slip_samples)
-                        if self._pp_slip_samples
-                        else None
+                        max(matching_slip) if matching_slip else None
                     )
         else:
+            matching_slip = (
+                [s for t, s in self._pp_slip_samples if t <= sim_t + 1e-9]
+                if self._pp_slip_samples
+                else []
+            )
             self._pp_wrist_local_slip_mm = None
             self._pp_peak_wrist_local_slip_mm = (
-                max(s for _, s in self._pp_slip_samples)
-                if self._pp_slip_samples
-                else None
+                max(matching_slip) if matching_slip else None
             )
 
     @staticmethod
     def _capture_bm_state(stepper: Any) -> tuple[Any, ...]:
         sb = getattr(stepper, "stand_balance", None)
+        live_pel = getattr(stepper, "_live_pel_qpos", None)
+        lbi = getattr(stepper, "last_balance_info", None)
+        q_split = getattr(stepper, "_q_grsp_split_start", None)
+        lbt = getattr(stepper, "last_bilateral_tactile", None)
         return (
             stepper.controller._int_err.copy(),
             stepper.controller._a_prev.copy(),
@@ -1100,6 +1179,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
             None if getattr(stepper, "_q_last_cmd", None) is None else stepper._q_last_cmd.copy(),
             dict(getattr(stepper, "last_tactile_centering", {}) or {}),
             None if sb is None else sb._a_prev.copy(),
+            float(getattr(stepper, "_nr_f", 0.0)),
+            float(getattr(stepper, "_nl_f", 0.0)),
+            float(getattr(stepper, "_fx_f", 0.0)),
+            float(getattr(stepper, "_fy_f", 0.0)),
+            int(getattr(stepper, "_seated_steps", 0)),
+            getattr(stepper, "_lower_freeze_step", None),
+            getattr(stepper, "_dz_sag_freeze", None),
+            None if q_split is None else q_split.copy(),
+            None if sb is None else float(getattr(sb, "COM_Y_OFFSET_M", 0.0)),
+            None if sb is None else sb.kd.copy(),
+            None if live_pel is None else live_pel.copy(),
+            dict(lbi) if isinstance(lbi, dict) else None,
+            dict(lbt) if isinstance(lbt, dict) else None,
         )
 
     @staticmethod
@@ -1121,6 +1213,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
             q_last_cmd,
             last_tc,
             sb_a_prev,
+            nr_f,
+            nl_f,
+            fx_f,
+            fy_f,
+            seated_steps,
+            freeze_step,
+            dz_sag_freeze,
+            q_split,
+            sb_com_y,
+            sb_kd,
+            live_pel,
+            lbi,
+            lbt,
         ) = state
         stepper.controller._int_err[:] = int_err
         stepper.controller._a_prev[:] = ap
@@ -1136,11 +1241,38 @@ class AnthroSimPlugin(plugin.SimPlugin):
         stepper._both_seated = bool(both_seated)
         stepper._q_rel_start = None if q_rel_start is None else q_rel_start.copy()
         stepper._q_last_cmd = None if q_last_cmd is None else q_last_cmd.copy()
+        if hasattr(stepper, "_nr_f"):
+            stepper._nr_f = float(nr_f)
+        if hasattr(stepper, "_nl_f"):
+            stepper._nl_f = float(nl_f)
+        if hasattr(stepper, "_fx_f"):
+            stepper._fx_f = float(fx_f)
+        if hasattr(stepper, "_fy_f"):
+            stepper._fy_f = float(fy_f)
+        if hasattr(stepper, "_seated_steps"):
+            stepper._seated_steps = int(seated_steps)
+        if hasattr(stepper, "_lower_freeze_step"):
+            stepper._lower_freeze_step = freeze_step
+        if hasattr(stepper, "_dz_sag_freeze"):
+            stepper._dz_sag_freeze = dz_sag_freeze
+        if hasattr(stepper, "_q_grsp_split_start"):
+            stepper._q_grsp_split_start = None if q_split is None else q_split.copy()
         if last_tc:
             stepper.last_tactile_centering = dict(last_tc)
+        if lbt is not None and hasattr(stepper, "last_bilateral_tactile"):
+            stepper.last_bilateral_tactile = dict(lbt)
+        if live_pel is not None and hasattr(stepper, "_live_pel_qpos"):
+            stepper._live_pel_qpos = live_pel.copy()
+        if lbi is not None and hasattr(stepper, "last_balance_info"):
+            stepper.last_balance_info = dict(lbi)
         sb = getattr(stepper, "stand_balance", None)
-        if sb is not None and sb_a_prev is not None:
-            sb._a_prev[:] = sb_a_prev
+        if sb is not None:
+            if sb_a_prev is not None:
+                sb._a_prev[:] = sb_a_prev
+            if sb_com_y is not None:
+                sb.COM_Y_OFFSET_M = float(sb_com_y)
+            if sb_kd is not None:
+                sb.kd[:] = sb_kd
 
     def _ensure_bimanual_tote_qp(
         self, model: mujoco.MjModel, data: mujoco.MjData
@@ -1213,15 +1345,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
             grid_t, ctrl_h, state_before, state_after = self._bm_ctrl_history[-1]
             dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
             if sim_t <= grid_t + 1e-9:
-                self._restore_bm_state(self._bm_stepper, state_before)
-                self._bm_ctrl_history.pop()
-                self._last_policy_ctrl = None
-                self._last_policy_ctrl_time = None
+                self._restore_bm_state(self._bm_stepper, state_after)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
                 return
             if sim_t < grid_t + dt_ctrl - 1e-9:
                 self._restore_bm_state(self._bm_stepper, state_after)
                 self._last_policy_ctrl = ctrl_h.copy()
                 self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t <= grid_t + dt_ctrl + 1e-9:
+                self._restore_bm_state(self._bm_stepper, state_after)
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
                 return
         self._bm_stepper.resync_from_data(model, data)
 
@@ -1360,20 +1498,38 @@ class AnthroSimPlugin(plugin.SimPlugin):
         return ctrl
 
     def _sync_scrubbed_telemetry(
-        self, model: mujoco.MjModel, data: mujoco.MjData
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        *,
+        restore_state: bool = True,
     ) -> None:
         if self._is_pick_place_mode(self.play_mode):
             if self._pp_stepper is None or self._pp_mode != self.play_mode:
                 return
             t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
-            if float(data.time) < t0 - 1e-9:
+            sim_t = float(data.time)
+            if sim_t < t0 - 1e-9:
                 self._reset_qp_state()
                 return
+            if restore_state and self._pp_uw_ctrl_history:
+                matching = [
+                    entry for entry in self._pp_uw_ctrl_history if entry[0] <= sim_t + 1e-9
+                ]
+                if matching:
+                    grid_t, _, state_before, state_after = matching[-1]
+                    use_state = state_before if sim_t <= grid_t + 1e-9 else state_after
+                    self._restore_pp_state(self._pp_stepper, use_state)
             qp_mod, _ = _get_fresh_qp()
             dt_ctrl = float(model.opt.timestep) * max(
                 1, int(self.policy_frame_skip)
             )
-            ctrl_step = max(0, int(round(max(0.0, float(data.time) - t0) / dt_ctrl)))
+            elapsed = max(0.0, sim_t - t0)
+            ctrl_step = (
+                0
+                if elapsed <= 1e-9 or dt_ctrl <= 0.0
+                else max(0, int(math.ceil(elapsed / dt_ctrl - 1e-9)) - 1)
+            )
             phase_name, _, _, target_wrist = self._pp_stepper.phase_info_at(ctrl_step)
             self._update_pick_place_telemetry(
                 qp_mod,
@@ -1392,20 +1548,23 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if sim_t < t0 - 1e-9:
                 self._reset_bimanual_state()
                 return
-            if self._bm_ctrl_history:
-                self._bm_ctrl_history = [
+            if restore_state and self._bm_ctrl_history:
+                matching = [
                     entry for entry in self._bm_ctrl_history if entry[0] <= sim_t + 1e-9
                 ]
-                if self._bm_ctrl_history:
-                    grid_t, _, state_before, state_after = self._bm_ctrl_history[-1]
+                if matching:
+                    grid_t, _, state_before, state_after = matching[-1]
                     use_state = state_before if sim_t <= grid_t + 1e-9 else state_after
                     self._restore_bm_state(self._bm_stepper, use_state)
             bm_mod, _ = _get_fresh_bimanual()
             dt_ctrl = float(model.opt.timestep) * max(
                 1, int(self.policy_frame_skip)
             )
-            ctrl_step = max(
-                0, int(math.floor(max(0.0, sim_t - t0) / dt_ctrl + 1e-9))
+            elapsed = max(0.0, sim_t - t0)
+            ctrl_step = (
+                0
+                if elapsed <= 1e-9 or dt_ctrl <= 0.0
+                else max(0, int(math.ceil(elapsed / dt_ctrl - 1e-9)) - 1)
             )
             phase_name, _, _, target_wrists = self._bm_stepper.phase_info_at(ctrl_step)
             self._update_bimanual_telemetry(
@@ -1430,7 +1589,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         qp_mod, stepper = self._ensure_pick_place_qp(model, data)
         t0 = 0.0 if self._pp_start_time is None else float(self._pp_start_time)
         elapsed = max(0.0, float(data.time) - t0)
-        ctrl_step = max(0, int(round(elapsed / dt_ctrl)))
+        ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
         grid_t = t0 + float(ctrl_step) * dt_ctrl
         is_uw = self._is_unwelded_pick_place_mode(self.play_mode)
         state_before = self._capture_pp_state(stepper) if is_uw else None
@@ -2241,7 +2400,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             need_ctrl = (
                 self._last_policy_ctrl is None
                 or self._last_policy_ctrl_time is None
-                or sim_time < self._last_policy_ctrl_time
+                or sim_time < self._last_policy_ctrl_time - 1e-9
                 or (sim_time - self._last_policy_ctrl_time) >= (dt_ctrl - 1e-9)
             )
             if need_ctrl:

@@ -30,8 +30,9 @@ UNWELDED_BIMANUAL_TOTE_SCHEMA = "anthro_unwelded_bimanual_tote_v1"
 UNWELDED_MANIPULATION_SUITE_SCHEMA = "anthro_unwelded_manipulation_suite_v1"
 
 DEFAULT_UNWELDED_COM_Y_OFFSET_M: float = 0.032
-DEFAULT_UNWELDED_BIMANUAL_COM_Y_OFFSET_M: float = 0.036
+DEFAULT_UNWELDED_BIMANUAL_COM_Y_OFFSET_M: float = 0.033
 UNWELDED_COM_Y_RAMP_START_M: float = 0.015
+UNWELDED_BIMANUAL_COM_Y_RAMP_START_M: float = 0.024
 
 
 def _extract_leg_partition(
@@ -523,7 +524,8 @@ class UnweldedBimanualToteStepper(bq.BimanualToteStepper):
         self.stand_balance = sbq.UnweldedStandBalanceController(
             model, topology, data_ref=d_init
         )
-        self.stand_balance.COM_Y_OFFSET_M = float(com_y_offset_m)
+        self._target_com_y_offset_m = float(com_y_offset_m)
+        self.stand_balance.COM_Y_OFFSET_M = float(UNWELDED_BIMANUAL_COM_Y_RAMP_START_M)
         self.stand_balance.reset(0.05, float(d_init.time))
 
         leg_ind, leg_musc, _ = _extract_leg_partition(model, topology, d_init)
@@ -532,6 +534,7 @@ class UnweldedBimanualToteStepper(bq.BimanualToteStepper):
         self.controller.dof_importance[leg_ind] = 0.0
         self.controller.kp[leg_ind] = 0.0
         self.controller.kd[leg_ind] = 0.0
+        self.controller.ki[leg_ind] = 0.0
         tr_ind = [
             i for i, name in enumerate(topology.ind_names) if name in wqp.TRUNK_IND_JOINTS
         ]
@@ -590,6 +593,7 @@ class UnweldedBimanualToteStepper(bq.BimanualToteStepper):
         self, q_start: np.ndarray | None = None, start_time: float = 0.0
     ) -> None:
         super().reset_state(q_start=q_start)
+        self.stand_balance.COM_Y_OFFSET_M = float(UNWELDED_BIMANUAL_COM_Y_RAMP_START_M)
         self.stand_balance.reset(0.05, start_time=float(start_time))
 
     def resync_from_data(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
@@ -637,11 +641,19 @@ class UnweldedBimanualToteStepper(bq.BimanualToteStepper):
         dt_ctrl: float,
     ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
         self._live_pel_qpos = data.qpos[:7].copy()
+        if phase_name == "approach":
+            frac = min(1.0, float(step + 1) / float(max(1, int(n_steps))))
+            self.stand_balance.COM_Y_OFFSET_M = float(UNWELDED_BIMANUAL_COM_Y_RAMP_START_M) + (
+                self._target_com_y_offset_m - float(UNWELDED_BIMANUAL_COM_Y_RAMP_START_M)
+            ) * frac
+        else:
+            self.stand_balance.COM_Y_OFFSET_M = self._target_com_y_offset_m
         u_leg, bal_info = self.stand_balance.compute_ctrl(model, data)
         self.last_balance_info = bal_info
         ctrl, targets = super().step_phase(model, data, phase_name, step, n_steps, dt_ctrl)
         out = ctrl.copy()
         out[self._leg_musc] = u_leg[self._leg_musc]
+        self.controller._a_prev[self._leg_musc] = out[self._leg_musc]
         return out, targets
 
 

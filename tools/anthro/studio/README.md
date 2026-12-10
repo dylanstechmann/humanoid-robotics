@@ -127,4 +127,4 @@ policy observation shape unchanged:
 `bimanual_left_tip_load_n`, `bimanual_both_seated`) and unwelded balance
 telemetry (`pelvis_tilt_deg`, `balance_upright`, `balance_bilateral_support`,
 plus live `Pelvis Tilt (deg)` ImPlot trace), synchronized across pause, replay,
-and backward `SimHistory` scrubbing.
+and backward/forward or mid-interval `SimHistory` scrub and resume.

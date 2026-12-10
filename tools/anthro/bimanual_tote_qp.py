@@ -745,9 +745,17 @@ class BimanualToteStepper:
         self._dw_l = 0.0
         self._dz_sag = 0.0
         self._dz_diff = 0.0
+        self._nr_f = 0.0
+        self._nl_f = 0.0
+        self._fx_f = 0.0
+        self._fy_f = 0.0
+        self._seated_steps = 0
         self._load_filt = 0.0
         self._peak_load_hold = 0.0
         self._lower_freeze_alpha: float | None = None
+        self._lower_freeze_step: int | None = None
+        self._dz_sag_freeze: float | None = None
+        self._q_grsp_split_start: np.ndarray | None = None
         self._both_seated = False
         self._q_rel_start: np.ndarray | None = None
         self._q_last_cmd: np.ndarray | None = None
@@ -972,8 +980,21 @@ class BimanualToteStepper:
             self._init_tactile_centering_state()
         elif phase_name == "lower" and int(step) == 0:
             self._lower_freeze_alpha = None
+            self._lower_freeze_step = None
+            self._dz_sag_freeze = None
         elif phase_name == "grasp_close" and int(step) == 0:
             self._both_seated = False
+            self._seated_steps = 0
+            self._nr_f = 0.0
+            self._nl_f = 0.0
+            self._fx_f = 0.0
+            self._fy_f = 0.0
+            self._q_grsp_split_start = None
+
+        self._nr_f = 0.70 * self._nr_f + 0.30 * float(nr)
+        self._nl_f = 0.70 * self._nl_f + 0.30 * float(nl)
+        self._fx_f = 0.65 * self._fx_f + 0.35 * float(fr[0] + fl[0])
+        self._fy_f = 0.65 * self._fy_f + 0.35 * float(fr[1] + fl[1])
 
         grs_split = 58
         if phase_name == "approach":
@@ -988,9 +1009,19 @@ class BimanualToteStepper:
         elif phase_name in ("lift", "hold", "shift"):
             hand_kp, hand_kd, hand_ki = 59.0, 5.5, 14.0
         elif phase_name == "lower":
-            hand_kp, hand_kd, hand_ki = (
-                (44.0, 5.5, 9.0) if int(step) < int(0.58 * float(n_steps)) else (24.0, 4.5, 3.0)
-            )
+            if self._lower_freeze_alpha is not None:
+                hand_kp, hand_kd, hand_ki = 18.0, 4.5, 1.5
+            else:
+                hand_kp, hand_kd, hand_ki = (
+                    (42.0, 5.5, 9.0)
+                    if int(step) < int(0.55 * float(n_steps))
+                    else (24.0, 4.5, 3.0)
+                )
+        elif phase_name == "release":
+            rw = min(1.0, float(step) / 25.0)
+            hand_kp = 18.0 + 14.0 * rw
+            hand_kd = 4.5 + 0.5 * rw
+            hand_ki = 1.5 + 4.5 * rw
         else:
             hand_kp, hand_kd, hand_ki = 32.0, 5.0, 6.0
         self.controller.kp[self._ind_hand_cqp] = hand_kp
@@ -1015,16 +1046,38 @@ class BimanualToteStepper:
             )
         elif phase_name == "grasp_close":
             if int(step) < grs_split:
-                if nr > 18.0 and nl > 18.0:
+                if (
+                    int(step) >= 32
+                    and self._nr_f > 26.0
+                    and self._nl_f > 26.0
+                    and abs(self._nl_f - self._nr_f) < 10.0
+                ):
+                    self._seated_steps += 1
+                else:
+                    self._seated_steps = 0
+                if self._seated_steps >= 5:
                     self._both_seated = True
-                if not self._both_seated:
-                    fx_sum = float(fr[0] + fl[0])
-                    if abs(fx_sum) > 6.0:
-                        step_x = 0.00018 if fx_sum > 0.0 else -0.00018
-                        self._xc = float(np.clip(self._xc + step_x, -0.0035, 0.0035))
-                    fy_sum = float(fr[1] + fl[1])
-                    if abs(fy_sum) > 6.0:
-                        step_y = 0.00008 if fy_sum > 0.0 else -0.00008
+                n_diff = self._nl_f - self._nr_f
+                if (not self._both_seated) and int(step) < 46:
+                    unilat = min(self._nr_f, self._nl_f) < 8.0 and int(step) < 20
+                    if (
+                        abs(n_diff) > 5.0
+                        and (self._fx_f * n_diff > 0.0)
+                        and (abs(self._fx_f) > 5.0 or unilat)
+                    ):
+                        drive_x = (
+                            (0.75 * self._fx_f + 0.25 * n_diff)
+                            if unilat
+                            else self._fx_f
+                        )
+                        step_x = float(np.clip(drive_x * 0.000018, -0.00022, 0.00022))
+                        self._xc = float(np.clip(self._xc + step_x, -0.0021, 0.0021))
+                    if (
+                        int(step) < 26
+                        and abs(self._fy_f) > 9.5
+                        and min(self._nr_f, self._nl_f) > 6.0
+                    ):
+                        step_y = float(np.clip(self._fy_f * 0.000008, -0.00008, 0.00008))
                         self._yc = float(np.clip(self._yc + step_y, -0.0030, 0.0030))
                 self._dw_r = 0.85 * self._dw_r + 0.15 * float(
                     np.clip((nr - 38.0) * 0.00012, 0.0, 0.0040)
@@ -1058,11 +1111,14 @@ class BimanualToteStepper:
                 and (tnr + tnl) < max(12.0, 0.62 * max(self._peak_load_hold, 30.0))
             ):
                 self._lower_freeze_alpha = alpha
+                self._lower_freeze_step = int(step)
+                self._dz_sag_freeze = self._dz_sag
             if self._lower_freeze_alpha is not None:
                 alpha = self._lower_freeze_alpha
-            self._dz_sag = max(self._dz_sag * 0.8924, 0.0) + float(
-                np.clip((max(nr, nl) - 40.0) * 0.00015, 0.0, 0.008)
-            )
+                if self._dz_sag_freeze is not None:
+                    self._dz_sag = self._dz_sag_freeze
+            else:
+                self._dz_sag *= 0.955
             self._dz_diff *= 0.90
         else:
             self._xc *= 0.85
@@ -1073,17 +1129,20 @@ class BimanualToteStepper:
             self._dz_diff *= 0.85
 
         if phase_name == "grasp_close" and int(step) >= grs_split:
-            u_end = min(int(n_steps) - 1, 106)
+            u_end = min(int(n_steps) - 1, 117)
             denom = max(1.0, float(u_end - (grs_split - 1)))
             au = min(1.0, float(step - (grs_split - 1)) / denom)
-            su = au * au * (3.0 - 2.0 * au)
+            su = au * au * (1.5 - 0.5 * au)
             dsu_dt = (
-                6.0 * au * (1.0 - au) / (denom * float(dt_ctrl))
+                3.0 * au * (1.0 - 0.5 * au) / (denom * float(dt_ctrl))
                 if au < 1.0 and dt_ctrl > 0.0
                 else 0.0
             )
+            q_start_seg = (
+                qb if self._q_grsp_split_start is None else self._q_grsp_split_start
+            )
             q_ref, qd_ref = wqp.interpolate_coupled_pose_and_vel(
-                self.topology, qb, self._q_grsp_lift_engage, su, dsu_dt
+                self.topology, q_start_seg, self._q_grsp_lift_engage, su, dsu_dt
             )
         else:
             s = alpha * alpha * (3.0 - 2.0 * alpha)
@@ -1100,6 +1159,8 @@ class BimanualToteStepper:
                 q_ref, qd_ref = wqp.interpolate_coupled_pose_and_vel(
                     self.topology, qa, qb, s, ds_dt
                 )
+            if phase_name == "grasp_close" and int(step) == grs_split - 1:
+                self._q_grsp_split_start = q_ref.copy()
 
         if phase_name in (
             "pre_grasp",
@@ -1128,8 +1189,14 @@ class BimanualToteStepper:
             q_ref = self._apply_wrist_ik_delta(model, q_ref, dwr, dwl)
 
         if phase_name == "lower" and self._lower_freeze_alpha is not None:
+            freeze_step = (
+                int(step)
+                if self._lower_freeze_step is None
+                else int(self._lower_freeze_step)
+            )
+            open_frac = min(0.58, float(int(step) - freeze_step + 1) / 26.0)
             q_rel_i, _ = wqp.interpolate_coupled_pose_and_vel(
-                self.topology, q_ref, self._q_low_open, 0.25, 0.0
+                self.topology, q_ref, self._q_low_open, open_frac, 0.0
             )
             q_ind = q_ref[self.topology.ind_qposadr].copy()
             q_rel_ind = q_rel_i[self.topology.ind_qposadr]
@@ -1837,12 +1904,15 @@ DEFAULT_BIMANUAL_GAUNTLET_TRIALS: tuple[dict[str, Any], ...] = (
     {"name": "offset_x_-1mm", "category": "in_envelope", "dx_m": -0.001, "dy_m": 0.0, "tote_mass_scale": 1.0, "expected_pass": True},
     {"name": "offset_x_+2mm", "category": "in_envelope", "dx_m": 0.002, "dy_m": 0.0, "tote_mass_scale": 1.0, "expected_pass": True},
     {"name": "offset_x_-1.5mm", "category": "in_envelope", "dx_m": -0.0015, "dy_m": 0.0, "tote_mass_scale": 1.0, "expected_pass": True},
+    {"name": "offset_x_-2mm", "category": "in_envelope", "dx_m": -0.002, "dy_m": 0.0, "tote_mass_scale": 1.0, "expected_pass": True},
     {"name": "offset_y_+2mm", "category": "in_envelope", "dx_m": 0.0, "dy_m": 0.002, "tote_mass_scale": 1.0, "expected_pass": True},
     {"name": "offset_y_-2mm", "category": "in_envelope", "dx_m": 0.0, "dy_m": -0.002, "tote_mass_scale": 1.0, "expected_pass": True},
     {"name": "mass_0.90x", "category": "in_envelope", "dx_m": 0.0, "dy_m": 0.0, "tote_mass_scale": 0.90, "expected_pass": True},
     {"name": "mass_1.10x", "category": "in_envelope", "dx_m": 0.0, "dy_m": 0.0, "tote_mass_scale": 1.10, "expected_pass": True},
     {"name": "mass_1.20x", "category": "in_envelope", "dx_m": 0.0, "dy_m": 0.0, "tote_mass_scale": 1.20, "expected_pass": True},
-    {"name": "oob_offset_x_+12mm", "category": "out_of_envelope", "dx_m": 0.012, "dy_m": 0.0, "tote_mass_scale": 1.0, "expected_pass": False},
+    {"name": "offset_x_+1mm_mass_1.10x", "category": "in_envelope", "dx_m": 0.001, "dy_m": 0.0, "tote_mass_scale": 1.10, "expected_pass": True},
+    {"name": "oob_offset_x_+35mm", "category": "out_of_envelope", "dx_m": 0.035, "dy_m": 0.0, "tote_mass_scale": 1.0, "expected_pass": False},
+    {"name": "oob_offset_y_+18mm", "category": "out_of_envelope", "dx_m": 0.0, "dy_m": 0.018, "tote_mass_scale": 1.0, "expected_pass": False},
     {"name": "oob_mass_4.50x", "category": "out_of_envelope", "dx_m": 0.0, "dy_m": 0.0, "tote_mass_scale": 4.50, "expected_pass": False},
     {
         "name": "oob_truncated_grasp_close",
