@@ -177,4 +177,68 @@ whole-body control across two new tracks while keeping canonical assets
   `SimHistory` synchronization, and bit-for-bit identical JSON SHA-256 outputs
   across `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen` (`OPENBLAS_NUM_THREADS=1`).
 
+## Milestone 19 Unwelded Disturbance Gauntlet, Chained Loaded-Tote Workflow & Dynamic Bipedal Stepping (MuJoCo 4.1.0 Simulation Only)
+
+In this personal hobby and learning repository, agent-run MuJoCo `4.1.0`
+(`Apache-2.0`) simulations (built on `MyoHub/myo_sim` `0.2.5`, `Apache-2.0`,
+and distinct from owner-reviewed checks) extend unwelded floating-base
+`416`-muscle control across three new opt-in tracks while preserving canonical
+assets (`robots/anthro-01/model/*`), `OBS_DIM=1515`, `ACTION_DIM=416`,
+`simulation_only: true`, `physical_operation_authorized: false`,
+`manufacturing_release: false`, and `BG-001..BG-015` `UNRESOLVED`:
+
+- **Track A (`tools/anthro/unwelded_manipulation_qp.py`, `--mode unwelded_gauntlet`):**
+  A `16`-trial opt-in unwelded manipulation perturbation and mid-task horizontal
+  torso-nudge gauntlet (`pelvis_weld_stand=False`, zero pelvis weld, zero
+  external stabilizing wrenches, zero moving-object oracle, unrelaxed M15-M17
+  thresholds) passes **13/13** in-envelope trials (`0` hand-table penetrations)
+  across vial XY offsets (`+8/0 mm`, `-5/-4 mm`), mass (`0.95x`, `1.15x`),
+  friction (`0.90x`, `1.05x`), mid-lift (`+40 N X`, `6.0 N*s`) and mid-transport
+  (`-40 N X`, `-60 N Y` `9.0 N*s`) torso nudges, and combined `1.15x` heavy vial
+  + mid-transport `+40 N X` nudges on both tabletop pick-and-place
+  (`place_xy=21.73 mm`, `tilt=13.48 deg`) and vial-into-tote insertion
+  (`tr_ret=0.954`, `tilt=13.89 deg`, upright inside cavity), while **3/3**
+  fail-closed trials (`-320 N Y` `112 N*s` extreme push, `0.08x` ice friction,
+  and truncated grasp) fail closed cleanly (`nan_free=True`).
+- **Track B (`tools/anthro/unwelded_manipulation_qp.py`, `--mode unwelded_chained_suite`):**
+  A single unbroken `25.11 s` dynamic unwelded rollout with zero simulation
+  reset between stages (`pelvis_weld_stand=False`, `dynamic_props=True`, zero
+  object welding or `qpos` rewrites) picks the `0.22 kg` vial, inserts it
+  upright into the `1.20 kg` `calibration_tote`, transitions smoothly into
+  bilateral tactile handle engagement on the now-loaded `1.42 kg` tote (free
+  dynamic vial riding inside), lifts `100%` airborne (`153.99 mm` lift-end
+  clearance, `+114.26 mm` min base-corner clearance), shifts laterally airborne
+  (`+53.37 mm` shift-end X, `+86.86 mm` min base-corner clearance), lowers, and
+  releases with **both** tote (`1.0` upright) and interior vial (`1.0` upright,
+  inside cavity, tote-supported) settled cleanly, `0` hand-table penetrations,
+  continuous bipedal balance (`min_com_z=0.8777 m`, `max_tilt=13.71 deg`,
+  `bilateral_support_ratio=1.0`), and **2/2** truncated-stage fail-closed checks
+  passing (`3/3` suite checks).
+- **Track C (`tools/anthro/bipedal_step_qp.py`, `--mode unwelded_bipedal_step_suite`):**
+  Dynamic unwelded `416`-muscle bipedal stepping strictly under
+  `pelvis_weld_stand=False` and `-9.81 m/s^2` gravity (zero pelvis weld, zero
+  external stabilizing wrenches, zero `qpos` rewrites) completes **4/4**
+  alternating forward steps along `-Y` with verified simultaneous single-support
+  swing-foot unloading (`0.0 N` min swing contact for `20-30` control steps per
+  step, `stance_support_ratio=1.0`), positive swing-foot clearance
+  (`10.31-23.26 mm`), forward pelvis/COM progress (`+0.427 m` / `+0.400 m`), and
+  double-support quiet-standing recovery (`end_com_speed=0.0026 m/s`,
+  `end_r/l_contact=461.4 / 349.5 N`), passes both a mid-swing single-support
+  `+40 N X` (`6.0 N*s` at `1.85 s`) nudge (`+0.413 m` progress, `9.43 deg` max
+  tilt) and a recovery-stance `+50 N X` (`7.5 N*s` at `7.8 s`) lateral
+  disturbance test (`+0.426 m` progress), and fails closed on both tonic
+  baseline collapse and `-340 N Y` (`119 N*s`) extreme pushes
+  (`completed_steps=0`, `5/5` suite checks). Scope remains bounded to a slow
+  flat-ground `4`-step straight walk (no continuous running, turning, or
+  uneven-terrain claim).
+- **MuJoCo Studio & Cross-CPU Determinism:** Adds one-click presets
+  (`unwelded_chained_workflow`, `unwelded_bipedal_step`), live chained-stage,
+  Stage 1 & 2 tactile/grasp, support-leg, swing-foot clearance (ImPlot), and
+  pelvis-tilt telemetry synced across `SimHistory` pause/replay/scrub
+  (`<= 1e-12` resume parity, exact `t = 0` harness parity), and bit-for-bit
+  identical canonical JSON SHA-256 outputs across `PRESCOTT`, `Haswell`,
+  `SkylakeX`, and `Zen` (`OPENBLAS_NUM_THREADS=1`). See
+  [`docs/anthro-01-model-audit.md`](docs/anthro-01-model-audit.md) for full
+  metrics and hashes.
+
 See [architecture and ownership](docs/architecture.md) for repository boundaries, the [roadmap](docs/roadmap.md) for the path from symbolic simulation through whole-body modeling, subsystem evidence and fabrication readiness, and the [Antigravity workflow playbook](docs/antigravity-workflow-playbook.md) for repo-local agent rules and MuJoCo skill workflows.

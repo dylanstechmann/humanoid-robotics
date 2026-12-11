@@ -58,43 +58,55 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
     _trace_pelvis_tilt: list[float] | None = None
     _trace_r_force: list[float] | None = None
     _trace_l_force: list[float] | None = None
+    _trace_swing_clr: list[float] | None = None
     _trace_mode: str = ""
     _trace_sample_idx: int = 0
 
     def _ensure_trace_buffers(
         self,
-    ) -> tuple[list[float], list[float], list[float], list[float], list[float]]:
+    ) -> tuple[
+        list[float],
+        list[float],
+        list[float],
+        list[float],
+        list[float],
+        list[float],
+    ]:
         if (
             self._trace_x is None
             or self._trace_com_z is None
             or self._trace_pelvis_tilt is None
             or self._trace_r_force is None
             or self._trace_l_force is None
+            or self._trace_swing_clr is None
         ):
             self._trace_x = []
             self._trace_com_z = []
             self._trace_pelvis_tilt = []
             self._trace_r_force = []
             self._trace_l_force = []
+            self._trace_swing_clr = []
         return (
             self._trace_x,
             self._trace_com_z,
             self._trace_pelvis_tilt,
             self._trace_r_force,
             self._trace_l_force,
+            self._trace_swing_clr,
         )
 
     def _clear_traces(self) -> None:
-        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs, sws = self._ensure_trace_buffers()
         xs.clear()
         coms.clear()
         tilts.clear()
         rfs.clear()
         lfs.clear()
+        sws.clear()
         self._trace_sample_idx = 0
 
     def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
-        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs, sws = self._ensure_trace_buffers()
         mode = snapshot.play_mode
         is_physics = mode in (
             "physics_tonic",
@@ -109,12 +121,16 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_pick_place_qp",
             "physics_unwelded_vial_to_tote_qp",
             "physics_unwelded_bimanual_tote_qp",
+            "physics_unwelded_chained_workflow_qp",
+            "physics_unwelded_bipedal_step_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
             self._trace_mode = mode
 
         tilt_val = float(getattr(snapshot, "pelvis_tilt_deg", 0.0))
+        sw_raw = getattr(snapshot, "step_swing_foot_clearance_mm", None)
+        sw_val = 0.0 if sw_raw is None else float(sw_raw)
         if is_physics:
             x_val = float(snapshot.sim_time)
             if xs and x_val < xs[-1]:
@@ -124,6 +140,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 tilts[-1] = tilt_val
                 rfs[-1] = float(snapshot.r_foot_force_n)
                 lfs[-1] = float(snapshot.l_foot_force_n)
+                sws[-1] = sw_val
                 return
         else:
             x_val = float(self._trace_sample_idx)
@@ -134,6 +151,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         tilts.append(tilt_val)
         rfs.append(float(snapshot.r_foot_force_n))
         lfs.append(float(snapshot.l_foot_force_n))
+        sws.append(sw_val)
 
         limit = max(16, int(self.max_trace_samples))
         if len(xs) > limit:
@@ -143,6 +161,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             del tilts[:overflow]
             del rfs[:overflow]
             del lfs[:overflow]
+            del sws[:overflow]
 
     @messages.handler
     def on_state_snapshot(
@@ -284,6 +303,16 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_bimanual_tote",
                 "Unwelded Bimanual Tote###PresetUnweldedBimanualBtn",
                 "One-click unwelded standing\nbimanual calibration_tote lift QP.",
+            ),
+            (
+                "unwelded_chained_workflow",
+                "Unwelded Chained Workflow###PresetUnweldedChainedBtn",
+                "One-click unwelded 2-stage workflow --\nvial->tote then 1.42 kg loaded tote shift.",
+            ),
+            (
+                "unwelded_bipedal_step",
+                "Unwelded Bipedal Stepping###PresetUnweldedBipedalStepBtn",
+                "One-click unwelded 416-muscle dynamic\nalternating 4-step forward walk & recovery.",
             ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
@@ -800,11 +829,163 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             else "-",
                         )
                     )
+                if s.play_mode == "physics_unwelded_chained_workflow_qp":
+                    ch_stage = int(getattr(s, "chained_stage", 0))
+                    stage_lbl = (
+                        "1: Vial -> Tote"
+                        if ch_stage == 1
+                        else ("2: Loaded Tote Shift" if ch_stage == 2 else "-")
+                    )
+                    ch_v_up = getattr(s, "chained_vial_upright_cos", None)
+                    ch_t_up = getattr(s, "chained_tote_upright_cos", None)
+                    ch_lift = getattr(s, "chained_tote_lift_mm", None)
+                    ch_shift = getattr(s, "chained_tote_shift_mm", None)
+                    ch_th = getattr(s, "chained_thumb_force_n", None)
+                    ch_ix = getattr(s, "chained_index_force_n", None)
+                    ch_rh = getattr(s, "chained_right_hand_force_n", None)
+                    ch_lh = getattr(s, "chained_left_hand_force_n", None)
+                    ch_rtip = getattr(s, "chained_right_tip_load_n", None)
+                    ch_ltip = getattr(s, "chained_left_tip_load_n", None)
+                    telemetry_rows.append(("Workflow Stage", stage_lbl))
+                    telemetry_rows.append(
+                        (
+                            "Workflow Phase",
+                            str(getattr(s, "chained_phase", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Grasp Retained",
+                            "yes"
+                            if bool(getattr(s, "chained_grasp_retained", False))
+                            else "no",
+                        )
+                    )
+                    if ch_stage == 1:
+                        telemetry_rows.append(
+                            (
+                                "Thumb / Index Force",
+                                f"{float(ch_th):.2f} / {float(ch_ix):.2f} N"
+                                if (ch_th is not None and ch_ix is not None)
+                                else "-",
+                            )
+                        )
+                    elif ch_stage == 2:
+                        telemetry_rows.append(
+                            (
+                                "Hand Force R / L",
+                                f"{float(ch_rh):.2f} / {float(ch_lh):.2f} N"
+                                if (ch_rh is not None and ch_lh is not None)
+                                else "-",
+                            )
+                        )
+                        telemetry_rows.append(
+                            (
+                                "Tip Load R / L",
+                                f"{float(ch_rtip):.1f} / {float(ch_ltip):.1f} N"
+                                if (ch_rtip is not None and ch_ltip is not None)
+                                else "-",
+                            )
+                        )
+                    telemetry_rows.append(
+                        (
+                            "Vial In Cavity",
+                            "yes"
+                            if bool(getattr(s, "chained_vial_inside_cavity", False))
+                            else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Vial Upright",
+                            f"{float(ch_v_up):.4f}" if ch_v_up is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tote Upright",
+                            f"{float(ch_t_up):.4f}" if ch_t_up is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tote Airborne",
+                            "yes"
+                            if bool(getattr(s, "chained_tote_airborne", False))
+                            else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tote Lift",
+                            f"{float(ch_lift):.2f} mm" if ch_lift is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tote Shift X",
+                            f"{float(ch_shift):.2f} mm" if ch_shift is not None else "-",
+                        )
+                    )
+                if s.play_mode == "physics_unwelded_bipedal_step_qp":
+                    st_r_clr = getattr(s, "step_r_foot_clearance_mm", None)
+                    st_l_clr = getattr(s, "step_l_foot_clearance_mm", None)
+                    st_sw_clr = getattr(s, "step_swing_foot_clearance_mm", None)
+                    st_fwd = getattr(s, "step_forward_progress_m", None)
+                    st_cfwd = getattr(s, "step_com_forward_progress_m", None)
+                    telemetry_rows.append(
+                        (
+                            "Step Phase",
+                            str(getattr(s, "step_phase", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Completed Steps",
+                            f"{int(getattr(s, 'step_completed_steps', 0))} "
+                            f"(active #{int(getattr(s, 'step_index', 0))})",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Support / Swing Leg",
+                            f"{str(getattr(s, 'step_support_leg', '') or '-')} / "
+                            f"{str(getattr(s, 'step_swing_leg', '') or '-')}",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Foot Clearance R / L",
+                            f"{float(st_r_clr):.1f} / {float(st_l_clr):.1f} mm"
+                            if (st_r_clr is not None and st_l_clr is not None)
+                            else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Swing Clearance",
+                            f"{float(st_sw_clr):.2f} mm" if st_sw_clr is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Forward Progress",
+                            f"{float(st_fwd):+.4f} m" if st_fwd is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "COM Progress",
+                            f"{float(st_cfwd):+.4f} m" if st_cfwd is not None else "-",
+                        )
+                    )
                 if s.play_mode in (
                     "physics_stand_balance_qp",
                     "physics_unwelded_pick_place_qp",
                     "physics_unwelded_vial_to_tote_qp",
                     "physics_unwelded_bimanual_tote_qp",
+                    "physics_unwelded_chained_workflow_qp",
+                    "physics_unwelded_bipedal_step_qp",
                 ):
                     telemetry_rows.append(
                         (
@@ -843,7 +1024,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             int(imgui.TreeNodeFlags.DefaultOpen),
         ):
             return
-        xs, coms, tilts, rfs, lfs = self._ensure_trace_buffers()
+        xs, coms, tilts, rfs, lfs, sws = self._ensure_trace_buffers()
         is_physics = self.state.play_mode in (
             "physics_tonic",
             "physics_smoke_untrained",
@@ -857,6 +1038,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_pick_place_qp",
             "physics_unwelded_vial_to_tote_qp",
             "physics_unwelded_bimanual_tote_qp",
+            "physics_unwelded_chained_workflow_qp",
+            "physics_unwelded_bipedal_step_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
@@ -876,6 +1059,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_pick_place_qp",
             "physics_unwelded_vial_to_tote_qp",
             "physics_unwelded_bimanual_tote_qp",
+            "physics_unwelded_chained_workflow_qp",
+            "physics_unwelded_bipedal_step_qp",
         ):
             if implot.BeginPlot(
                 "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
@@ -884,6 +1069,18 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     implot.SetupAxes(x_label, "deg", axis_flags, axis_flags)
                     if xs:
                         implot.PlotLine("Pelvis tilt (deg)", xs, tilts)
+                finally:
+                    implot.EndPlot()
+
+        if self.state.play_mode == "physics_unwelded_bipedal_step_qp":
+            if implot.BeginPlot(
+                "Swing Foot Clearance##AnthroSwingClearancePlot",
+                imgui.Vec2(-1.0, 110.0),
+            ):
+                try:
+                    implot.SetupAxes(x_label, "mm", axis_flags, axis_flags)
+                    if xs:
+                        implot.PlotLine("Swing clr (mm)", xs, sws)
                 finally:
                     implot.EndPlot()
 

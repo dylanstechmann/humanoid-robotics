@@ -5952,6 +5952,11 @@ def main(argv: list[str] | None = None) -> int:
             "unwelded_vial_to_tote",
             "unwelded_bimanual_tote",
             "unwelded_suite",
+            "unwelded_gauntlet",
+            "unwelded_chained",
+            "unwelded_chained_suite",
+            "unwelded_bipedal_step",
+            "unwelded_bipedal_step_suite",
             "both",
         ),
         default="both",
@@ -6005,6 +6010,26 @@ def main(argv: list[str] | None = None) -> int:
         from tools.anthro import unwelded_manipulation_qp
 
         payload = unwelded_manipulation_qp.run_unwelded_manipulation_suite()
+    elif args.mode == "unwelded_gauntlet":
+        from tools.anthro import unwelded_manipulation_qp
+
+        payload = unwelded_manipulation_qp.run_unwelded_perturbation_gauntlet()
+    elif args.mode == "unwelded_chained":
+        from tools.anthro import unwelded_manipulation_qp
+
+        payload = unwelded_manipulation_qp.run_unwelded_chained_workflow_harness()
+    elif args.mode == "unwelded_chained_suite":
+        from tools.anthro import unwelded_manipulation_qp
+
+        payload = unwelded_manipulation_qp.run_unwelded_chained_workflow_suite()
+    elif args.mode == "unwelded_bipedal_step":
+        from tools.anthro import bipedal_step_qp
+
+        payload = bipedal_step_qp.run_bipedal_step_harness()
+    elif args.mode == "unwelded_bipedal_step_suite":
+        from tools.anthro import bipedal_step_qp
+
+        payload = bipedal_step_qp.run_bipedal_step_suite()
     else:
         payload = {
             "reach_benchmark": run_workbench_reach_benchmark(steps=args.steps),
