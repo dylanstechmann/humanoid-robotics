@@ -427,6 +427,13 @@ class PlaybackStateSnapshot(messages.Snapshot):
     chained_tote_airborne: bool = False
     chained_tote_lift_mm: float | None = None
     chained_tote_shift_mm: float | None = None
+    chained_grasp_retained: bool = False
+    chained_thumb_force_n: float | None = None
+    chained_index_force_n: float | None = None
+    chained_right_hand_force_n: float | None = None
+    chained_left_hand_force_n: float | None = None
+    chained_right_tip_load_n: float | None = None
+    chained_left_tip_load_n: float | None = None
     step_phase: str = ""
     step_index: int = 0
     step_completed_steps: int = 0

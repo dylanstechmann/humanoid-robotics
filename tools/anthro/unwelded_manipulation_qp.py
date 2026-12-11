@@ -106,7 +106,7 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         model: mujoco.MjModel,
         topology: wqp.CouplingTopology,
         *,
-        com_y_offset_m: float = DEFAULT_UNWELDED_BIMANUAL_COM_Y_OFFSET_M,
+        com_y_offset_m: float = DEFAULT_UNWELDED_COM_Y_OFFSET_M,
         perturbation_hardened: bool = False,
         **kwargs: Any,
     ) -> None:
@@ -234,6 +234,14 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         self.ipos.fill(0.0)
         self.iori.fill(0.0)
         self._pre_keep = None
+        self._w_h_act = None
+        self._q_h_act = None
+        self._q_ti_seated = None
+        self._clear_reactive_state()
+        self.last_tactile_feedback = wqp.HandTactileFeedback()
+        self.last_reactive_telemetry = self._build_reactive_telemetry(
+            self.last_tactile_feedback
+        )
 
     def resync_from_data(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
         self.stand_balance.resync_from_data(model, data)
@@ -3156,6 +3164,8 @@ class UnweldedChainedWorkflowStepper:
                 if int(v) < 1:
                     raise ValueError("all Stage 1 phase steps must be >= 1")
                 self.s1_phase_steps[k] = int(v)
+        if int(self.s1_phase_steps["place"]) < 4:
+            raise ValueError("Stage 1 place phase steps must be >= 4")
         self.s2_phase_steps = dict(DEFAULT_CHAINED_S2_PHASE_STEPS)
         if s2_phase_steps is not None:
             for k, v in s2_phase_steps.items():
@@ -3442,6 +3452,7 @@ class UnweldedChainedWorkflowStepper:
         self.stage1.resync_from_data(model, data)
         self.stage2.resync_from_data(model, data)
         stage_num, pname, _, _ = self.phase_info_at(global_ctrl_step)
+        self._s2_handoff_bound = bool(stage_num >= 2)
         self.last_balance_info = dict(self.stage1.last_balance_info)
         self.last_workflow_info = self._sample_workflow_info(
             model, data, stage_num, pname
@@ -3527,6 +3538,28 @@ class UnweldedChainedWorkflowStepper:
             if self.vial_body_id >= 0
             else None
         )
+        s1_grasp_ret = False
+        th_force_n: float | None = None
+        ix_force_n: float | None = None
+        if self.vial_body_id >= 0:
+            try:
+                p_samp = wqp.collect_pick_place_contacts(model, data).pinch_sample()
+                s1_grasp_ret = bool(
+                    p_samp.finite
+                    and float(p_samp.thumb_normal_force_n) >= 1e-5
+                    and float(p_samp.index_normal_force_n) >= 1e-5
+                )
+            except KeyError:
+                s1_grasp_ret = False
+            try:
+                t_fb = self.stage1.read_tactile_feedback(model, data)
+                if t_fb.finite:
+                    th_force_n = float(t_fb.thumb_normal_force_n)
+                    ix_force_n = float(t_fb.index_normal_force_n)
+            except KeyError:
+                th_force_n = None
+                ix_force_n = None
+        active_grasp_ret = s1_grasp_ret if int(stage_num) == 1 else bm_ret
         bi = self.last_balance_info
         return {
             "stage": int(stage_num),
@@ -3545,6 +3578,10 @@ class UnweldedChainedWorkflowStepper:
             "tote_lift_mm": tote_lift_mm,
             "tote_shift_x_mm": tote_shift_mm,
             "tote_airborne": tote_airborne,
+            "active_grasp_retained": bool(active_grasp_ret),
+            "stage1_grasp_retained": bool(s1_grasp_ret),
+            "thumb_force_n": th_force_n,
+            "index_force_n": ix_force_n,
             "right_hand_tote_force_n": bm_r_n,
             "left_hand_tote_force_n": bm_l_n,
             "bilateral_grasp_retained": bm_ret,
@@ -4135,6 +4172,12 @@ def run_unwelded_chained_workflow_harness(
             < float(thresholds["s1_min_upright_cosine"])
         ):
             failure_reasons.append("stage1_place_vial_upright_below_threshold")
+        s1_z_err = s1_pl.get("base_height_error_mm")
+        if (
+            s1_z_err is None
+            or float(s1_z_err) > float(thresholds["s1_max_base_height_error_m"]) * 1000.0
+        ):
+            failure_reasons.append("stage1_place_base_height_error_above_threshold")
         if s1_pl.get("tote_supported") is not True:
             failure_reasons.append("stage1_place_tote_support_missing")
         if s1_pl.get("hand_released") is not True:

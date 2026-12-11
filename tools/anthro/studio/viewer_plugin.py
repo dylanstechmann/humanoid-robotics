@@ -840,6 +840,12 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     ch_t_up = getattr(s, "chained_tote_upright_cos", None)
                     ch_lift = getattr(s, "chained_tote_lift_mm", None)
                     ch_shift = getattr(s, "chained_tote_shift_mm", None)
+                    ch_th = getattr(s, "chained_thumb_force_n", None)
+                    ch_ix = getattr(s, "chained_index_force_n", None)
+                    ch_rh = getattr(s, "chained_right_hand_force_n", None)
+                    ch_lh = getattr(s, "chained_left_hand_force_n", None)
+                    ch_rtip = getattr(s, "chained_right_tip_load_n", None)
+                    ch_ltip = getattr(s, "chained_left_tip_load_n", None)
                     telemetry_rows.append(("Workflow Stage", stage_lbl))
                     telemetry_rows.append(
                         (
@@ -847,6 +853,40 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             str(getattr(s, "chained_phase", "") or "-"),
                         )
                     )
+                    telemetry_rows.append(
+                        (
+                            "Grasp Retained",
+                            "yes"
+                            if bool(getattr(s, "chained_grasp_retained", False))
+                            else "no",
+                        )
+                    )
+                    if ch_stage == 1:
+                        telemetry_rows.append(
+                            (
+                                "Thumb / Index Force",
+                                f"{float(ch_th):.2f} / {float(ch_ix):.2f} N"
+                                if (ch_th is not None and ch_ix is not None)
+                                else "-",
+                            )
+                        )
+                    elif ch_stage == 2:
+                        telemetry_rows.append(
+                            (
+                                "Hand Force R / L",
+                                f"{float(ch_rh):.2f} / {float(ch_lh):.2f} N"
+                                if (ch_rh is not None and ch_lh is not None)
+                                else "-",
+                            )
+                        )
+                        telemetry_rows.append(
+                            (
+                                "Tip Load R / L",
+                                f"{float(ch_rtip):.1f} / {float(ch_ltip):.1f} N"
+                                if (ch_rtip is not None and ch_ltip is not None)
+                                else "-",
+                            )
+                        )
                     telemetry_rows.append(
                         (
                             "Vial In Cavity",

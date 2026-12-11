@@ -552,28 +552,38 @@ owner-reviewed work.
      - Both fail-closed checks (`fail_closed_truncated_stage1_grasp` and
        `fail_closed_truncated_stage2_grasp`) fail closed cleanly (`passed=False`,
        `nan_free=True`), passing `3/3` suite checks.
-3. **Track C -- Dynamic Unwelded 416-Muscle Bipedal Stepping (`tools/anthro/bipedal_step_qp.py`, `--mode unwelded_bipedal_step_suite`, schema `humanoid-robotics/bipedal-step-suite/1`):**
+3. **Track C -- Dynamic Unwelded 416-Muscle Bipedal Stepping (`tools/anthro/bipedal_step_qp.py`, `--mode unwelded_bipedal_step_suite`, schema `humanoid-robotics/unwelded-bipedal-step-suite/1`):**
    - Strictly under `pelvis_weld_stand=False`, `pelvis_weld_equality_present=False`,
      `external_stabilizing_wrench_used=False`, `qpos_rewrite_used=False`, and
      `-9.81 m/s^2` gravity on the `84.265 kg` uncovered LOD1 model driven solely
-     by `416` Hill muscles:
+     by `416` Hill muscles, enforcing simultaneous single-support swing unloading
+     (`< 5 N` swing contact with `>= 20 N` stance contact and `>= 0.90` stance
+     support ratio per swing phase):
      - `nominal_4step_walk`: `passed=True`, `4/4` verified alternating forward
-       steps along `-Y` (`swing_r1`: `0.0 N` min swing contact, `30` unloaded
-       steps, `23.263 mm` peak clearance, `151.1 mm` advance; `swing_l1`:
-       `0.0 N`, `20` steps, `10.674 mm`, `186.9 mm`; `swing_r2`: `0.0 N`, `26`
-       steps, `15.561 mm`, `171.7 mm`; `swing_l2`: `0.0 N`, `20` steps,
-       `10.308 mm`, `127.1 mm`), `pelvis_forward_progress_m=0.42674`,
-       `com_forward_progress_m=0.39992`, `min_com_z_m=0.92247`,
-       `max_pelvis_tilt_deg=11.3445`, `end_pelvis_tilt_deg=9.7528`,
-       `end_com_speed_mps=0.00261`, `end_r/l_foot_contact_n=461.401 / 349.465`,
+       steps along `-Y` (`stance_support_ratio=1.0` on all 4 steps; `swing_r1`:
+       `0.0 N` min swing contact, `30` unloaded steps, `23.263 mm` peak
+       clearance, `151.1 mm` advance; `swing_l1`: `0.0 N`, `20` steps,
+       `10.674 mm`, `186.9 mm`; `swing_r2`: `0.0 N`, `26` steps, `15.561 mm`,
+       `171.7 mm`; `swing_l2`: `0.0 N`, `20` steps, `10.308 mm`, `127.1 mm`),
+       `pelvis_forward_progress_m=0.42674`, `com_forward_progress_m=0.39992`,
+       `min_com_z_m=0.92247`, `max_pelvis_tilt_deg=11.3445`,
+       `end_pelvis_tilt_deg=9.7528`, `end_com_speed_mps=0.00261`,
+       `end_r/l_foot_contact_n=461.401 / 349.465`,
        `end_total_foot_sensor_n=385.023`.
+     - `disturbed_4step_mid_swing_r1_6ns` (`+40 N X x 0.15 s = 6.0 N*s` at `1.85 s`
+       during single-support `swing_r1`): `passed=True`, `4/4` steps
+       (`stance_support_ratio` `0.94-1.0`, `min_step_swing_clearance_mm=10.017`),
+       `pelvis_forward_progress_m=0.41259`, `com_forward_progress_m=0.39333`,
+       `min_com_z_m=0.92621`, `max_pelvis_tilt_deg=9.431`,
+       `end_pelvis_tilt_deg=7.7308`, `end_com_speed_mps=0.01149`.
      - `disturbed_4step_lateral_nudge_7p5ns` (`+50 N X x 0.15 s = 7.5 N*s` at `7.8 s`):
        `passed=True`, `4/4` steps, `pelvis_forward_progress_m=0.42625`,
        `min_com_z_m=0.92247`, `max_pelvis_tilt_deg=10.8475`,
        `end_pelvis_tilt_deg=9.5938`, `end_com_speed_mps=0.00688`.
      - Both fail-closed checks (`fail_closed_tonic_baseline` and
        `fail_closed_extreme_push` at `-340 N Y x 0.35 s = 119 N*s`) fail closed
-       cleanly (`passed=False`, `nan_free=True`), passing `4/4` suite checks.
+       cleanly (`passed=False`, `completed_steps=0`, `nan_free=True`), passing
+       `5/5` suite checks.
      - Remaining physical boundaries: bounded flat-ground `4`-step straight
        approach walk (`~0.43 m` forward progression, slow quasi-static COM shift
        cycle) -- does **not** claim continuous running, turning, stair/rough
@@ -581,13 +591,15 @@ owner-reviewed work.
 4. **MuJoCo Studio & Cross-CPU Determinism:**
    - Adds one-click presets and play modes `unwelded_chained_workflow`
      (`physics_unwelded_chained_workflow_qp`) and `unwelded_bipedal_step`
-     (`physics_unwelded_bipedal_step_qp`) with live chained-stage, support-leg,
-     swing-foot clearance (with live ImPlot trace), and pelvis-tilt telemetry
-     synchronized across pause, replay, and backward/mid-interval `SimHistory`
-     scrubbing (`<= 1e-12` `qpos` resume parity, `OBS_DIM=1515` invariant).
+     (`physics_unwelded_bipedal_step_qp`) with live chained-stage, Stage 1 & 2
+     tactile/grasp, support-leg, swing-foot clearance (with live ImPlot trace),
+     and pelvis-tilt telemetry synchronized across pause, replay, and
+     backward/mid-interval `SimHistory` scrubbing (`<= 1e-12` `qpos` resume
+     parity, exact `t = 0` parity with standalone harnesses, `OBS_DIM=1515`
+     invariant).
    - Verified bit-for-bit identical canonical JSON SHA-256 hashes across
      `OPENBLAS_CORETYPE` variants `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen`
      (`OPENBLAS_NUM_THREADS=1`):
      - Track A combined heavy + mid-transport nudge (`pp_combined_mass1p15_nudge_transport_pos_x_40n`): `70d683d8410f5c097b709b5951356cab3249d001fb50c394b1d47195ae637782`
      - Track B continuous chained loaded-tote workflow (`run_unwelded_chained_workflow_harness`): `09f280568fa254e14fdde5624d52e4ebf26a8998350d5c0c5c459c83278d3f37`
-     - Track C dynamic 4-step bipedal walk (`run_bipedal_step_harness`): `032dace61b15c8bbe1e9770d8a894df4ba00fa7a58b955c5c12204a023e9164e`
+     - Track C dynamic 4-step bipedal walk (`run_bipedal_step_harness`): `b41c5837fe930feab37e280551f07a8582ccfb28f5a07e5a19f2e4a94d54ab4a`

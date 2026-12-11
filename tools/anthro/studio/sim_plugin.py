@@ -431,6 +431,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _ch_tote_airborne: bool = False
     _ch_tote_lift_mm: float | None = None
     _ch_tote_shift_mm: float | None = None
+    _ch_grasp_retained: bool = False
+    _ch_thumb_force_n: float | None = None
+    _ch_index_force_n: float | None = None
+    _ch_right_hand_force_n: float | None = None
+    _ch_left_hand_force_n: float | None = None
+    _ch_right_tip_load_n: float | None = None
+    _ch_left_tip_load_n: float | None = None
     _ch_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
     _st_controller: Any = None
     _st_mod_gen: int = -1
@@ -698,6 +705,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._ch_tote_airborne = False
         self._ch_tote_lift_mm = None
         self._ch_tote_shift_mm = None
+        self._ch_grasp_retained = False
+        self._ch_thumb_force_n = None
+        self._ch_index_force_n = None
+        self._ch_right_hand_force_n = None
+        self._ch_left_hand_force_n = None
+        self._ch_right_tip_load_n = None
+        self._ch_left_tip_load_n = None
         self._ch_ctrl_history = None
 
     def _reset_step_state(self) -> None:
@@ -1081,7 +1095,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._pp_uw_ctrl_history = []
             self._reset_pp_slip_state()
             self._reset_pp_contact_state()
-            self._qp_resync_controller = True
+            # Freshly initialized steppers at t == 0 already hold calibrated
+            # hand background activations (a_f_bg); only resync when switching
+            # modes mid-rollout so a_f_bg is never clobbered at t = 0.
+            self._qp_resync_controller = float(data.time) > 1e-9
         if self._qp_resync_controller:
             self._resync_pick_place_from_history_or_data(model, data)
             self._qp_resync_controller = False
@@ -1642,7 +1659,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._ch_start_time = float(data.time)
             self._ch_stepper.reset_state(start_time=self._ch_start_time)
             self._ch_ctrl_history = []
-            self._qp_resync_controller = True
+            # Preserve calibrated Stage 1 a_f_bg initialization at t == 0; only
+            # resync from live MjData when entering mid-rollout (data.time > 0).
+            self._qp_resync_controller = float(data.time) > 1e-9
         if self._qp_resync_controller:
             self._resync_chained_from_history_or_data(model, data)
             self._qp_resync_controller = False
@@ -1660,7 +1679,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 entry for entry in self._ch_ctrl_history if entry[0] <= sim_t + 1e-9
             ]
         if self._ch_ctrl_history:
-            grid_t, ctrl_h, _state_before, state_after = self._ch_ctrl_history[-1]
+            grid_t, ctrl_h, state_before, state_after = self._ch_ctrl_history[-1]
             if sim_t <= grid_t + 1e-9:
                 self._ch_stepper.restore_state(state_after)
                 self._last_policy_ctrl = ctrl_h.copy()
@@ -1695,11 +1714,29 @@ class AnthroSimPlugin(plugin.SimPlugin):
         t_up = info.get("tote_upright_cos")
         t_lift = info.get("tote_lift_mm")
         t_shift = info.get("tote_shift_x_mm")
+        th_f = info.get("thumb_force_n")
+        ix_f = info.get("index_force_n")
+        rh_f = info.get("right_hand_tote_force_n")
+        lh_f = info.get("left_hand_tote_force_n")
+        rt_f = info.get("right_tip_load_n")
+        lt_f = info.get("left_tip_load_n")
         self._ch_vial_upright_cos = None if v_up is None else float(v_up)
         self._ch_tote_upright_cos = None if t_up is None else float(t_up)
         self._ch_tote_airborne = bool(info.get("tote_airborne", False))
         self._ch_tote_lift_mm = None if t_lift is None else float(t_lift)
         self._ch_tote_shift_mm = None if t_shift is None else float(t_shift)
+        self._ch_grasp_retained = bool(
+            info.get(
+                "active_grasp_retained",
+                info.get("bilateral_grasp_retained", False),
+            )
+        )
+        self._ch_thumb_force_n = None if th_f is None else float(th_f)
+        self._ch_index_force_n = None if ix_f is None else float(ix_f)
+        self._ch_right_hand_force_n = None if rh_f is None else float(rh_f)
+        self._ch_left_hand_force_n = None if lh_f is None else float(lh_f)
+        self._ch_right_tip_load_n = None if rt_f is None else float(rt_f)
+        self._ch_left_tip_load_n = None if lt_f is None else float(lt_f)
 
     def _compute_chained_workflow_qp_ctrl(
         self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
@@ -1753,7 +1790,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._st_start_time = float(data.time)
             self._st_controller.reset(tonic=self.tonic_level, data=data)
             self._st_ctrl_history = []
-            self._qp_resync_controller = True
+            self._qp_resync_controller = float(data.time) > 1e-9
         if self._qp_resync_controller:
             self._resync_step_from_history_or_data(model, data)
             self._qp_resync_controller = False
@@ -1771,7 +1808,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 entry for entry in self._st_ctrl_history if entry[0] <= sim_t + 1e-9
             ]
         if self._st_ctrl_history:
-            grid_t, ctrl_h, _state_before, state_after = self._st_ctrl_history[-1]
+            grid_t, ctrl_h, state_before, state_after = self._st_ctrl_history[-1]
             if sim_t <= grid_t + 1e-9:
                 self._st_controller.restore_state(state_after)
                 self._last_policy_ctrl = ctrl_h.copy()
@@ -2332,6 +2369,39 @@ class AnthroSimPlugin(plugin.SimPlugin):
             chained_tote_shift_mm=(
                 round(float(self._ch_tote_shift_mm), 2)
                 if is_ch and self._ch_tote_shift_mm is not None
+                else None
+            ),
+            chained_grasp_retained=(
+                bool(self._ch_grasp_retained) if is_ch else False
+            ),
+            chained_thumb_force_n=(
+                round(float(self._ch_thumb_force_n), 2)
+                if is_ch and self._ch_thumb_force_n is not None
+                else None
+            ),
+            chained_index_force_n=(
+                round(float(self._ch_index_force_n), 2)
+                if is_ch and self._ch_index_force_n is not None
+                else None
+            ),
+            chained_right_hand_force_n=(
+                round(float(self._ch_right_hand_force_n), 2)
+                if is_ch and self._ch_right_hand_force_n is not None
+                else None
+            ),
+            chained_left_hand_force_n=(
+                round(float(self._ch_left_hand_force_n), 2)
+                if is_ch and self._ch_left_hand_force_n is not None
+                else None
+            ),
+            chained_right_tip_load_n=(
+                round(float(self._ch_right_tip_load_n), 2)
+                if is_ch and self._ch_right_tip_load_n is not None
+                else None
+            ),
+            chained_left_tip_load_n=(
+                round(float(self._ch_left_tip_load_n), 2)
+                if is_ch and self._ch_left_tip_load_n is not None
                 else None
             ),
             step_phase=(self._st_phase if is_st else ""),

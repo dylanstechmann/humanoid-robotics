@@ -218,22 +218,26 @@ assets (`robots/anthro-01/model/*`), `OBS_DIM=1515`, `ACTION_DIM=416`,
   Dynamic unwelded `416`-muscle bipedal stepping strictly under
   `pelvis_weld_stand=False` and `-9.81 m/s^2` gravity (zero pelvis weld, zero
   external stabilizing wrenches, zero `qpos` rewrites) completes **4/4**
-  alternating forward steps along `-Y` with verified single-support swing-foot
-  unloading (`0.0 N` min swing contact for `20-30` control steps per step),
-  positive swing-foot clearance (`10.31-23.26 mm`), forward pelvis/COM progress
-  (`+0.427 m` / `+0.400 m`), and double-support quiet-standing recovery
-  (`end_com_speed=0.0026 m/s`, `end_r/l_contact=461.4 / 349.5 N`), passes a
-  calibrated `+50 N X` (`7.5 N*s`) lateral disturbance test (`+0.426 m`
-  progress), and fails closed on both tonic baseline collapse and `-340 N Y`
-  (`119 N*s`) extreme pushes (`4/4` suite checks). Scope remains bounded to a
-  slow flat-ground `4`-step straight walk (no continuous running, turning, or
+  alternating forward steps along `-Y` with verified simultaneous single-support
+  swing-foot unloading (`0.0 N` min swing contact for `20-30` control steps per
+  step, `stance_support_ratio=1.0`), positive swing-foot clearance
+  (`10.31-23.26 mm`), forward pelvis/COM progress (`+0.427 m` / `+0.400 m`), and
+  double-support quiet-standing recovery (`end_com_speed=0.0026 m/s`,
+  `end_r/l_contact=461.4 / 349.5 N`), passes both a mid-swing single-support
+  `+40 N X` (`6.0 N*s` at `1.85 s`) nudge (`+0.413 m` progress, `9.43 deg` max
+  tilt) and a recovery-stance `+50 N X` (`7.5 N*s` at `7.8 s`) lateral
+  disturbance test (`+0.426 m` progress), and fails closed on both tonic
+  baseline collapse and `-340 N Y` (`119 N*s`) extreme pushes
+  (`completed_steps=0`, `5/5` suite checks). Scope remains bounded to a slow
+  flat-ground `4`-step straight walk (no continuous running, turning, or
   uneven-terrain claim).
 - **MuJoCo Studio & Cross-CPU Determinism:** Adds one-click presets
   (`unwelded_chained_workflow`, `unwelded_bipedal_step`), live chained-stage,
-  support-leg, swing-foot clearance (ImPlot), and pelvis-tilt telemetry synced
-  across `SimHistory` pause/replay/scrub (`<= 1e-12` resume parity), and
-  bit-for-bit identical canonical JSON SHA-256 outputs across `PRESCOTT`,
-  `Haswell`, `SkylakeX`, and `Zen` (`OPENBLAS_NUM_THREADS=1`). See
+  Stage 1 & 2 tactile/grasp, support-leg, swing-foot clearance (ImPlot), and
+  pelvis-tilt telemetry synced across `SimHistory` pause/replay/scrub
+  (`<= 1e-12` resume parity, exact `t = 0` harness parity), and bit-for-bit
+  identical canonical JSON SHA-256 outputs across `PRESCOTT`, `Haswell`,
+  `SkylakeX`, and `Zen` (`OPENBLAS_NUM_THREADS=1`). See
   [`docs/anthro-01-model-audit.md`](docs/anthro-01-model-audit.md) for full
   metrics and hashes.
 

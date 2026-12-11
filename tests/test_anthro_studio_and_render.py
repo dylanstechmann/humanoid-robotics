@@ -3473,6 +3473,19 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 "chained_tote_airborne": getattr(snap, "chained_tote_airborne", None),
                 "chained_tote_lift_mm": getattr(snap, "chained_tote_lift_mm", None),
                 "chained_tote_shift_mm": getattr(snap, "chained_tote_shift_mm", None),
+                "chained_grasp_retained": getattr(snap, "chained_grasp_retained", None),
+                "chained_thumb_force_n": getattr(snap, "chained_thumb_force_n", None),
+                "chained_index_force_n": getattr(snap, "chained_index_force_n", None),
+                "chained_right_hand_force_n": getattr(
+                    snap, "chained_right_hand_force_n", None
+                ),
+                "chained_left_hand_force_n": getattr(
+                    snap, "chained_left_hand_force_n", None
+                ),
+                "chained_right_tip_load_n": getattr(
+                    snap, "chained_right_tip_load_n", None
+                ),
+                "chained_left_tip_load_n": getattr(snap, "chained_left_tip_load_n", None),
                 "step_phase": getattr(snap, "step_phase", None),
                 "step_index": getattr(snap, "step_index", None),
                 "step_completed_steps": getattr(snap, "step_completed_steps", None),
@@ -3494,11 +3507,18 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
         )
         saved_snaps: dict[str, object] = {}
 
-        # 1. Preset switching, OBS_DIM=1515, zero pelvis weld, and real SimHistory
-        #    backward/forward/mid-interval scrub + <= 1e-12 qpos resume parity.
+        # 1. Preset switching, OBS_DIM=1515, zero pelvis weld, exact t=0 parity
+        #    with standalone harnesses (preserving calibrated a_f_bg), and real
+        #    SimHistory backward/forward/mid-interval/t=0 scrub + <= 1e-12 qpos parity.
+        from tools.anthro import (
+            bipedal_step_qp as bsq,
+            unwelded_manipulation_qp as uq,
+            workbench_reach_qp as wqp,
+        )
+
         for preset, mode, n_ctrl in (
             ("unwelded_chained_workflow", "physics_unwelded_chained_workflow_qp", 60),
-            ("unwelded_bipedal_step", "physics_unwelded_bipedal_step_qp", 120),
+            ("unwelded_bipedal_step", "physics_unwelded_bipedal_step_qp", 200),
         ):
             plugin_s = sim_mod.AnthroSimPlugin()
             handle_s = _DummyHandle(None, None)
@@ -3526,6 +3546,22 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 (export_policy.OBS_DIM,),
             )
 
+            # Compute standalone reference step-0 control to guard against t=0 resync drift.
+            d_ref0 = mujoco.MjData(m_s)
+            mujoco.mj_resetDataKeyframe(m_s, d_ref0, 0)
+            mujoco.mj_forward(m_s, d_ref0)
+            topo_ref = wqp.build_coupling_topology()
+            if preset == "unwelded_chained_workflow":
+                ref_wf = uq.UnweldedChainedWorkflowStepper(m_s, topo_ref, d_ref0)
+                ref_wf.reset_state(0.0)
+                ref_ctrl0, _ = ref_wf.step_at(m_s, d_ref0, 0, 0.01)
+            else:
+                ref_st = bsq.UnweldedBipedalStepController(
+                    m_s, topo_ref, data_ref=d_ref0
+                )
+                ref_st.reset(0.05, data=d_ref0)
+                ref_ctrl0, _ = ref_st.step_at(m_s, d_ref0, 0, 0.01)
+
             handle_s.model = m_s
             handle_s.data = d_s
             plugin_s.on_post_model(studio_messages.PostModelEvent(model=m_s, data=d_s))
@@ -3535,13 +3571,27 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
 
             sub_snaps: list[dict[str, object]] = []
             ctrl_qpos: list[object] = []
+            peak_sw_clr_seen = 0.0
             for _c in range(n_ctrl):
                 for _s in range(5):
                     plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                    if _c == 0 and _s == 0:
+                        self.assertLessEqual(
+                            float(np.max(np.abs(d_s.ctrl[:416] - ref_ctrl0[:416]))),
+                            1e-12,
+                        )
                     mujoco.mj_step(m_s, d_s)
                     plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
                     studio_ux.record_history(hist, uxs, m_s, d_s)
-                    sub_snaps.append(_m19_snapshot_dict(handle_s.sent_snapshots[-1]))
+                    snap_now = handle_s.sent_snapshots[-1]
+                    sub_snaps.append(_m19_snapshot_dict(snap_now))
+                    if (
+                        preset == "unwelded_bipedal_step"
+                        and snap_now.step_swing_foot_clearance_mm is not None
+                    ):
+                        peak_sw_clr_seen = max(
+                            peak_sw_clr_seen, float(snap_now.step_swing_foot_clearance_mm)
+                        )
                 ctrl_qpos.append(d_s.qpos.copy())
 
             last_snap = handle_s.sent_snapshots[-1]
@@ -3555,8 +3605,17 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 self.assertEqual(last_snap.chained_phase, "s1_hover")
                 self.assertIsNotNone(last_snap.chained_vial_upright_cos)
                 self.assertIsNotNone(last_snap.chained_tote_upright_cos)
+                self.assertIsNotNone(last_snap.chained_thumb_force_n)
+                self.assertIsNotNone(last_snap.chained_index_force_n)
+                self.assertIsNotNone(last_snap.chained_right_hand_force_n)
+                self.assertIsNotNone(last_snap.chained_left_hand_force_n)
+                self.assertIsNotNone(last_snap.chained_right_tip_load_n)
+                self.assertIsNotNone(last_snap.chained_left_tip_load_n)
             else:
-                self.assertTrue(bool(last_snap.step_phase))
+                self.assertEqual(last_snap.step_phase, "swing_r1")
+                self.assertEqual(last_snap.step_support_leg, "left")
+                self.assertEqual(last_snap.step_swing_leg, "right")
+                self.assertGreater(peak_sw_clr_seen, 5.0)
                 self.assertIsNotNone(last_snap.step_r_foot_clearance_mm)
                 self.assertIsNotNone(last_snap.step_l_foot_clearance_mm)
                 self.assertIsNotNone(last_snap.step_forward_progress_m)
@@ -3583,9 +3642,11 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             sub_bwd = c_bwd * 5 + 4
             sub_fwd = c_fwd * 5 + 4
             sub_mid = c_bwd * 5 + 2
+            sub_s0 = c_bwd * 5 + 0
             self.assertEqual(_scrub_to(sub_bwd), sub_snaps[sub_bwd])
             self.assertEqual(_scrub_to(sub_fwd), sub_snaps[sub_fwd])
             self.assertEqual(_scrub_to(sub_mid), sub_snaps[sub_mid])
+            self.assertEqual(_scrub_to(sub_s0), sub_snaps[sub_s0])
 
             _scrub_to(sub_bwd)
             plugin_s.on_step_control(unpause_ev)
@@ -3603,6 +3664,17 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
                 mujoco.mj_step(m_s, d_s)
                 plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
             for _c in range(c_bwd + 1, n_ctrl):
+                for _s in range(5):
+                    plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
+                    mujoco.mj_step(m_s, d_s)
+                    plugin_s.on_post_step(studio_messages.PostStepEvent(model=m_s, data=d_s))
+            self.assertLessEqual(float(np.max(np.abs(d_s.qpos - ctrl_qpos[-1]))), 1e-12)
+
+            # Also verify exact resume from t = 0 initial history frame.
+            _scrub_to(-1)
+            self.assertAlmostEqual(float(d_s.time), 0.0, places=9)
+            plugin_s.on_step_control(unpause_ev)
+            for _c in range(n_ctrl):
                 for _s in range(5):
                     plugin_s.on_pre_step(studio_messages.PreStepEvent(model=m_s, data=d_s))
                     mujoco.mj_step(m_s, d_s)
@@ -3689,6 +3761,36 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             studio_implot.set_implot_context(ui.get_implot_context())
             for snap_case in (
                 saved_snaps["unwelded_chained_workflow"],
+                msg_mod.PlaybackStateSnapshot(
+                    play_mode="physics_unwelded_chained_workflow_qp",
+                    active_preset="unwelded_chained_workflow",
+                    include_workbench=True,
+                    include_tote=True,
+                    include_prop=True,
+                    pelvis_weld_stand=False,
+                    dynamic_props=True,
+                    com_z=0.895,
+                    r_foot_force_n=410.0,
+                    l_foot_force_n=415.0,
+                    pelvis_tilt_deg=9.4,
+                    balance_upright=True,
+                    balance_bilateral_support=True,
+                    chained_stage=2,
+                    chained_phase="s2_shift",
+                    chained_vial_inside_cavity=True,
+                    chained_vial_upright_cos=0.996,
+                    chained_tote_upright_cos=0.992,
+                    chained_tote_airborne=True,
+                    chained_tote_lift_mm=130.0,
+                    chained_tote_shift_mm=45.0,
+                    chained_grasp_retained=True,
+                    chained_right_hand_force_n=42.5,
+                    chained_left_hand_force_n=44.0,
+                    chained_right_tip_load_n=14.2,
+                    chained_left_tip_load_n=13.8,
+                    sim_time=19.5,
+                    muscle_preview_rows=saved_snaps["unwelded_chained_workflow"].muscle_preview_rows,
+                ),
                 saved_snaps["unwelded_bipedal_step"],
                 msg_mod.PlaybackStateSnapshot(
                     play_mode="physics_unwelded_bipedal_step_qp",

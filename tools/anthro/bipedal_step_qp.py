@@ -54,6 +54,8 @@ BIPEDAL_STEP_SUITE_SCHEMA = "humanoid-robotics/unwelded-bipedal-step-suite/1"
 
 DEFAULT_BIPEDAL_STEP_THRESHOLDS: dict[str, float | int] = {
     "max_swing_unload_contact_n": 5.0,
+    "min_single_support_stance_contact_n": 20.0,
+    "min_swing_stance_support_ratio": 0.90,
     "min_unloaded_ctrl_steps": 10,
     "min_swing_clearance_mm": 5.0,
     "min_pelvis_forward_progress_m": 0.25,
@@ -1016,6 +1018,8 @@ def run_bipedal_step_harness(
                 "end_foot_y_m": None,
                 "min_swing_contact_n": math.inf,
                 "unloaded_ctrl_steps": 0,
+                "stance_supported_ctrl_steps": 0,
+                "total_ctrl_steps": 0,
                 "peak_swing_clearance_mm": -math.inf,
                 "min_stance_contact_n": math.inf,
             }
@@ -1096,7 +1100,13 @@ def run_bipedal_step_harness(
             tr["peak_swing_clearance_mm"] = max(
                 float(tr["peak_swing_clearance_mm"]), float(sw_clr)
             )
-            if sw_con < float(thresholds["max_swing_unload_contact_n"]):
+            tr["total_ctrl_steps"] += 1
+            stance_ok = st_con >= float(
+                thresholds["min_single_support_stance_contact_n"]
+            )
+            if stance_ok:
+                tr["stance_supported_ctrl_steps"] += 1
+            if sw_con < float(thresholds["max_swing_unload_contact_n"]) and stance_ok:
                 tr["unloaded_ctrl_steps"] += 1
             if local_step == ps.n_steps - 1:
                 bid = calcn_r_id if ps.swing_leg == "right" else calcn_l_id
@@ -1120,6 +1130,12 @@ def run_bipedal_step_harness(
             else None
         )
         unloaded_n = int(tr["unloaded_ctrl_steps"])
+        tot_n = int(tr["total_ctrl_steps"])
+        st_sup_ratio = (
+            float(tr["stance_supported_ctrl_steps"]) / float(tot_n)
+            if tot_n > 0
+            else 0.0
+        )
         sy = tr["start_foot_y_m"]
         ey = tr["end_foot_y_m"]
         foot_adv = (
@@ -1129,6 +1145,7 @@ def run_bipedal_step_harness(
             min_sw_n is not None
             and min_sw_n < float(thresholds["max_swing_unload_contact_n"])
             and unloaded_n >= int(thresholds["min_unloaded_ctrl_steps"])
+            and st_sup_ratio >= float(thresholds["min_swing_stance_support_ratio"])
             and peak_clr is not None
             and peak_clr >= float(thresholds["min_swing_clearance_mm"])
             and foot_adv is not None
@@ -1153,6 +1170,7 @@ def run_bipedal_step_harness(
                     if math.isfinite(float(tr["min_stance_contact_n"]))
                     else None
                 ),
+                "stance_support_ratio": round(st_sup_ratio, 4),
                 "unloaded_ctrl_steps": unloaded_n,
                 "unloaded_duration_s": round(float(unloaded_n) * dt_ctrl, 4),
                 "peak_swing_clearance_mm": (
@@ -1343,12 +1361,21 @@ def run_bipedal_step_harness(
 
 
 def run_bipedal_step_suite() -> dict[str, Any]:
-    """Run nominal 4-step walk, calibrated disturbance recovery, and fail-closed trials."""
+    """Run nominal 4-step walk, mid-swing & stance disturbance recovery, and fail-closed trials."""
     nominal = run_bipedal_step_harness(
         num_steps=4,
         stride_scale=0.75,
         recover_steps=200,
         trial_name="nominal_4step_walk",
+    )
+    mid_swing_disturbed = run_bipedal_step_harness(
+        num_steps=4,
+        stride_scale=0.75,
+        recover_steps=200,
+        push_force_n=(40.0, 0.0, 0.0),
+        push_start_s=1.85,
+        push_duration_s=0.15,
+        trial_name="disturbed_4step_mid_swing_r1_6ns",
     )
     disturbed = run_bipedal_step_harness(
         num_steps=4,
@@ -1379,6 +1406,7 @@ def run_bipedal_step_suite() -> dict[str, Any]:
 
     checks = {
         "nominal_4step_walk": bool(nominal["passed"]),
+        "disturbed_4step_mid_swing_r1_6ns": bool(mid_swing_disturbed["passed"]),
         "disturbed_4step_lateral_nudge_7p5ns": bool(disturbed["passed"]),
         "fail_closed_tonic_baseline": bool(
             (not tonic_fail["passed"])
@@ -1403,7 +1431,8 @@ def run_bipedal_step_suite() -> dict[str, Any]:
         "exploratory_note": (
             "Exploratory agent-run MuJoCo 4.1.0 floating-base unwelded 416-muscle "
             "dynamic bipedal stepping verification suite (nominal 4-step forward walk, "
-            "calibrated lateral torso-nudge recovery, and explicit fail-closed collapse checks)."
+            "calibrated mid-swing single-support and post-walk stance lateral torso-nudge "
+            "recovery, and explicit fail-closed collapse checks)."
         ),
         "passed": passed,
         "failure_reason": failure_reasons[0] if failure_reasons else None,
@@ -1411,6 +1440,7 @@ def run_bipedal_step_suite() -> dict[str, Any]:
         "checks": checks,
         "trials": {
             "nominal_4step_walk": nominal,
+            "disturbed_4step_mid_swing_r1_6ns": mid_swing_disturbed,
             "disturbed_4step_lateral_nudge_7p5ns": disturbed,
             "fail_closed_tonic_baseline": tonic_fail,
             "fail_closed_extreme_push": extreme_push_fail,

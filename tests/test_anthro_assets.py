@@ -2620,7 +2620,62 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             )
 
     def test_m19_track_b_chained_loaded_tote_workflow_suite_and_determinism(self) -> None:
-        from tools.anthro import unwelded_manipulation_qp as uq
+        import mujoco
+        import numpy as np
+        from tools.anthro import (
+            compose_anthro_scene,
+            unwelded_manipulation_qp as uq,
+            workbench_reach_qp as wqp,
+        )
+
+        # Fail-closed input validation and clean reset / resync invariants.
+        with self.assertRaises(ValueError):
+            uq.run_unwelded_chained_workflow_harness(s1_phase_steps={"place": 2})
+
+        chk_spec = compose_anthro_scene.build_anthro_visual_spec(
+            lod="lod1",
+            covering="none",
+            include_workbench=True,
+            include_tote=True,
+            include_prop=True,
+            tote_pos=uq.CHAINED_TOTE_POS,
+            dynamic_props=True,
+            pelvis_weld_stand=False,
+        )
+        chk_m = chk_spec.compile()
+        chk_d = mujoco.MjData(chk_m)
+        mujoco.mj_resetDataKeyframe(chk_m, chk_d, 0)
+        mujoco.mj_forward(chk_m, chk_d)
+        chk_topo = wqp.build_coupling_topology()
+        pp_def = uq.UnweldedPickPlaceStepper(
+            chk_m,
+            chk_topo,
+            initial_vial=chk_d.body("prop_calibration_vial").xpos.copy(),
+            place_object=np.array([0.155, -0.460, 0.800], dtype=np.float64),
+        )
+        self.assertEqual(
+            pp_def._target_com_y_offset_m, uq.DEFAULT_UNWELDED_COM_Y_OFFSET_M
+        )
+        pp_def._epl_boost = 0.25
+        pp_def._sq_th_boost = 4.0
+        pp_def._sq_ix_boost = 3.0
+        pp_def._ix_contact_steps = 9
+        pp_def._w_h_act = np.zeros(3, dtype=np.float64)
+        pp_def._q_h_act = np.zeros(wqp.ANTHRO_NQ, dtype=np.float64)
+        pp_def._q_ti_seated = np.zeros(len(pp_def.TI_NAMES), dtype=np.float64)
+        pp_def.reset_state(0.0)
+        self.assertEqual(pp_def._epl_boost, 0.0)
+        self.assertEqual(pp_def._sq_th_boost, 0.0)
+        self.assertEqual(pp_def._sq_ix_boost, 0.0)
+        self.assertEqual(pp_def._ix_contact_steps, 0)
+        self.assertIsNone(pp_def._w_h_act)
+        self.assertIsNone(pp_def._q_h_act)
+        self.assertIsNone(pp_def._q_ti_seated)
+
+        wf_chk = uq.UnweldedChainedWorkflowStepper(chk_m, chk_topo, chk_d)
+        wf_chk._s2_handoff_bound = True
+        wf_chk.resync_from_data(chk_m, chk_d, global_ctrl_step=0)
+        self.assertFalse(wf_chk._s2_handoff_bound)
 
         suite = uq.run_unwelded_chained_workflow_suite()
         self.assertTrue(suite["passed"], suite.get("failure_reasons"))
@@ -2725,6 +2780,7 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             suite["checks"],
             {
                 "nominal_4step_walk": True,
+                "disturbed_4step_mid_swing_r1_6ns": True,
                 "disturbed_4step_lateral_nudge_7p5ns": True,
                 "fail_closed_tonic_baseline": True,
                 "fail_closed_extreme_push": True,
@@ -2732,7 +2788,11 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
         )
         json.dumps(suite, allow_nan=False)
 
-        for ok_key in ("nominal_4step_walk", "disturbed_4step_lateral_nudge_7p5ns"):
+        for ok_key in (
+            "nominal_4step_walk",
+            "disturbed_4step_mid_swing_r1_6ns",
+            "disturbed_4step_lateral_nudge_7p5ns",
+        ):
             rep = suite["trials"][ok_key]
             self.assertTrue(rep["passed"], rep.get("failure_reasons"))
             self.assertFalse(rep["scene"]["pelvis_weld_stand"])
@@ -2746,7 +2806,7 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             self.assertGreaterEqual(float(sm["pelvis_forward_progress_m"]), 0.30)
             self.assertGreaterEqual(float(sm["com_forward_progress_m"]), 0.25)
             self.assertGreaterEqual(float(sm["min_com_z_m"]), 0.78)
-            self.assertLessEqual(float(sm["max_pelvis_tilt_deg"]), 18.0)
+            self.assertLessEqual(float(sm["max_pelvis_tilt_deg"]), 15.0)
             self.assertLessEqual(float(sm["end_com_speed_mps"]), 0.25)
             self.assertGreaterEqual(float(sm["end_r_foot_contact_n"]), 20.0)
             self.assertGreaterEqual(float(sm["end_l_foot_contact_n"]), 20.0)
@@ -2754,6 +2814,7 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             for st_rec in rep["steps"]:
                 self.assertTrue(st_rec["step_passed"])
                 self.assertLess(float(st_rec["min_swing_contact_n"]), 5.0)
+                self.assertGreaterEqual(float(st_rec["stance_support_ratio"]), 0.90)
                 self.assertGreaterEqual(float(st_rec["peak_swing_clearance_mm"]), 5.0)
                 self.assertGreater(float(st_rec["foot_forward_advance_m"]), 0.05)
 
@@ -2762,6 +2823,7 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             self.assertFalse(fc["passed"])
             self.assertTrue(fc["failure_reasons"])
             self.assertTrue(fc["nan_free"])
+            self.assertEqual(int(fc["summary"]["completed_steps"]), 0)
 
         # Cross-CPU bit-for-bit JSON SHA-256 determinism for dynamic 4-step walk.
         st_hashes: set[str] = set()
