@@ -478,3 +478,116 @@ owner-reviewed checks.
      - `bimanual_tote_qp` nominal (`a1af53591b7e4d609a680927e999d255da0d58cb5f5984d1172d3b5dc4e7be1b`)
      - `bimanual_tote_qp` gauntlet (`7609bab08f13af131ef18e9e62cb59f57865e9783bef7ef79cc86aa2d08c7c0f`)
      - `unwelded_manipulation_qp` suite (`5a38537679ef12b5a57036bac26c2e60cb76c09a235bffdaad7cd076ef89027b`)
+
+## Milestone 19 -- Unwelded Disturbance Gauntlet, Continuous Chained Loaded-Tote Workflow, Dynamic Bipedal Stepping & Studio Sync (Agent-Run MuJoCo 4.1.0 Simulation Evidence)
+
+In this personal hobby and learning repository, the agent-run MuJoCo `4.1.0`
+(`Apache-2.0`) simulations below (using `MyoHub/myo_sim` `0.2.5`, `Apache-2.0`)
+remain `simulation_only: true`, `physical_operation_authorized: false`, and
+`manufacturing_release: false`, with canonical `robots/anthro-01/model/*`
+unchanged, `OBS_DIM=1515` (`ACTION_DIM=416`) invariant, and `BG-001..BG-015`
+still `UNRESOLVED`. Agent-run simulation outputs are recorded separately from
+owner-reviewed work.
+
+1. **Track A -- Unwelded Manipulation Perturbation & Mid-Task Torso-Nudge Gauntlet (`tools/anthro/unwelded_manipulation_qp.py`, `--mode unwelded_gauntlet`, schema `humanoid-robotics/unwelded-manipulation-gauntlet/1`):**
+   - Evaluates `16` opt-in trials (`13` in-envelope + `3` fail-closed) strictly
+     under `pelvis_weld_stand=False`, `pelvis_weld_equality_present=False`,
+     `external_stabilizing_wrench_used=False`, `zero_moving_object_oracle=True`,
+     and unrelaxed M15/M16 manipulation + M17 balance thresholds, with external
+     `xfrc_applied` permitted only as calibrated destabilizing torso pushes.
+   - Measured result: `passed=True`, `13/13` in-envelope pass with `0`
+     hand-table penetrations and `3/3` out-of-envelope fail closed cleanly
+     (`passed=False`, `nan_free=True`):
+     - Tabletop XY, mass, and friction perturbations: `pp_nominal`
+       (`lift_ret=0.831`, `tr_ret=0.883`, `place_xy=14.75 mm`, `tilt=13.50 deg`),
+       `pp_xy_pos8_0mm` (`+8, 0 mm`: `lift_ret=0.766`, `tr_ret=0.848`, `place_xy=20.36 mm`),
+       `pp_xy_neg5_neg4mm` (`-5, -4 mm`: `lift_ret=0.877`, `tr_ret=0.925`, `place_xy=13.59 mm`),
+       `pp_mass_0p95x` (`lift_ret=0.828`, `tr_ret=0.845`, `place_xy=14.68 mm`),
+       `pp_mass_1p15x` (`lift_ret=0.938`, `tr_ret=1.000`, `place_xy=7.92 mm`),
+       `pp_friction_0p90x` (`lift_ret=0.726`, `tr_ret=0.823`, `place_xy=6.11 mm`),
+       `pp_friction_1p05x` (`lift_ret=0.849`, `tr_ret=0.898`, `place_xy=17.13 mm`).
+     - Mid-task horizontal torso nudges and combined object + nudge trials:
+       `pp_nudge_mid_lift_pos_x_40n` (`+40 N X x 0.15 s = 6.0 N*s` at `5.1 s`:
+       `lift_ret=0.802`, `tr_ret=0.848`, `place_xy=12.64 mm`, `tilt=13.50 deg`),
+       `pp_nudge_mid_transport_neg_x_40n` (`-40 N X x 0.15 s` at `7.1 s`:
+       `tr_ret=0.907`, `place_xy=3.20 mm`),
+       `pp_nudge_mid_transport_neg_y_60n` (`-60 N Y x 0.15 s = 9.0 N*s` at `7.1 s`:
+       `tr_ret=0.825`, `place_xy=10.04 mm`),
+       `pp_combined_mass1p15_nudge_transport_pos_x_40n` (`1.15x` mass + `+40 N X x 0.15 s` at `7.0 s`:
+       `lift_ret=0.938`, `tr_ret=0.978`, `place_xy=21.73 mm`, `tilt=13.48 deg`),
+       `v2t_nominal` (`lift_ret=0.725`, `tr_ret=0.880`, `tilt=14.36 deg`, upright inside cavity),
+       `v2t_combined_mass1p15_nudge_transport_pos_x_40n` (`1.15x` mass + `+40 N X x 0.15 s` at `7.8 s`:
+       `lift_ret=0.908`, `tr_ret=0.954`, `tilt=13.89 deg`, upright inside cavity).
+     - Fail-closed checks: `fail_closed_extreme_push_112ns` (`-320 N Y x 0.35 s = 112 N*s`),
+       `fail_closed_ice_friction_0p08x` (`0.08x`), and `fail_closed_truncated_grasp`
+       (`pinch_close_steps=10`) all return `passed=False`, `nan_free=True`, with
+       explicit failure reasons.
+2. **Track B -- Continuous Unwelded Chained Multi-Object Workflow (`tools/anthro/unwelded_manipulation_qp.py`, `--mode unwelded_chained_suite`, schema `humanoid-robotics/unwelded-chained-workflow-suite/1`):**
+   - Executes a single unbroken `25.11 s` dynamic unwelded rollout
+     (`pelvis_weld_stand=False`, `dynamic_props=True`,
+     `zero_simulation_reset_between_stages=True`,
+     `attachment_or_object_qpos_rewrite_used=False`,
+     `zero_moving_object_oracle=True`):
+     - Stage 1 picks the free `0.22 kg` `calibration_vial`, inserts it into the
+       dynamic `1.20 kg` `calibration_tote`, and settles it upright inside the
+       cavity (`stage1_place_vial_upright_cosine=1.0`, `stage1_place_inside_cavity=True`,
+       `stage1_max_tote_displacement_mm=0.0032`, `0` hand-tote penetrations).
+     - Stage 2 transitions continuously without resetting simulation state into
+       bilateral tactile handle engagement on the now-loaded `1.42 kg` tote
+       (free dynamic vial riding inside), lifts `100%` airborne
+       (`stage2_lift_peak_clearance_mm=159.4843`, `stage2_lift_end_clearance_mm=153.9857`,
+       `stage2_hold_airborne_ratio=1.0`, `stage2_hold_min_base_corner_clearance_mm=114.2649`),
+       shifts laterally airborne (`stage2_shift_airborne_ratio=1.0`,
+       `stage2_shift_end_lateral_x_mm=53.3696`, `stage2_shift_min_base_corner_clearance_mm=86.8604`),
+       lowers, and releases (`stage2_settle_both_hands_released=True`,
+       `stage2_settle_dwell_substeps=591`, `stage2_settle_end_lateral_x_mm=34.0895`,
+       `peak_stage2_hand_tote_force_n=106.6268`).
+     - Post-release state: **both** tote (`final_tote_upright_cosine=1.0`) and
+       interior vial (`final_vial_upright_cosine=1.0`, `final_vial_inside_cavity=True`,
+       `final_vial_tote_supported=True`, `final_vial_settling_speed_mps=0.0`) remain
+       upright inside the cavity with `0` hand-table penetrations and continuous
+       bipedal balance (`min_com_z_m=0.87772`, `max_pelvis_tilt_deg=13.7085`,
+       `end_pelvis_tilt_deg=8.4513`, `bilateral_support_ratio=1.0`,
+       `end_com_speed_mps=0.00913`).
+     - Both fail-closed checks (`fail_closed_truncated_stage1_grasp` and
+       `fail_closed_truncated_stage2_grasp`) fail closed cleanly (`passed=False`,
+       `nan_free=True`), passing `3/3` suite checks.
+3. **Track C -- Dynamic Unwelded 416-Muscle Bipedal Stepping (`tools/anthro/bipedal_step_qp.py`, `--mode unwelded_bipedal_step_suite`, schema `humanoid-robotics/bipedal-step-suite/1`):**
+   - Strictly under `pelvis_weld_stand=False`, `pelvis_weld_equality_present=False`,
+     `external_stabilizing_wrench_used=False`, `qpos_rewrite_used=False`, and
+     `-9.81 m/s^2` gravity on the `84.265 kg` uncovered LOD1 model driven solely
+     by `416` Hill muscles:
+     - `nominal_4step_walk`: `passed=True`, `4/4` verified alternating forward
+       steps along `-Y` (`swing_r1`: `0.0 N` min swing contact, `30` unloaded
+       steps, `23.263 mm` peak clearance, `151.1 mm` advance; `swing_l1`:
+       `0.0 N`, `20` steps, `10.674 mm`, `186.9 mm`; `swing_r2`: `0.0 N`, `26`
+       steps, `15.561 mm`, `171.7 mm`; `swing_l2`: `0.0 N`, `20` steps,
+       `10.308 mm`, `127.1 mm`), `pelvis_forward_progress_m=0.42674`,
+       `com_forward_progress_m=0.39992`, `min_com_z_m=0.92247`,
+       `max_pelvis_tilt_deg=11.3445`, `end_pelvis_tilt_deg=9.7528`,
+       `end_com_speed_mps=0.00261`, `end_r/l_foot_contact_n=461.401 / 349.465`,
+       `end_total_foot_sensor_n=385.023`.
+     - `disturbed_4step_lateral_nudge_7p5ns` (`+50 N X x 0.15 s = 7.5 N*s` at `7.8 s`):
+       `passed=True`, `4/4` steps, `pelvis_forward_progress_m=0.42625`,
+       `min_com_z_m=0.92247`, `max_pelvis_tilt_deg=10.8475`,
+       `end_pelvis_tilt_deg=9.5938`, `end_com_speed_mps=0.00688`.
+     - Both fail-closed checks (`fail_closed_tonic_baseline` and
+       `fail_closed_extreme_push` at `-340 N Y x 0.35 s = 119 N*s`) fail closed
+       cleanly (`passed=False`, `nan_free=True`), passing `4/4` suite checks.
+     - Remaining physical boundaries: bounded flat-ground `4`-step straight
+       approach walk (`~0.43 m` forward progression, slow quasi-static COM shift
+       cycle) -- does **not** claim continuous running, turning, stair/rough
+       terrain locomotion, or arbitrary push-recovery stepping.
+4. **MuJoCo Studio & Cross-CPU Determinism:**
+   - Adds one-click presets and play modes `unwelded_chained_workflow`
+     (`physics_unwelded_chained_workflow_qp`) and `unwelded_bipedal_step`
+     (`physics_unwelded_bipedal_step_qp`) with live chained-stage, support-leg,
+     swing-foot clearance (with live ImPlot trace), and pelvis-tilt telemetry
+     synchronized across pause, replay, and backward/mid-interval `SimHistory`
+     scrubbing (`<= 1e-12` `qpos` resume parity, `OBS_DIM=1515` invariant).
+   - Verified bit-for-bit identical canonical JSON SHA-256 hashes across
+     `OPENBLAS_CORETYPE` variants `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen`
+     (`OPENBLAS_NUM_THREADS=1`):
+     - Track A combined heavy + mid-transport nudge (`pp_combined_mass1p15_nudge_transport_pos_x_40n`): `70d683d8410f5c097b709b5951356cab3249d001fb50c394b1d47195ae637782`
+     - Track B continuous chained loaded-tote workflow (`run_unwelded_chained_workflow_harness`): `09f280568fa254e14fdde5624d52e4ebf26a8998350d5c0c5c459c83278d3f37`
+     - Track C dynamic 4-step bipedal walk (`run_bipedal_step_harness`): `032dace61b15c8bbe1e9770d8a894df4ba00fa7a58b955c5c12204a023e9164e`

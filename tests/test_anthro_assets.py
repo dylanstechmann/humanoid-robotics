@@ -295,6 +295,45 @@ class AnthroAssetsStdlibTests(unittest.TestCase):
         self.assertIn('"physical_operation_authorized": False', uw_text)
         self.assertIn('"manufacturing_release": False', uw_text)
 
+    def test_m19_bipedal_stepping_and_unwelded_gauntlet_hygiene_and_tokens(self) -> None:
+        bs_path = REPO_ROOT / "tools" / "anthro" / "bipedal_step_qp.py"
+        uw_path = REPO_ROOT / "tools" / "anthro" / "unwelded_manipulation_qp.py"
+        wb_path = REPO_ROOT / "tools" / "anthro" / "workbench_reach_qp.py"
+        host_re = re.compile(
+            "|".join(("/work" + "space/", "/ho" + "me/", "/Us" + "ers/", r"[A-Za-z]:\\"))
+        )
+        for path in (bs_path, uw_path, wb_path):
+            self.assertTrue(path.is_file(), str(path))
+            raw = path.read_bytes()
+            text = raw.decode("ascii")
+            self.assertIsNone(host_re.search(text), f"host path found in {path}")
+        bs_text = bs_path.read_text(encoding="ascii")
+        for tok in (
+            "BIPEDAL_STEP_SCHEMA",
+            "BIPEDAL_STEP_SUITE_SCHEMA",
+            "UnweldedBipedalStepController",
+            "run_bipedal_step_harness",
+            "run_bipedal_step_suite",
+            '"simulation_only": True',
+            '"physical_operation_authorized": False',
+            '"manufacturing_release": False',
+            '"pelvis_weld_equality_present"',
+            '"external_stabilizing_wrench_used"',
+        ):
+            self.assertIn(tok, bs_text)
+        uw_text = uw_path.read_text(encoding="ascii")
+        for tok in (
+            "UNWELDED_PERTURBATION_GAUNTLET_SCHEMA",
+            "UNWELDED_CHAINED_WORKFLOW_SCHEMA",
+            "UNWELDED_CHAINED_WORKFLOW_SUITE_SCHEMA",
+            "DEFAULT_UNWELDED_GAUNTLET_SPECS",
+            "UnweldedChainedWorkflowStepper",
+            "run_unwelded_perturbation_gauntlet",
+            "run_unwelded_chained_workflow_harness",
+            "run_unwelded_chained_workflow_suite",
+        ):
+            self.assertIn(tok, uw_text)
+
 
 @unittest.skipUnless(HAS_MUJOCO, "mujoco and numpy are required")
 class AnthroAssetsMuJoCoTests(unittest.TestCase):
@@ -2430,6 +2469,324 @@ class AnthroAssetsMuJoCoTests(unittest.TestCase):
             )
             uw_hashes.add(res.stdout.strip().splitlines()[-1])
         self.assertEqual(len(uw_hashes), 1)
+
+    def test_m19_track_a_unwelded_perturbation_gauntlet_and_cli(self) -> None:
+        from tools.anthro import (
+            bipedal_step_qp as bsq,
+            unwelded_manipulation_qp as uq,
+            workbench_reach_qp as wqp,
+        )
+
+        # Verify default 16-trial gauntlet inventory (13 in-envelope + 3 fail-closed).
+        self.assertEqual(len(uq.DEFAULT_UNWELDED_GAUNTLET_SPECS), 16)
+        in_specs = [s for s in uq.DEFAULT_UNWELDED_GAUNTLET_SPECS if s["expected_pass"]]
+        fc_specs = [s for s in uq.DEFAULT_UNWELDED_GAUNTLET_SPECS if not s["expected_pass"]]
+        self.assertEqual(len(in_specs), 13)
+        self.assertEqual(len(fc_specs), 3)
+
+        # Fail-closed input validation.
+        with self.assertRaises(ValueError):
+            uq.run_unwelded_pick_place_harness(vial_mass_scale=-0.5)
+        with self.assertRaises(ValueError):
+            uq.run_unwelded_pick_place_harness(vial_friction_scale=0.0)
+        with self.assertRaises(ValueError):
+            uq.run_unwelded_pick_place_harness(vial_xy_offset_m=(0.25, 0.0))
+        with self.assertRaises(ValueError):
+            uq.run_unwelded_pick_place_harness(push_force_n=(float("nan"), 0.0, 0.0))
+        with self.assertRaises(ValueError):
+            uq.run_unwelded_pick_place_harness(push_duration_s=-0.1)
+
+        # Run representative subset covering XY, low friction, mid-lift & mid-transport
+        # nudges, combined object+nudge (both pp and v2t), and all 3 fail-closed checks.
+        subset_names = {
+            "pp_xy_pos8_0mm",
+            "pp_friction_0p90x",
+            "pp_nudge_mid_lift_pos_x_40n",
+            "pp_combined_mass1p15_nudge_transport_pos_x_40n",
+            "v2t_combined_mass1p15_nudge_transport_pos_x_40n",
+            "fail_closed_extreme_push_112ns",
+            "fail_closed_ice_friction_0p08x",
+            "fail_closed_truncated_grasp",
+        }
+        subset_specs = [
+            s for s in uq.DEFAULT_UNWELDED_GAUNTLET_SPECS if s["name"] in subset_names
+        ]
+        gauntlet = uq.run_unwelded_perturbation_gauntlet(trial_specs=subset_specs)
+        self.assertTrue(gauntlet["passed"], gauntlet.get("failure_reasons"))
+        self.assertEqual(gauntlet["schema"], uq.UNWELDED_PERTURBATION_GAUNTLET_SCHEMA)
+        self.assertTrue(gauntlet["simulation_only"])
+        self.assertFalse(gauntlet["physical_operation_authorized"])
+        self.assertFalse(gauntlet["manufacturing_release"])
+        self.assertEqual(int(gauntlet["counts"]["in_envelope_passed"]), 5)
+        self.assertEqual(int(gauntlet["counts"]["in_envelope_total"]), 5)
+        self.assertEqual(int(gauntlet["counts"]["out_of_envelope_failed_closed"]), 3)
+        self.assertEqual(int(gauntlet["counts"]["out_of_envelope_total"]), 3)
+        json.dumps(gauntlet, allow_nan=False)
+
+        for trial in gauntlet["trials"]:
+            rep = trial["report"]
+            self.assertTrue(trial["check_passed"], trial["name"])
+            self.assertFalse(rep["scene"]["pelvis_weld_stand"])
+            self.assertFalse(rep["scene"]["pelvis_weld_equality_present"])
+            self.assertFalse(rep["scene"]["external_stabilizing_wrench_used"])
+            self.assertTrue(rep["controller"]["zero_moving_object_oracle"])
+            self.assertTrue(rep["nan_free"])
+            if trial["expected_pass"]:
+                self.assertTrue(rep["passed"], rep.get("failure_reasons"))
+                self.assertTrue(rep["balance"]["passed"])
+                self.assertEqual(
+                    int(rep["summary"]["total_hand_table_penetration_substeps"]), 0
+                )
+            else:
+                self.assertFalse(rep["passed"])
+                self.assertTrue(rep["failure_reasons"])
+
+        # Cross-CPU bit-for-bit JSON SHA-256 determinism on combined heavy + nudge trial.
+        hashes: set[str] = set()
+        for cpu in ("PRESCOTT", "Zen"):
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(REPO_ROOT)
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["OPENBLAS_CORETYPE"] = cpu
+            code = (
+                "import hashlib, json; "
+                "from tools.anthro import unwelded_manipulation_qp as uq; "
+                "spec = next(s for s in uq.DEFAULT_UNWELDED_GAUNTLET_SPECS "
+                "if s['name'] == 'pp_combined_mass1p15_nudge_transport_pos_x_40n'); "
+                "r = uq.run_unwelded_pick_place_harness(**spec['kwargs']); "
+                "s = json.dumps(r, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False); "
+                "print(hashlib.sha256(s.encode()).hexdigest())"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", code],
+                env=env,
+                cwd=str(REPO_ROOT),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            hashes.add(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(len(hashes), 1)
+
+        # CLI routing for all 5 Milestone 19 additive modes + zero regression on --mode both.
+        with (
+            mock.patch.object(
+                uq, "run_unwelded_perturbation_gauntlet", return_value={"schema": "m19_g_ok"}
+            ) as g_spy,
+            mock.patch.object(
+                uq, "run_unwelded_chained_workflow_harness", return_value={"schema": "m19_c_ok"}
+            ) as c_spy,
+            mock.patch.object(
+                uq, "run_unwelded_chained_workflow_suite", return_value={"schema": "m19_cs_ok"}
+            ) as cs_spy,
+            mock.patch.object(
+                bsq, "run_bipedal_step_harness", return_value={"schema": "m19_bs_ok"}
+            ) as bs_spy,
+            mock.patch.object(
+                bsq, "run_bipedal_step_suite", return_value={"schema": "m19_bss_ok"}
+            ) as bss_spy,
+            mock.patch.object(
+                wqp, "run_workbench_reach_benchmark", return_value={"reach": True}
+            ) as reach_spy,
+            mock.patch.object(
+                wqp, "run_workbench_manipulation_harness", return_value={"harness": True}
+            ) as harness_spy,
+        ):
+            for mode_arg, exp_schema in (
+                ("unwelded_gauntlet", "m19_g_ok"),
+                ("unwelded_chained", "m19_c_ok"),
+                ("unwelded_chained_suite", "m19_cs_ok"),
+                ("unwelded_bipedal_step", "m19_bs_ok"),
+                ("unwelded_bipedal_step_suite", "m19_bss_ok"),
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    self.assertEqual(wqp.main(["--mode", mode_arg]), 0)
+                self.assertEqual(json.loads(buf.getvalue())["schema"], exp_schema)
+            self.assertEqual(g_spy.call_count, 1)
+            self.assertEqual(c_spy.call_count, 1)
+            self.assertEqual(cs_spy.call_count, 1)
+            self.assertEqual(bs_spy.call_count, 1)
+            self.assertEqual(bss_spy.call_count, 1)
+
+            buf_b = io.StringIO()
+            with redirect_stdout(buf_b):
+                self.assertEqual(wqp.main(["--mode", "both"]), 0)
+            self.assertEqual(reach_spy.call_count, 1)
+            self.assertEqual(harness_spy.call_count, 1)
+            self.assertEqual(
+                set(json.loads(buf_b.getvalue())),
+                {"reach_benchmark", "manipulation_harness"},
+            )
+
+    def test_m19_track_b_chained_loaded_tote_workflow_suite_and_determinism(self) -> None:
+        from tools.anthro import unwelded_manipulation_qp as uq
+
+        suite = uq.run_unwelded_chained_workflow_suite()
+        self.assertTrue(suite["passed"], suite.get("failure_reasons"))
+        self.assertEqual(suite["schema"], uq.UNWELDED_CHAINED_WORKFLOW_SUITE_SCHEMA)
+        self.assertTrue(suite["simulation_only"])
+        self.assertFalse(suite["physical_operation_authorized"])
+        self.assertFalse(suite["manufacturing_release"])
+        self.assertEqual(
+            suite["checks"],
+            {
+                "nominal_chained_loaded_tote_shift": True,
+                "fail_closed_truncated_stage1_grasp": True,
+                "fail_closed_truncated_stage2_grasp": True,
+            },
+        )
+        json.dumps(suite, allow_nan=False)
+
+        nom = suite["trials"]["nominal_chained_loaded_tote_shift"]
+        self.assertTrue(nom["passed"], nom.get("failure_reasons"))
+        self.assertFalse(nom["scene"]["pelvis_weld_stand"])
+        self.assertFalse(nom["scene"]["pelvis_weld_equality_present"])
+        self.assertFalse(nom["scene"]["external_stabilizing_wrench_used"])
+        self.assertFalse(nom["scene"]["attachment_or_object_qpos_rewrite_used"])
+        self.assertTrue(nom["scene"]["zero_moving_object_oracle"])
+        self.assertTrue(nom["scene"]["zero_simulation_reset_between_stages"])
+        self.assertGreaterEqual(float(nom["scene"]["loaded_tote_total_mass_kg"]), 1.40)
+
+        sm = nom["summary"]
+        self.assertTrue(sm["stage1_grasp_acquired"])
+        self.assertTrue(sm["stage1_place_inside_cavity"])
+        self.assertGreaterEqual(float(sm["stage1_place_vial_upright_cosine"]), 0.95)
+        self.assertEqual(int(sm["stage1_hand_tote_penetration_substeps"]), 0)
+        self.assertTrue(sm["stage2_bilateral_grasp_acquired"])
+        self.assertGreater(float(sm["stage2_lift_end_clearance_mm"]), 100.0)
+        self.assertEqual(float(sm["stage2_hold_airborne_ratio"]), 1.0)
+        self.assertGreater(float(sm["stage2_hold_min_base_corner_clearance_mm"]), 0.0)
+        self.assertEqual(float(sm["stage2_shift_airborne_ratio"]), 1.0)
+        self.assertGreater(float(sm["stage2_shift_min_base_corner_clearance_mm"]), 0.0)
+        self.assertTrue(sm["stage2_settle_both_hands_released"])
+        self.assertGreaterEqual(float(sm["final_tote_upright_cosine"]), 0.98)
+        self.assertGreaterEqual(float(sm["final_vial_upright_cosine"]), 0.95)
+        self.assertTrue(sm["final_vial_inside_cavity"])
+        self.assertTrue(sm["final_vial_tote_supported"])
+        self.assertEqual(int(sm["total_hand_table_penetration_substeps"]), 0)
+        self.assertTrue(nom["balance"]["passed"])
+        self.assertGreaterEqual(float(nom["balance"]["bilateral_support_ratio"]), 0.85)
+
+        for fc_key in (
+            "fail_closed_truncated_stage1_grasp",
+            "fail_closed_truncated_stage2_grasp",
+        ):
+            fc = suite["trials"][fc_key]
+            self.assertFalse(fc["passed"])
+            self.assertTrue(fc["failure_reasons"])
+            self.assertTrue(fc["nan_free"])
+
+        # Cross-CPU bit-for-bit JSON SHA-256 determinism for continuous chained rollout.
+        ch_hashes: set[str] = set()
+        for cpu in ("PRESCOTT", "Haswell"):
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(REPO_ROOT)
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["OPENBLAS_CORETYPE"] = cpu
+            code = (
+                "import hashlib, json; "
+                "from tools.anthro import unwelded_manipulation_qp as uq; "
+                "r = uq.run_unwelded_chained_workflow_harness(); "
+                "s = json.dumps(r, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False); "
+                "print(hashlib.sha256(s.encode()).hexdigest())"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", code],
+                env=env,
+                cwd=str(REPO_ROOT),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            ch_hashes.add(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(len(ch_hashes), 1)
+
+    def test_m19_track_c_dynamic_bipedal_stepping_suite_and_determinism(self) -> None:
+        from tools.anthro import bipedal_step_qp as bsq
+
+        # Fail-closed input validation.
+        with self.assertRaises(ValueError):
+            bsq.run_bipedal_step_harness(mode="invalid_mode")
+        with self.assertRaises(ValueError):
+            bsq.run_bipedal_step_harness(num_steps=0)
+        with self.assertRaises(ValueError):
+            bsq.run_bipedal_step_harness(stride_scale=-0.1)
+        with self.assertRaises(ValueError):
+            bsq.run_bipedal_step_harness(push_force_n=(float("nan"), 0.0, 0.0))
+
+        suite = bsq.run_bipedal_step_suite()
+        self.assertTrue(suite["passed"], suite.get("failure_reasons"))
+        self.assertEqual(suite["schema"], bsq.BIPEDAL_STEP_SUITE_SCHEMA)
+        self.assertTrue(suite["simulation_only"])
+        self.assertFalse(suite["physical_operation_authorized"])
+        self.assertFalse(suite["manufacturing_release"])
+        self.assertEqual(
+            suite["checks"],
+            {
+                "nominal_4step_walk": True,
+                "disturbed_4step_lateral_nudge_7p5ns": True,
+                "fail_closed_tonic_baseline": True,
+                "fail_closed_extreme_push": True,
+            },
+        )
+        json.dumps(suite, allow_nan=False)
+
+        for ok_key in ("nominal_4step_walk", "disturbed_4step_lateral_nudge_7p5ns"):
+            rep = suite["trials"][ok_key]
+            self.assertTrue(rep["passed"], rep.get("failure_reasons"))
+            self.assertFalse(rep["scene"]["pelvis_weld_stand"])
+            self.assertFalse(rep["scene"]["pelvis_weld_equality_present"])
+            self.assertFalse(rep["scene"]["external_stabilizing_wrench_used"])
+            self.assertFalse(rep["scene"]["qpos_rewrite_used"])
+            self.assertAlmostEqual(float(rep["scene"]["gravity_mps2"]), 9.81, places=2)
+            sm = rep["summary"]
+            self.assertTrue(sm["alternating_steps_verified"])
+            self.assertEqual(int(sm["completed_steps"]), 4)
+            self.assertGreaterEqual(float(sm["pelvis_forward_progress_m"]), 0.30)
+            self.assertGreaterEqual(float(sm["com_forward_progress_m"]), 0.25)
+            self.assertGreaterEqual(float(sm["min_com_z_m"]), 0.78)
+            self.assertLessEqual(float(sm["max_pelvis_tilt_deg"]), 18.0)
+            self.assertLessEqual(float(sm["end_com_speed_mps"]), 0.25)
+            self.assertGreaterEqual(float(sm["end_r_foot_contact_n"]), 20.0)
+            self.assertGreaterEqual(float(sm["end_l_foot_contact_n"]), 20.0)
+            self.assertEqual(len(rep["steps"]), 4)
+            for st_rec in rep["steps"]:
+                self.assertTrue(st_rec["step_passed"])
+                self.assertLess(float(st_rec["min_swing_contact_n"]), 5.0)
+                self.assertGreaterEqual(float(st_rec["peak_swing_clearance_mm"]), 5.0)
+                self.assertGreater(float(st_rec["foot_forward_advance_m"]), 0.05)
+
+        for fc_key in ("fail_closed_tonic_baseline", "fail_closed_extreme_push"):
+            fc = suite["trials"][fc_key]
+            self.assertFalse(fc["passed"])
+            self.assertTrue(fc["failure_reasons"])
+            self.assertTrue(fc["nan_free"])
+
+        # Cross-CPU bit-for-bit JSON SHA-256 determinism for dynamic 4-step walk.
+        st_hashes: set[str] = set()
+        for cpu in ("PRESCOTT", "Zen"):
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(REPO_ROOT)
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["OPENBLAS_CORETYPE"] = cpu
+            code = (
+                "import hashlib, json; "
+                "from tools.anthro import bipedal_step_qp as bsq; "
+                "r = bsq.run_bipedal_step_harness(); "
+                "s = json.dumps(r, indent=2, sort_keys=True, ensure_ascii=True, allow_nan=False); "
+                "print(hashlib.sha256(s.encode()).hexdigest())"
+            )
+            res = subprocess.run(
+                [sys.executable, "-c", code],
+                env=env,
+                cwd=str(REPO_ROOT),
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            st_hashes.add(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(len(st_hashes), 1)
 
 
 if __name__ == "__main__":

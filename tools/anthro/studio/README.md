@@ -128,3 +128,32 @@ policy observation shape unchanged:
 telemetry (`pelvis_tilt_deg`, `balance_upright`, `balance_bilateral_support`,
 plus live `Pelvis Tilt (deg)` ImPlot trace), synchronized across pause, replay,
 and backward/forward or mid-interval `SimHistory` scrub and resume.
+
+## Milestone 19 Presets, Play Modes & Chained / Stepping Telemetry
+
+Two one-click Milestone 19 presets and play modes extend the studio workspace
+strictly under floating-base `pelvis_weld_stand=False` physics while keeping all
+ten M14-M18 presets, fourteen earlier play modes, and `OBS_DIM=1515` invariant:
+
+- `unwelded_chained_workflow` -> `physics_unwelded_chained_workflow_qp`: single
+  unbroken unwelded two-stage workflow (`UnweldedChainedWorkflowStepper`) that
+  inserts the dynamic `0.22 kg` `calibration_vial` into the `calibration_tote`
+  (mounted at `tote_pos=(-0.025, -0.480, 0.800)`) and smoothly transitions into
+  bilateral tactile handle lifting and lateral shifting of the now-loaded
+  `1.42 kg` tote without resetting simulation state.
+- `unwelded_bipedal_step` -> `physics_unwelded_bipedal_step_qp`: unwelded
+  floating-base `416`-muscle dynamic bipedal stepping and quiet-standing recovery
+  (`UnweldedBipedalStepController`) with zero pelvis weld and zero external
+  stabilizing wrenches.
+
+`PlaybackStateSnapshot` exposes live chained-workflow fields (`chained_stage`,
+`chained_phase`, `chained_vial_inside_cavity`, `chained_vial_upright_cos`,
+`chained_tote_upright_cos`, `chained_tote_airborne`, `chained_tote_lift_mm`,
+`chained_tote_shift_mm`) and dynamic bipedal stepping fields (`step_phase`,
+`step_index`, `step_completed_steps`, `step_support_leg`, `step_swing_leg`,
+`step_r_foot_clearance_mm`, `step_l_foot_clearance_mm`,
+`step_swing_foot_clearance_mm`, `step_forward_progress_m`,
+`step_com_forward_progress_m`), plus a live `Swing Foot Clearance (mm)` ImPlot
+trace in `physics_unwelded_bipedal_step_qp` mode, synchronized across pause,
+replay (`ReplayPickPlaceEvent`), and backward/forward or mid-interval
+`SimHistory` scrubbing and resume (`<= 1e-12` `qpos` parity).

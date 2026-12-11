@@ -61,6 +61,8 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_pick_place_qp",
     "physics_unwelded_vial_to_tote_qp",
     "physics_unwelded_bimanual_tote_qp",
+    "physics_unwelded_chained_workflow_qp",
+    "physics_unwelded_bipedal_step_qp",
 )
 
 WORKBENCH_PRESETS: tuple[str, ...] = (
@@ -74,6 +76,8 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_pick_place",
     "unwelded_vial_to_tote",
     "unwelded_bimanual_tote",
+    "unwelded_chained_workflow",
+    "unwelded_bipedal_step",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -184,6 +188,29 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "pelvis_weld_stand": False,
         "dynamic_props": True,
         "play_mode": "physics_unwelded_bimanual_tote_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_chained_workflow": {
+        "label": "Unwelded Chained Workflow",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": True,
+        "tote_pos": (-0.025, -0.480, 0.800),
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "play_mode": "physics_unwelded_chained_workflow_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_bipedal_step": {
+        "label": "Unwelded Bipedal Stepping",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "play_mode": "physics_unwelded_bipedal_step_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
@@ -392,6 +419,24 @@ class PlaybackStateSnapshot(messages.Snapshot):
     bimanual_right_tip_load_n: float | None = None
     bimanual_left_tip_load_n: float | None = None
     bimanual_both_seated: bool = False
+    chained_stage: int = 0
+    chained_phase: str = ""
+    chained_vial_inside_cavity: bool = False
+    chained_vial_upright_cos: float | None = None
+    chained_tote_upright_cos: float | None = None
+    chained_tote_airborne: bool = False
+    chained_tote_lift_mm: float | None = None
+    chained_tote_shift_mm: float | None = None
+    step_phase: str = ""
+    step_index: int = 0
+    step_completed_steps: int = 0
+    step_support_leg: str = ""
+    step_swing_leg: str = ""
+    step_r_foot_clearance_mm: float | None = None
+    step_l_foot_clearance_mm: float | None = None
+    step_swing_foot_clearance_mm: float | None = None
+    step_forward_progress_m: float | None = None
+    step_com_forward_progress_m: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)

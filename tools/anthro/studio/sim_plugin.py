@@ -52,6 +52,9 @@ _BALANCE_GEN: int = 0
 _UNWELDED_MOD: Any = None
 _UNWELDED_MTIME: float = 0.0
 _UNWELDED_GEN: int = 0
+_STEP_MOD: Any = None
+_STEP_MTIME: float = 0.0
+_STEP_GEN: int = 0
 
 ANTHRO_NQ = 129
 ANTHRO_NV = 128
@@ -199,13 +202,44 @@ def _get_fresh_unwelded() -> tuple[Any, int]:
         cur_mtime = path.stat().st_mtime
     except OSError:
         return _UNWELDED_MOD, _UNWELDED_GEN
-    if cur_mtime != _UNWELDED_MTIME or not hasattr(
-        _UNWELDED_MOD, "UnweldedPickPlaceStepper"
+    if (
+        cur_mtime != _UNWELDED_MTIME
+        or not hasattr(_UNWELDED_MOD, "UnweldedPickPlaceStepper")
+        or not hasattr(_UNWELDED_MOD, "UnweldedChainedWorkflowStepper")
     ):
         _UNWELDED_MOD = importlib.reload(_UNWELDED_MOD)
         _UNWELDED_MTIME = cur_mtime
         _UNWELDED_GEN += 1
     return _UNWELDED_MOD, _UNWELDED_GEN
+
+
+def _get_fresh_step() -> tuple[Any, int]:
+    global _STEP_MOD, _STEP_MTIME, _STEP_GEN
+    _get_fresh_qp()
+    _get_fresh_balance()
+    if _STEP_MOD is None:
+        from tools.anthro import bipedal_step_qp as mod
+
+        _STEP_MOD = mod
+        _STEP_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _STEP_MTIME = path.stat().st_mtime
+        except OSError:
+            _STEP_MTIME = 0.0
+        return _STEP_MOD, _STEP_GEN
+    path = Path(_STEP_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _STEP_MOD, _STEP_GEN
+    if cur_mtime != _STEP_MTIME or not hasattr(
+        _STEP_MOD, "UnweldedBipedalStepController"
+    ):
+        _STEP_MOD = importlib.reload(_STEP_MOD)
+        _STEP_MTIME = cur_mtime
+        _STEP_GEN += 1
+    return _STEP_MOD, _STEP_GEN
 
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
@@ -299,6 +333,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     include_tote: bool = True
     include_workbench: bool = False
     include_prop: bool = False
+    tote_pos: tuple[float, float, float] | None = None
     pelvis_weld_stand: bool = False
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
@@ -386,6 +421,31 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _bal_controller: Any = None
     _bal_mod_gen: int = -1
     _bal_start_time: float | None = None
+    _ch_stepper: Any = None
+    _ch_start_time: float | None = None
+    _ch_stage: int = 0
+    _ch_phase: str = ""
+    _ch_vial_inside_cavity: bool = False
+    _ch_vial_upright_cos: float | None = None
+    _ch_tote_upright_cos: float | None = None
+    _ch_tote_airborne: bool = False
+    _ch_tote_lift_mm: float | None = None
+    _ch_tote_shift_mm: float | None = None
+    _ch_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
+    _st_controller: Any = None
+    _st_mod_gen: int = -1
+    _st_start_time: float | None = None
+    _st_phase: str = ""
+    _st_step_index: int = 0
+    _st_completed_steps: int = 0
+    _st_support_leg: str = ""
+    _st_swing_leg: str = ""
+    _st_r_clr_mm: float | None = None
+    _st_l_clr_mm: float | None = None
+    _st_sw_clr_mm: float | None = None
+    _st_fwd_prog_m: float | None = None
+    _st_com_fwd_prog_m: float | None = None
+    _st_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
     _active_preset: str = ""
 
     @staticmethod
@@ -425,12 +485,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
 
     @staticmethod
+    def _is_chained_mode(mode: str) -> bool:
+        return mode == "physics_unwelded_chained_workflow_qp"
+
+    @staticmethod
+    def _is_bipedal_step_mode(mode: str) -> bool:
+        return mode == "physics_unwelded_bipedal_step_qp"
+
+    @staticmethod
     def _is_balance_mode(mode: str) -> bool:
         return mode in (
             "physics_stand_balance_qp",
             "physics_unwelded_pick_place_qp",
             "physics_unwelded_vial_to_tote_qp",
             "physics_unwelded_bimanual_tote_qp",
+            "physics_unwelded_chained_workflow_qp",
+            "physics_unwelded_bipedal_step_qp",
         )
 
     @staticmethod
@@ -448,10 +518,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_pick_place_qp",
             "physics_unwelded_vial_to_tote_qp",
             "physics_unwelded_bimanual_tote_qp",
+            "physics_unwelded_chained_workflow_qp",
+            "physics_unwelded_bipedal_step_qp",
         )
+
+    @staticmethod
+    def _normalize_tote_pos(val: Any) -> tuple[float, float, float] | None:
+        if val is None:
+            return None
+        return (float(val[0]), float(val[1]), float(val[2]))
 
     def _resolve_active_preset(self) -> str:
         specs = getattr(user_messages, "WORKBENCH_PRESET_SPECS", {})
+        cur_tote_pos = self._normalize_tote_pos(self.tote_pos)
         if self._active_preset in specs:
             spec = specs[self._active_preset]
             if (
@@ -460,6 +539,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 and bool(spec["include_prop"]) == bool(self.include_prop)
                 and bool(spec["pelvis_weld_stand"]) == bool(self.pelvis_weld_stand)
                 and bool(spec["dynamic_props"]) == bool(self.dynamic_props)
+                and self._normalize_tote_pos(spec.get("tote_pos")) == cur_tote_pos
                 and str(spec["play_mode"]) == str(self.play_mode)
             ):
                 return self._active_preset
@@ -473,6 +553,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 and bool(spec["include_prop"]) == bool(self.include_prop)
                 and bool(spec["pelvis_weld_stand"]) == bool(self.pelvis_weld_stand)
                 and bool(spec["dynamic_props"]) == bool(self.dynamic_props)
+                and self._normalize_tote_pos(spec.get("tote_pos")) == cur_tote_pos
                 and str(spec["play_mode"]) == str(self.play_mode)
             ):
                 return str(name)
@@ -556,6 +637,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             iris_pigment=self.iris_pigment,
             include_workbench=self.include_workbench,
             include_tote=self.include_tote,
+            tote_pos=self.tote_pos,
             include_prop=self.include_prop,
             dynamic_props=self.dynamic_props,
             pelvis_weld_stand=self.pelvis_weld_stand,
@@ -605,6 +687,34 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._bal_controller = None
         self._bal_start_time = None
 
+    def _reset_chained_state(self) -> None:
+        self._ch_stepper = None
+        self._ch_start_time = None
+        self._ch_stage = 0
+        self._ch_phase = ""
+        self._ch_vial_inside_cavity = False
+        self._ch_vial_upright_cos = None
+        self._ch_tote_upright_cos = None
+        self._ch_tote_airborne = False
+        self._ch_tote_lift_mm = None
+        self._ch_tote_shift_mm = None
+        self._ch_ctrl_history = None
+
+    def _reset_step_state(self) -> None:
+        self._st_controller = None
+        self._st_start_time = None
+        self._st_phase = ""
+        self._st_step_index = 0
+        self._st_completed_steps = 0
+        self._st_support_leg = ""
+        self._st_swing_leg = ""
+        self._st_r_clr_mm = None
+        self._st_l_clr_mm = None
+        self._st_sw_clr_mm = None
+        self._st_fwd_prog_m = None
+        self._st_com_fwd_prog_m = None
+        self._st_ctrl_history = None
+
     def _reset_qp_state(self) -> None:
         self._qp_q_stand = None
         self._qp_q_via = None
@@ -624,6 +734,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._reset_pp_contact_state()
         self._reset_bimanual_state()
         self._reset_balance_state()
+        self._reset_chained_state()
+        self._reset_step_state()
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -1497,6 +1609,236 @@ class AnthroSimPlugin(plugin.SimPlugin):
         ctrl, _ = controller.compute_ctrl(model, data)
         return ctrl
 
+    def _ensure_chained_workflow_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        uw_mod, uw_gen = _get_fresh_unwelded()
+        composer = _get_fresh_composer()
+        if self._qp_mod_gen != qp_gen or self._uw_mod_gen != uw_gen:
+            self._qp_topology = None
+            self._ch_stepper = None
+            self._qp_mod_gen = qp_gen
+            self._uw_mod_gen = uw_gen
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._ch_start_time is not None
+            and float(data.time) < float(self._ch_start_time) - 1e-9
+        ):
+            self._reset_chained_state()
+        if self._ch_stepper is None:
+            tabletop_z = (
+                composer.WORKBENCH_SURFACE_Z if self.include_workbench else None
+            )
+            self._ch_stepper = uw_mod.UnweldedChainedWorkflowStepper(
+                model,
+                self._qp_topology,
+                data,
+                tabletop_z=tabletop_z,
+            )
+            self._ch_start_time = float(data.time)
+            self._ch_stepper.reset_state(start_time=self._ch_start_time)
+            self._ch_ctrl_history = []
+            self._qp_resync_controller = True
+        if self._qp_resync_controller:
+            self._resync_chained_from_history_or_data(model, data)
+            self._qp_resync_controller = False
+        return uw_mod, self._ch_stepper
+
+    def _resync_chained_from_history_or_data(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._ch_stepper is None:
+            return
+        sim_t = float(data.time)
+        dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
+        if self._ch_ctrl_history:
+            self._ch_ctrl_history = [
+                entry for entry in self._ch_ctrl_history if entry[0] <= sim_t + 1e-9
+            ]
+        if self._ch_ctrl_history:
+            grid_t, ctrl_h, _state_before, state_after = self._ch_ctrl_history[-1]
+            if sim_t <= grid_t + 1e-9:
+                self._ch_stepper.restore_state(state_after)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t < grid_t + dt_ctrl - 1e-9:
+                self._ch_stepper.restore_state(state_after)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t <= grid_t + dt_ctrl + 1e-9:
+                self._ch_stepper.restore_state(state_after)
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                return
+        t0 = 0.0 if self._ch_start_time is None else float(self._ch_start_time)
+        elapsed = max(0.0, sim_t - t0)
+        ctrl_step = (
+            0
+            if elapsed <= 1e-9 or dt_ctrl <= 0.0
+            else max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        )
+        self._ch_stepper.resync_from_data(model, data, global_ctrl_step=ctrl_step)
+
+    def _update_chained_telemetry(self, info: dict[str, Any]) -> None:
+        self._ch_stage = int(info.get("stage", 0))
+        self._ch_phase = str(info.get("full_phase_name", "") or "")
+        self._ch_vial_inside_cavity = bool(info.get("vial_inside_cavity", False))
+        v_up = info.get("vial_upright_cos")
+        t_up = info.get("tote_upright_cos")
+        t_lift = info.get("tote_lift_mm")
+        t_shift = info.get("tote_shift_x_mm")
+        self._ch_vial_upright_cos = None if v_up is None else float(v_up)
+        self._ch_tote_upright_cos = None if t_up is None else float(t_up)
+        self._ch_tote_airborne = bool(info.get("tote_airborne", False))
+        self._ch_tote_lift_mm = None if t_lift is None else float(t_lift)
+        self._ch_tote_shift_mm = None if t_shift is None else float(t_shift)
+
+    def _compute_chained_workflow_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        _uw_mod, stepper = self._ensure_chained_workflow_qp(model, data)
+        t0 = 0.0 if self._ch_start_time is None else float(self._ch_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        grid_t = t0 + float(ctrl_step) * dt_ctrl
+        state_before = stepper.capture_state()
+        ctrl, info = stepper.step_at(model, data, ctrl_step, dt_ctrl)
+        state_after = stepper.capture_state()
+        if self._ch_ctrl_history is None:
+            self._ch_ctrl_history = []
+        self._ch_ctrl_history = [
+            entry for entry in self._ch_ctrl_history if entry[0] < grid_t - 1e-9
+        ]
+        self._ch_ctrl_history.append(
+            (float(grid_t), ctrl.copy(), state_before, state_after)
+        )
+        if len(self._ch_ctrl_history) > 3500:
+            del self._ch_ctrl_history[: len(self._ch_ctrl_history) - 3500]
+        self._update_chained_telemetry(info)
+        return ctrl
+
+    def _ensure_bipedal_step_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        step_mod, step_gen = _get_fresh_step()
+        if self._qp_mod_gen != qp_gen or self._st_mod_gen != step_gen:
+            self._qp_topology = None
+            self._st_controller = None
+            self._qp_mod_gen = qp_gen
+            self._st_mod_gen = step_gen
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._st_start_time is not None
+            and float(data.time) < float(self._st_start_time) - 1e-9
+        ):
+            self._reset_step_state()
+        if self._st_controller is None:
+            self._st_controller = step_mod.UnweldedBipedalStepController(
+                model,
+                self._qp_topology,
+                data_ref=data,
+            )
+            self._st_start_time = float(data.time)
+            self._st_controller.reset(tonic=self.tonic_level, data=data)
+            self._st_ctrl_history = []
+            self._qp_resync_controller = True
+        if self._qp_resync_controller:
+            self._resync_step_from_history_or_data(model, data)
+            self._qp_resync_controller = False
+        return step_mod, self._st_controller
+
+    def _resync_step_from_history_or_data(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._st_controller is None:
+            return
+        sim_t = float(data.time)
+        dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
+        if self._st_ctrl_history:
+            self._st_ctrl_history = [
+                entry for entry in self._st_ctrl_history if entry[0] <= sim_t + 1e-9
+            ]
+        if self._st_ctrl_history:
+            grid_t, ctrl_h, _state_before, state_after = self._st_ctrl_history[-1]
+            if sim_t <= grid_t + 1e-9:
+                self._st_controller.restore_state(state_after)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t < grid_t + dt_ctrl - 1e-9:
+                self._st_controller.restore_state(state_after)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t <= grid_t + dt_ctrl + 1e-9:
+                self._st_controller.restore_state(state_after)
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                return
+        t0 = 0.0 if self._st_start_time is None else float(self._st_start_time)
+        elapsed = max(0.0, sim_t - t0)
+        ctrl_step = (
+            0
+            if elapsed <= 1e-9 or dt_ctrl <= 0.0
+            else max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        )
+        self._st_controller.resync_from_data(model, data, global_ctrl_step=ctrl_step)
+
+    def _update_step_telemetry(self, info: dict[str, Any]) -> None:
+        self._st_phase = str(info.get("step_phase", "") or "")
+        self._st_step_index = int(info.get("step_index", 0))
+        self._st_completed_steps = int(info.get("completed_steps", 0))
+        self._st_support_leg = str(info.get("support_leg", "") or "")
+        self._st_swing_leg = str(info.get("swing_leg", "") or "")
+        r_clr = info.get("r_foot_clearance_mm")
+        l_clr = info.get("l_foot_clearance_mm")
+        sw_clr = info.get("swing_foot_clearance_mm")
+        fwd = info.get("forward_progress_m")
+        cfwd = info.get("com_forward_progress_m")
+        self._st_r_clr_mm = None if r_clr is None else float(r_clr)
+        self._st_l_clr_mm = None if l_clr is None else float(l_clr)
+        self._st_sw_clr_mm = None if sw_clr is None else float(sw_clr)
+        self._st_fwd_prog_m = None if fwd is None else float(fwd)
+        self._st_com_fwd_prog_m = None if cfwd is None else float(cfwd)
+
+    def _compute_bipedal_step_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        _step_mod, controller = self._ensure_bipedal_step_qp(model, data)
+        t0 = 0.0 if self._st_start_time is None else float(self._st_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        grid_t = t0 + float(ctrl_step) * dt_ctrl
+        state_before = controller.capture_state()
+        ctrl, info = controller.step_at(model, data, ctrl_step, dt_ctrl)
+        state_after = controller.capture_state()
+        if self._st_ctrl_history is None:
+            self._st_ctrl_history = []
+        self._st_ctrl_history = [
+            entry for entry in self._st_ctrl_history if entry[0] < grid_t - 1e-9
+        ]
+        self._st_ctrl_history.append(
+            (float(grid_t), ctrl.copy(), state_before, state_after)
+        )
+        if len(self._st_ctrl_history) > 2000:
+            del self._st_ctrl_history[: len(self._st_ctrl_history) - 2000]
+        self._update_step_telemetry(info)
+        return ctrl
+
     def _sync_scrubbed_telemetry(
         self,
         model: mujoco.MjModel,
@@ -1570,6 +1912,70 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._update_bimanual_telemetry(
                 bm_mod, model, data, phase_name, target_wrists
             )
+        elif self._is_chained_mode(self.play_mode):
+            if self._ch_stepper is None:
+                return
+            t0 = 0.0 if self._ch_start_time is None else float(self._ch_start_time)
+            sim_t = float(data.time)
+            if sim_t < t0 - 1e-9:
+                self._reset_chained_state()
+                return
+            restored_hist = False
+            if restore_state and self._ch_ctrl_history:
+                matching = [
+                    entry for entry in self._ch_ctrl_history if entry[0] <= sim_t + 1e-9
+                ]
+                if matching:
+                    grid_t, _, state_before, state_after = matching[-1]
+                    use_state = state_before if sim_t <= grid_t + 1e-9 else state_after
+                    self._ch_stepper.restore_state(use_state)
+                    restored_hist = True
+            if not restored_hist and restore_state:
+                dt_ctrl = float(model.opt.timestep) * max(
+                    1, int(self.policy_frame_skip)
+                )
+                elapsed = max(0.0, sim_t - t0)
+                ctrl_step = (
+                    0
+                    if elapsed <= 1e-9 or dt_ctrl <= 0.0
+                    else max(0, int(math.ceil(elapsed / dt_ctrl - 1e-9)) - 1)
+                )
+                self._ch_stepper.resync_from_data(
+                    model, data, global_ctrl_step=ctrl_step
+                )
+            self._update_chained_telemetry(self._ch_stepper.last_workflow_info)
+        elif self._is_bipedal_step_mode(self.play_mode):
+            if self._st_controller is None:
+                return
+            t0 = 0.0 if self._st_start_time is None else float(self._st_start_time)
+            sim_t = float(data.time)
+            if sim_t < t0 - 1e-9:
+                self._reset_step_state()
+                return
+            restored_hist = False
+            if restore_state and self._st_ctrl_history:
+                matching = [
+                    entry for entry in self._st_ctrl_history if entry[0] <= sim_t + 1e-9
+                ]
+                if matching:
+                    grid_t, _, state_before, state_after = matching[-1]
+                    use_state = state_before if sim_t <= grid_t + 1e-9 else state_after
+                    self._st_controller.restore_state(use_state)
+                    restored_hist = True
+            if not restored_hist and restore_state:
+                dt_ctrl = float(model.opt.timestep) * max(
+                    1, int(self.policy_frame_skip)
+                )
+                elapsed = max(0.0, sim_t - t0)
+                ctrl_step = (
+                    0
+                    if elapsed <= 1e-9 or dt_ctrl <= 0.0
+                    else max(0, int(math.ceil(elapsed / dt_ctrl - 1e-9)) - 1)
+                )
+                self._st_controller.resync_from_data(
+                    model, data, global_ctrl_step=ctrl_step
+                )
+            self._update_step_telemetry(self._st_controller.last_step_info)
         elif (
             self.play_mode == "physics_workbench_qp"
             and self._qp_target_pos is not None
@@ -1743,6 +2149,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
         is_pp = self._is_pick_place_mode(self.play_mode)
         is_bm = self._is_bimanual_mode(self.play_mode)
+        is_ch = self._is_chained_mode(self.play_mode)
+        is_st = self._is_bipedal_step_mode(self.play_mode)
         pelvis_up = float(data.body("pelvis").xmat.reshape(3, 3)[2, 1])
         pelvis_tilt_deg = (
             math.degrees(math.acos(min(1.0, max(-1.0, pelvis_up))))
@@ -1898,6 +2306,64 @@ class AnthroSimPlugin(plugin.SimPlugin):
             bimanual_right_tip_load_n=bm_rtip,
             bimanual_left_tip_load_n=bm_ltip,
             bimanual_both_seated=(bool(self._bm_both_seated) if is_bm else False),
+            chained_stage=(int(self._ch_stage) if is_ch else 0),
+            chained_phase=(self._ch_phase if is_ch else ""),
+            chained_vial_inside_cavity=(
+                bool(self._ch_vial_inside_cavity) if is_ch else False
+            ),
+            chained_vial_upright_cos=(
+                round(float(self._ch_vial_upright_cos), 4)
+                if is_ch and self._ch_vial_upright_cos is not None
+                else None
+            ),
+            chained_tote_upright_cos=(
+                round(float(self._ch_tote_upright_cos), 4)
+                if is_ch and self._ch_tote_upright_cos is not None
+                else None
+            ),
+            chained_tote_airborne=(
+                bool(self._ch_tote_airborne) if is_ch else False
+            ),
+            chained_tote_lift_mm=(
+                round(float(self._ch_tote_lift_mm), 2)
+                if is_ch and self._ch_tote_lift_mm is not None
+                else None
+            ),
+            chained_tote_shift_mm=(
+                round(float(self._ch_tote_shift_mm), 2)
+                if is_ch and self._ch_tote_shift_mm is not None
+                else None
+            ),
+            step_phase=(self._st_phase if is_st else ""),
+            step_index=(int(self._st_step_index) if is_st else 0),
+            step_completed_steps=(int(self._st_completed_steps) if is_st else 0),
+            step_support_leg=(self._st_support_leg if is_st else ""),
+            step_swing_leg=(self._st_swing_leg if is_st else ""),
+            step_r_foot_clearance_mm=(
+                round(float(self._st_r_clr_mm), 2)
+                if is_st and self._st_r_clr_mm is not None
+                else None
+            ),
+            step_l_foot_clearance_mm=(
+                round(float(self._st_l_clr_mm), 2)
+                if is_st and self._st_l_clr_mm is not None
+                else None
+            ),
+            step_swing_foot_clearance_mm=(
+                round(float(self._st_sw_clr_mm), 2)
+                if is_st and self._st_sw_clr_mm is not None
+                else None
+            ),
+            step_forward_progress_m=(
+                round(float(self._st_fwd_prog_m), 4)
+                if is_st and self._st_fwd_prog_m is not None
+                else None
+            ),
+            step_com_forward_progress_m=(
+                round(float(self._st_com_fwd_prog_m), 4)
+                if is_st and self._st_com_fwd_prog_m is not None
+                else None
+            ),
         )
 
     def _publish_snapshot(
@@ -1962,6 +2428,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._bm_mod_gen = -1
             self._bal_mod_gen = -1
             self._uw_mod_gen = -1
+            self._st_mod_gen = -1
             self._reset_qp_state()
             self.handle.reload()
 
@@ -2091,6 +2558,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.include_tote = new_tote
             self.include_workbench = new_wb
             self.include_prop = new_prop
+            self.tote_pos = None
             self.pelvis_weld_stand = new_weld
             self.dynamic_props = new_dyn
             self.hair_pigment = new_hair
@@ -2235,6 +2703,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_wb = bool(spec["include_workbench"])
         new_tote = bool(spec["include_tote"])
         new_prop = bool(spec["include_prop"])
+        new_tote_pos = self._normalize_tote_pos(spec.get("tote_pos"))
         new_weld = bool(spec["pelvis_weld_stand"])
         new_dyn = bool(spec["dynamic_props"])
         new_mode = str(spec["play_mode"])
@@ -2245,12 +2714,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
             new_wb != self.include_workbench
             or new_tote != self.include_tote
             or new_prop != self.include_prop
+            or new_tote_pos != self._normalize_tote_pos(self.tote_pos)
             or new_weld != self.pelvis_weld_stand
             or new_dyn != self.dynamic_props
         )
         self.include_workbench = new_wb
         self.include_tote = new_tote
         self.include_prop = new_prop
+        self.tote_pos = new_tote_pos
         self.pelvis_weld_stand = new_weld
         self.dynamic_props = new_dyn
         self.play_mode = new_mode
@@ -2303,6 +2774,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_vial_to_tote"
         elif self.play_mode == "physics_unwelded_bimanual_tote_qp":
             target_preset = "unwelded_bimanual_tote"
+        elif self.play_mode == "physics_unwelded_chained_workflow_qp":
+            target_preset = "unwelded_chained_workflow"
+        elif self.play_mode == "physics_unwelded_bipedal_step_qp":
+            target_preset = "unwelded_bipedal_step"
         else:
             target_preset = "pick_place_tabletop"
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
@@ -2397,6 +2872,20 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ):
                 self._resync_pick_place_from_history_or_data(event.model, event.data)
                 self._qp_resync_controller = False
+            elif (
+                self._is_chained_mode(self.play_mode)
+                and self._qp_resync_controller
+                and self._ch_stepper is not None
+            ):
+                self._resync_chained_from_history_or_data(event.model, event.data)
+                self._qp_resync_controller = False
+            elif (
+                self._is_bipedal_step_mode(self.play_mode)
+                and self._qp_resync_controller
+                and self._st_controller is not None
+            ):
+                self._resync_step_from_history_or_data(event.model, event.data)
+                self._qp_resync_controller = False
             need_ctrl = (
                 self._last_policy_ctrl is None
                 or self._last_policy_ctrl_time is None
@@ -2420,6 +2909,16 @@ class AnthroSimPlugin(plugin.SimPlugin):
                         event.model, event.data, dt_ctrl
                     )
                     grid_t0 = self._bm_start_time
+                elif self._is_chained_mode(self.play_mode):
+                    ctrl = self._compute_chained_workflow_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                    grid_t0 = self._ch_start_time
+                elif self._is_bipedal_step_mode(self.play_mode):
+                    ctrl = self._compute_bipedal_step_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                    grid_t0 = self._st_start_time
                 elif self._is_balance_mode(self.play_mode):
                     ctrl = self._compute_balance_qp_ctrl(event.model, event.data)
                     grid_t0 = self._bal_start_time
