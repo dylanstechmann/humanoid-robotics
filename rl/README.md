@@ -31,7 +31,9 @@ via `uv run --no-project`:
 | `rl/reference_gait.py` | Pure stdlib | Deterministic normative motion curves (`stand_neutral`, `idle_breathing`, `walk`, `work_reach`) and hand postures (`open`, `power_grasp`, `pinch`, `point`) respecting all joint limits and all 51 equality couplings. |
 | `rl/anthro_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | `AnthroEnv(gymnasium.Env)` on `robots/anthro-01/model/anthro01_physics.xml` supporting `stand_balance`, `track_reference_gait` with configurable joint-group imitation MSE weights (`imitation_group_weights`), `gravity_g` (Earth/Mars/Moon), non-biological `covering` (`none`, `printed_polymer`, `printed_metal`, `elastomer_rubber`; `bioprinted_skin` deferred), optional `pelvis_weld_stand=True`, and optional `render_mode="rgb_array"`. |
 | `rl/batch_rollout.py` | PEP 723 (`mujoco==4.1.0`, `numpy`) | Multi-threaded float64 CPU policy evaluation via `mujoco.batch.Batch` (`evaluate_policy_batch`) and open-loop stateless rollouts via `mujoco.rollout.rollout` (`run_stateless_rollout`), with `--pelvis-weld-stand`, `--terminate-on-collapse`, `--gravity-g`, and `--covering` options. |
-| `rl/distill_qp_policy.py` | PEP 723 (`mujoco==4.1.0`, `numpy`; optional `torch`) | Multi-process DAgger behavioral distillation from M17-M20 QP teachers (`stand_balance` and `bipedal_step`) into framework-free `humanoid-robotics/anthro-policy/1` JSON policies (`F0`-weighted MSE, multi-covering/push domain randomization, `obs_std >= 1e-3`, PyTorch CUDA or pure-NumPy backend). |
+| `rl/distill_qp_policy.py` | PEP 723 (`mujoco==4.1.0`, `numpy`; optional `torch`) | Multi-process DAgger behavioral distillation from M17-M20 QP teachers (`stand_balance` and `bipedal_step`) into framework-free `humanoid-robotics/anthro-policy/1` JSON policies (`F0`-weighted MSE, 12-cell Earth/Mars/Moon x non-biological covering evaluation checkpointing, push domain randomization, `obs_std >= 1e-3`, PyTorch CUDA or pure-NumPy backend). |
+| `rl/sports_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | Floating-base `AnthroSportsEnv(gymnasium.Env)` for Milestone 21 `soccer_goalie` and `tennis_rally` with live `SafetyHarnessRig` telemetry (`SPORTS_OBS_DIM=1531`, schema `humanoid-robotics/anthro-sports-policy/1`, keeping canonical `OBS_DIM=1515` untouched). |
+| `rl/distill_sports_policy.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`; optional `torch`) | Multi-process `F0`-weighted beta-annealed DAgger distillation from M21 floating-base QP sports teachers (`UnweldedSoccerGoalieController`, `UnweldedTennisRallyController`) into `humanoid-robotics/anthro-sports-policy/1` JSON policies with float64 evaluators and stdlib-vs-NumPy parity verification. |
 | `rl/mjwarp_vec_env.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `torch`, `numpy`) | Zero-copy GPU vectorized environment (`AnthroMJWarpVecEnv`) matching `OBS_DIM=1515` (`1.788e-7` max `t=0` diff vs CPU `AnthroEnv`) with CUDA-graph capture, auto-reset, horizontal torso pushes, `gravity_g`, and non-biological `covering` support. |
 | `rl/train_mjwarp_ppo.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `torch`, `numpy`) | Zero-copy GPU PPO trainer on `AnthroMJWarpVecEnv` supporting `--init-from-policy` warm-start, `--anchor-coef` behavioral anchor, `--target-kl` early stopping, critic warmup, wall-clock guard, and direct JSON + parity-fixture export. |
 | `rl/parity_mjwarp.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `numpy`) | Stage-by-stage Level 1 (`mj_forward` vs `mjw.forward`) and Level 2 (`mj_step` vs `mjw.step`) float64-vs-float32 physics parity harness with overflow checks and normalized bounds. |
@@ -220,8 +222,61 @@ Independent float64 CPU evaluation (`rl/batch_rollout.py --n-envs 4 --steps 1000
   survival, `4/4` collapsing before `7.2 s`). Neither walking candidate met the
   zero-collapse promotion bar, so neither was checked into
   `robots/anthro-01/policies/`; history/recurrent actors and multi-gravity PPO
-  curricula remain Milestone 21 follow-up work (see
+  curricula remain follow-up work (see
   [`docs/rl-task-suite-roadmap.md`](../docs/rl-task-suite-roadmap.md)).
+
+## Milestone 21 Colab GPU Sports & Multi-Gravity RL Campaigns
+
+Agent-run Colab GPU campaigns (**NVIDIA A100-SXM4-40GB** and **NVIDIA L4**,
+`12` CPUs, `mujoco==4.1.0`, `3.92` CU total spend from `2,458.11` to `2,454.19`
+CU, `0` active sessions verified; distinct from owner-reviewed work) trained
+and independently verified two new zero-QP floating-base 416-muscle policies on
+local float64 CPU:
+
+1. **Promoted Multi-Gravity Standing Policy (`robots/anthro-01/policies/trained_stand_balance_multigrav_colab.json`):**
+   `1515 -> 192 -> 192 -> 416` tanh MLP (`2.23 MB`, pure ASCII, schema
+   `humanoid-robotics/anthro-policy/1`, `"quality": "trained_stand_balance_multigrav_colab"`,
+   paired parity fixture `trained_stand_balance_multigrav_colab_parity_fixture.json`),
+   distilled via 12-round multi-gravity/covering DAgger with 12-cell
+   checkpointing (`102,070` best-round samples, `738.3 s` on A100).
+   Independently verified locally on float64 CPU (`rl/batch_rollout.py`):
+   - **12/12 PASS across Earth (`1.000 g`), Mars (`0.378 g`), and Moon
+     (`0.165 g`) x 4 non-biological coverings (`none`, `printed_polymer`,
+     `printed_metal`, `elastomer_rubber`):** `0` collapses across `4` parallel
+     envs per cell (`48/48` episodes), `1000/1000` (`10.00 s`) on Earth, Mars,
+     and Moon `none`, `min_com_z >= 0.9279 m`, `r/l_foot_duty_cycle >= 0.9995`,
+     `all_finite = true` -- inferring gravity strictly from canonical
+     `OBS_DIM = 1515` proprioception and foot touch sensors with zero gravity
+     flag added.
+   - **6/6 PASS on directional `55-60 N` Earth torso pushes** (`+60X`, `-60X`,
+     `+55Y`, `-55Y`, `+39/+39`, `-39/-39`; `max_tilt = 8.44-9.82 deg`,
+     `min_pelvis_z = 0.9439 m`).
+   - **Inference parity:** `stdlib_vs_fixture = 5.00e-8`,
+     `stdlib_vs_numpy = 8.145e-6 < 1e-5`. `smoke_untrained.json` remains
+     untouched and stays first in Studio policy discovery.
+2. **Promoted Neural Soccer Goalie Policy (`robots/anthro-01/policies/sports/trained_soccer_goalie_colab.json`):**
+   `1531 -> 256 -> 256 -> 416` tanh MLP (`3.09 MB`, pure ASCII, schema
+   `humanoid-robotics/anthro-sports-policy/1`, paired parity fixture
+   `trained_soccer_goalie_colab_parity_fixture.json`), distilled via 10-round
+   `F0`-weighted sports DAgger (`73,534` samples, `486.2 s` on A100).
+   Independently verified locally on float64 CPU
+   (`evaluate_neural_soccer_goalie(..., num_random_shots=5)`):
+   - **10/10 PASS (`5/5` canonical `8-11 m/s` center/left/right/low/high saves
+     + `5/5` unseen randomized saves):** `end_pelvis_tilt_deg = 3.63-6.42 deg`,
+     `min_pelvis_z_m >= 0.9398 m`, `tether_peak_tension_n = 0.0 N`,
+     `non_rubber_floor_contacts = 0` across every shot, zero runtime QP.
+   - **Inference parity:** `stdlib_vs_numpy = 3.129e-6 < 1e-5`.
+3. **Honest Non-Promoted Candidates:**
+   - **M21-C3 (`bipedal_step` push, Colab L4, 14 rounds, `154,684` samples,
+     `gait_period_s = 7.2`):** Reached `6.89 s` mean survival (`44.29 deg`
+     tilt, `-0.612 m` drift, float32 parity `1.014e-5`), still collapsing
+     before full `7.2 s` forward walking -> NOT promoted. Confirms feedforward
+     1515-dim DAgger alone requires recurrent/history state or online PPO for
+     zero-collapse forward walking.
+   - **Neural `tennis_rally`:** Evaluator telemetry key fixed and smoke-tested
+     locally in `rl/distill_sports_policy.py`; full Colab neural tennis rally
+     distillation deferred to follow-up (deterministic QP teacher passes 7/7
+     including 3-ball zero-reset rallies).
 
 ### Offscreen rendering in `AnthroEnv`
 

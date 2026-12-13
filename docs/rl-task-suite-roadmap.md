@@ -32,7 +32,26 @@ for future Colab GPU training campaigns and eventual showcase playback inside
 
 ---
 
-## Milestone 21: Physical-First Sports Pilots & Safety Harness Rig
+## Milestone 21: Physical-First Sports Pilots & Safety Harness Rig -- Completed (Simulation Only)
+
+> **Status (2026-12-13, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` (`6/6`
+> `SafetyHarnessRig`, `8/8` floating-base `soccer_goalie` QP, `7/7`
+> floating-base `tennis_rally` QP including a `3`-ball zero-reset `11.6 s`
+> rally, `17` MuJoCo Studio presets with `<= 1e-12` `SimHistory` scrub/resume
+> parity, `24` CI test modules, and 4-CPU `OPENBLAS_CORETYPE` SHA-256
+> determinism). Colab GPU RL campaigns (`3.92 CU` total spend, `0` active
+> sessions) produced two promoted zero-QP neural policies verified locally on
+> float64 CPU: `robots/anthro-01/policies/trained_stand_balance_multigrav_colab.json`
+> (`12/12` Earth/Mars/Moon x `4` coverings + `6/6` `55-60 N` pushes + `10.0 s`
+> survival on all 3 gravities, `8.15e-6` parity) and
+> `robots/anthro-01/policies/sports/trained_soccer_goalie_colab.json` (`10/10`
+> saves = `5/5` canonical + `5/5` unseen randomized shots, `0.0 N` tether, `0`
+> non-rubber floor contacts, `3.13e-6` parity). Honest boundaries: `14`-round
+> feedforward `bipedal_step` DAgger reached `6.89 s` survival but still
+> collapsed before `7.2 s` (NOT promoted); neural `tennis_rally` distillation
+> remains follow-up work; all safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
 
 **Goal:** Build the highest-priority physical-experimentation candidates first
 (`soccer_goalie` and `tennis_rally`) around a shared, reusable

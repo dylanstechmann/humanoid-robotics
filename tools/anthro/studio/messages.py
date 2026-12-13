@@ -66,6 +66,8 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_yaw_turn_qp",
     "physics_unwelded_loco_manip_qp",
     "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_soccer_goalie_qp",
+    "physics_unwelded_tennis_rally_qp",
 )
 
 WORKBENCH_PRESETS: tuple[str, ...] = (
@@ -84,6 +86,8 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_yaw_turn",
     "unwelded_walk_and_pick",
     "unwelded_lunar_step",
+    "unwelded_soccer_goalie",
+    "unwelded_tennis_rally",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -256,6 +260,34 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "physical_covering": "elastomer_rubber",
         "gravity_g": 0.165,
         "play_mode": "physics_unwelded_lunar_step_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_soccer_goalie": {
+        "label": "Unwelded Soccer Goalie",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "sports_scene": "soccer_goalie",
+        "play_mode": "physics_unwelded_soccer_goalie_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_tennis_rally": {
+        "label": "Unwelded Tennis Rally",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "sports_scene": "tennis_rally",
+        "play_mode": "physics_unwelded_tennis_rally_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
@@ -499,6 +531,15 @@ class PlaybackStateSnapshot(messages.Snapshot):
     loco_manip_phase: str = ""
     loco_manip_grasp_retained: bool = False
     loco_manip_goal_xy_err_mm: float | None = None
+    sports_scene: str = ""
+    sports_phase: str = ""
+    sports_tether_tension_n: float = 0.0
+    sports_court_shear_n: float = 0.0
+    sports_non_rubber_contacts: int = 0
+    sports_racket_clearance_mm: float | None = None
+    sports_racket_released: bool = False
+    sports_ball_contacted: bool = False
+    sports_shot_outcome: str = ""
 
 
 @dataclasses.dataclass(frozen=True)

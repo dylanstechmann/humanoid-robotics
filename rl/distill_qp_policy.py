@@ -380,6 +380,8 @@ def _evaluate_student_closed_loop(
     seed: int,
     gait_period_s: float,
     push_force_n: float = 0.0,
+    gravities: tuple[float, ...] = (1.0,),
+    coverings: tuple[str, ...] = ("none",),
 ) -> dict[str, Any]:
     """Closed-loop float64 MuJoCo CPU evaluation of distilled neural policy."""
     compiled = compile_policy_numpy(policy_dict)
@@ -395,11 +397,10 @@ def _evaluate_student_closed_loop(
         for j in rig_manifest["joints"]
         if j["type"] != "free" and int(j["qposadr"]) not in driven_adrs
     ]
-    model = mujoco.MjModel.from_xml_path(str(physics_xml))
-    data = mujoco.MjData(model)
-    pelvis_id = int(model.body("pelvis").id)
-    torso_id = int(model.body("torso").id)
-    dt_ctrl = float(model.opt.timestep) * frame_skip
+    combos = [(float(g), str(c)) for g in gravities for c in coverings]
+    model_cache: dict[tuple[float, str], tuple[Any, Any]] = {}
+    base_model = mujoco.MjModel.from_xml_path(str(physics_xml))
+    dt_ctrl = float(base_model.opt.timestep) * frame_skip
 
     lengths: list[int] = []
     max_tilts: list[float] = []
@@ -408,6 +409,18 @@ def _evaluate_student_closed_loop(
     all_finite = True
 
     for ep in range(eval_episodes):
+        g_ep, cov_ep = combos[ep % len(combos)]
+        key = (g_ep, cov_ep)
+        if key not in model_cache:
+            m_ep = mujoco.MjModel.from_xml_path(str(physics_xml))
+            if cov_ep != "none" or abs(g_ep - 1.0) > 1e-6:
+                ecs.apply_non_bio_covering_and_gravity(
+                    m_ep, covering=cov_ep, gravity_g=g_ep
+                )
+            model_cache[key] = (m_ep, mujoco.MjData(m_ep))
+        model, data = model_cache[key]
+        pelvis_id = int(model.body("pelvis").id)
+        torso_id = int(model.body("torso").id)
         rng = np.random.default_rng(seed + 10000 + ep)
         _init_episode_state(
             model, data, rig_manifest, standing_qpos, indep_adrs, rng, 0.005
@@ -897,6 +910,8 @@ def run_dagger_distillation(
             seed=seed + r_idx * 17,
             gait_period_s=gait_period_s,
             push_force_n=0.0,
+            gravities=gravities,
+            coverings=coverings,
         )
         score = (
             float(eval_rep["mean_survival_steps"]),

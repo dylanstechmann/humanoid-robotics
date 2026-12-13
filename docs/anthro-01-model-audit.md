@@ -735,3 +735,96 @@ canonical `robots/anthro-01/model/*` (`261` files, `3,100,132` bytes),
      - M20 Track A 6-step `-25 deg` yaw turn (`turn_right_25deg_6step`): `3b0e467bbe0f809bfd1e602faaae07fb28ce319477b8300a1b27ff564e35cb48`
      - M20 Track B zero-reset walk-to-workbench tabletop (`run_unwelded_loco_manip_harness(task='tabletop')`): `4c4a737f1986a57d4f202d7ef3f7351eb9f5c3a14ad984822be61a76e50a08e8`
      - M20 Track E lunar `0.165 g` `elastomer_rubber` 4-step walk (`run_env_covering_step_trial`): `e481fcbac70512b0f09b59c1a37bdfc2b1eae0b0dab772b9de9308e12b14d623`
+
+## 12. Milestone 21 Physical-First Sports Pilots, Safety Harness Rig & Colab GPU RL (Simulation Only)
+
+In this personal hobby and learning repository, agent-run MuJoCo `4.1.0`
+(`Apache-2.0`) simulations (built on `MyoHub/myo_sim` `0.2.5`, `Apache-2.0`,
+and distinct from owner-reviewed checks) implement the Milestone 21 sports
+safety pilot across five tracks while preserving canonical assets
+(`robots/anthro-01/model/*`), `robots/anthro-01/coverings.json`,
+`robots/anthro-01/policies/smoke_untrained.json`, `OBS_DIM=1515`,
+`ACTION_DIM=416`, `simulation_only: true`,
+`physical_operation_authorized: false`, `manufacturing_release: false`,
+`protective_functions_qualified: false`, and `BG-001..BG-015` `UNRESOLVED`:
+
+1. **Track A -- Reusable `SafetyHarnessRig` (`tools/anthro/safety_harness_rig.py`, `6/6` PASS):**
+   - `quiet_stand_zero_tether_load`: `0.0 N` tether tension, `0` non-rubber
+     floor contacts, upright standing preserved.
+   - `extreme_push_tether_arrest`: `-340 N` torso push arrested at
+     `min_pelvis_z = 0.782 m >= 0.60 m`.
+   - `tonic_collapse_tether_arrest`: `0.05` limp activation arrested at
+     `min_pelvis_z = 0.703 m >= 0.60 m`.
+   - `racket_anchor_integrity_and_clearance`: `0.30 kg` palm + `radius_r`
+     forearm-cuff anchor (`priority=3` stringbed elasticity,
+     `solref=[-28000.0, -8.0]`), `0` racket floor scrapes, `racket_released=False`.
+   - `fail_closed_tether_disabled_collapse` & `fail_closed_unanchored_racket_release`:
+     both fail closed cleanly; `bioprinted_skin` explicitly raises `ValueError`.
+2. **Track B -- Floating-Base 416-Muscle Soccer Goalie (`tools/anthro/soccer_goalie_qp.py`, `8/8` PASS):**
+   - `pelvis_weld_stand=False`, regulation `0.43 kg` (`r = 0.11 m`) ball
+     (`solref=[-7000.0, -24.0]`), `2.4 m x 1.8 m` goal at `y = +0.55 m`,
+     arm-only 3x3 guard poses preserving canonical trunk gains, high-shot-only
+     (`z_int >= 1.25 m`) `0.015 m` COM brace:
+     - `save_center_mid_9mps`: `saved=True`, `pel_z=0.94076 m`, `end_tilt=5.24 deg`, `tether=0.0 N`, `estop=None`.
+     - `save_left_mid_10mps`: `saved=True`, `pel_z=0.94065 m`, `end_tilt=4.10 deg`, `tether=0.0 N`, `estop=None`.
+     - `save_right_mid_10mps`: `saved=True`, `pel_z=0.94056 m`, `end_tilt=4.75 deg`, `tether=0.0 N`, `estop=None`.
+     - `save_low_shot_8mps`: `saved=True`, `pel_z=0.94076 m`, `end_tilt=4.99 deg`, `tether=0.0 N`, `estop=None`.
+     - `save_high_center_11mps`: `saved=True`, `pel_z=0.93981 m`, `end_tilt=4.88 deg`, `tether=0.0 N`, `estop=None`.
+     - `extreme_dive_tether_arrest`: `pel_z=0.69893 m >= 0.60 m`, `tether=2526.19 N`, `non_rubber=0`.
+     - `fail_closed_tonic_limp_goalie` & `fail_closed_wide_top_corner_14mps`: both PASS.
+3. **Track C -- Floating-Base 416-Muscle Tennis Rally (`tools/anthro/tennis_rally_qp.py`, `7/7` PASS):**
+   - `dt = 0.001 s` (`frame_skip = 10`), ITF-calibrated `0.058 kg` (`r = 0.0335 m`)
+     ball (`solref=[-10000.0, -19.0]`), anchored `0.30 kg` racket, `0.914 m`
+     net at `y = -4.0 m`, opponent court box `x in [-2.5, +2.5], y in [-9.0, -4.5]`:
+     - `ball_bounce_restitution_calibrated`: `rebound_height_m = 1.4516 m` from
+       `2.54 m` (`e = 0.7522`).
+     - `forehand_straight_return`: `53.63 N`, `net_z = 2.290 m`, `hit_net=False`,
+       `land = [+1.843, -6.391]`, `tilt = 1.46 deg`, `tether = 0.0 N`,
+       `clr = 600.9 mm`, `scrapes = 0`.
+     - `forehand_crosscourt_return`: `56.32 N`, `net_z = 2.655 m`, `hit_net=False`,
+       `land = [+1.349, -7.168]`, `tilt = 4.41 deg`, `tether = 0.0 N`,
+       `clr = 600.9 mm`, `scrapes = 0`.
+     - `backhand_return`: `40.59 N`, `net_z = 1.380 m`, `hit_net=False`,
+       `land = [-1.446, -4.745]`, `tilt = 5.29 deg`, `tether = 0.0 N`,
+       `clr = 650.1 mm`, `scrapes = 0`.
+     - `three_ball_consecutive_rally` (`11.6 s` continuous zero-reset rollout):
+       `3/3` clean returns (`[-1.446, -4.745]`, `[+1.942, -6.572]`,
+       `[+1.761, -7.091]`, all `hit_net=False`), `pel_z = 0.94016 m`,
+       `tilt = 4.06 deg`, `tether = 0.0 N`, `clr = 575.2 mm`, `scrapes = 0`.
+     - `fail_closed_tonic_misses_and_arrests` (`pel_z = 0.65802 m`,
+       `tether = 2063.4 N`) & `fail_closed_unanchored_racket`
+       (`racket_released = True`, `scrapes = 884`): both PASS.
+4. **Track D -- Colab GPU Sports & Multi-Gravity RL (`rl/sports_env.py`, `rl/distill_sports_policy.py`):**
+   - Executed on Google Colab **NVIDIA A100-SXM4-40GB** and **NVIDIA L4**
+     (`12` CPUs, `mujoco==4.1.0`, `3.92 CU` total spend from `2,458.11` to
+     `2,454.19` CU, `0` active sessions verified post-run):
+     - **Promoted Multi-Gravity Standing Policy (`robots/anthro-01/policies/trained_stand_balance_multigrav_colab.json`):**
+       `1515 -> 192 -> 192 -> 416` (`2.23 MB`, `102,070` samples,
+       `stdlib_vs_fixture = 5.00e-8`, `stdlib_vs_numpy = 8.145e-6`). Independently
+       verified locally on float64 CPU: **12/12 PASS** across Earth (`1.000 g`),
+       Mars (`0.378 g`), and Moon (`0.165 g`) x 4 non-biological coverings (`4`
+       parallel envs/cell = `48/48` episodes, `0` collapses, `1000/1000`
+       `10.0 s` on Earth/Mars/Moon `none`, `min_com_z >= 0.9279 m`,
+       `r/l_duty >= 0.9995`) + **6/6** directional `55-60 N` Earth pushes
+       (`max_tilt = 8.44-9.82 deg`).
+     - **Promoted Neural Soccer Goalie (`robots/anthro-01/policies/sports/trained_soccer_goalie_colab.json`):**
+       `1531 -> 256 -> 256 -> 416` (`3.09 MB`, `73,534` samples,
+       `stdlib_vs_numpy = 3.129e-6`). Independently verified locally on float64
+       CPU: **10/10 PASS** (`5/5` canonical `8-11 m/s` saves + `5/5` unseen
+       randomized saves, `end_tilt = 3.63-6.42 deg`, `min_pelvis_z >= 0.9398 m`,
+       `tether = 0.0 N`, `0` non-rubber floor contacts across all 10 shots).
+     - **Honest Non-Promoted Candidates:** `14`-round `bipedal_step` DAgger
+       (`154,684` samples, `6.89 s` mean survival, `44.29 deg` tilt, `-0.612 m`
+       drift) still collapsed before `7.2 s` and was NOT promoted; full Colab
+       neural `tennis_rally` distillation remains follow-up work.
+5. **Track E -- MuJoCo Studio (`17` Presets), CI (`24` Modules), & 4-CPU `OPENBLAS_CORETYPE` Determinism:**
+   - Adds `unwelded_soccer_goalie` and `unwelded_tennis_rally` Studio presets
+     with live sports/safety-rig telemetry, exact `t = 0` harness parity, and
+     `<= 1e-12` `SimHistory` scrub/resume parity; registers
+     `tests/test_anthro_m21.py` in `.github/workflows/ci.yml` (`24` unit test
+     modules).
+   - Verified bit-for-bit identical canonical JSON SHA-256 hashes across
+     `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen` (`OPENBLAS_NUM_THREADS=1`):
+     - Track A tether arrest (`track_a_tether_arrest`): `84601a877a2c7cbbdea2bfe07075fd9212c747bfbaf9740d527dddae0a9777b3`
+     - Track B soccer goalie left save (`track_b_soccer_left`): `8a71799382696e87d4a535f60b77283c7847bcdb64b1e2d1895cd9c51d87c494`
+     - Track C tennis backhand return (`track_c_tennis_backhand`): `7fccc909cbadc311532decc1913455c5b3d118afe39c9acfdf45dc9e19810039`

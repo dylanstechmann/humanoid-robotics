@@ -61,6 +61,15 @@ _LOCO_GEN: int = 0
 _ENV_COV_MOD: Any = None
 _ENV_COV_MTIME: float = 0.0
 _ENV_COV_GEN: int = 0
+_SAFETY_MOD: Any = None
+_SAFETY_MTIME: float = 0.0
+_SAFETY_GEN: int = 0
+_SOCCER_MOD: Any = None
+_SOCCER_MTIME: float = 0.0
+_SOCCER_GEN: int = 0
+_TENNIS_MOD: Any = None
+_TENNIS_MTIME: float = 0.0
+_TENNIS_GEN: int = 0
 
 ANTHRO_NQ = 129
 ANTHRO_NV = 128
@@ -303,6 +312,90 @@ def _get_fresh_env_covering() -> tuple[Any, int]:
         _ENV_COV_GEN += 1
     return _ENV_COV_MOD, _ENV_COV_GEN
 
+
+def _get_fresh_safety_rig() -> tuple[Any, int]:
+    global _SAFETY_MOD, _SAFETY_MTIME, _SAFETY_GEN
+    _get_fresh_qp()
+    _get_fresh_balance()
+    _get_fresh_env_covering()
+    if _SAFETY_MOD is None:
+        from tools.anthro import safety_harness_rig as mod
+
+        _SAFETY_MOD = mod
+        _SAFETY_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _SAFETY_MTIME = path.stat().st_mtime
+        except OSError:
+            _SAFETY_MTIME = 0.0
+        return _SAFETY_MOD, _SAFETY_GEN
+    path = Path(_SAFETY_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _SAFETY_MOD, _SAFETY_GEN
+    if cur_mtime != _SAFETY_MTIME or not hasattr(_SAFETY_MOD, "SafetyRigMonitor"):
+        _SAFETY_MOD = importlib.reload(_SAFETY_MOD)
+        _SAFETY_MTIME = cur_mtime
+        _SAFETY_GEN += 1
+    return _SAFETY_MOD, _SAFETY_GEN
+
+
+def _get_fresh_soccer() -> tuple[Any, int]:
+    global _SOCCER_MOD, _SOCCER_MTIME, _SOCCER_GEN
+    _get_fresh_safety_rig()
+    if _SOCCER_MOD is None:
+        from tools.anthro import soccer_goalie_qp as mod
+
+        _SOCCER_MOD = mod
+        _SOCCER_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _SOCCER_MTIME = path.stat().st_mtime
+        except OSError:
+            _SOCCER_MTIME = 0.0
+        return _SOCCER_MOD, _SOCCER_GEN
+    path = Path(_SOCCER_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _SOCCER_MOD, _SOCCER_GEN
+    if cur_mtime != _SOCCER_MTIME or not hasattr(
+        _SOCCER_MOD, "UnweldedSoccerGoalieController"
+    ):
+        _SOCCER_MOD = importlib.reload(_SOCCER_MOD)
+        _SOCCER_MTIME = cur_mtime
+        _SOCCER_GEN += 1
+    return _SOCCER_MOD, _SOCCER_GEN
+
+
+def _get_fresh_tennis() -> tuple[Any, int]:
+    global _TENNIS_MOD, _TENNIS_MTIME, _TENNIS_GEN
+    _get_fresh_safety_rig()
+    if _TENNIS_MOD is None:
+        from tools.anthro import tennis_rally_qp as mod
+
+        _TENNIS_MOD = mod
+        _TENNIS_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _TENNIS_MTIME = path.stat().st_mtime
+        except OSError:
+            _TENNIS_MTIME = 0.0
+        return _TENNIS_MOD, _TENNIS_GEN
+    path = Path(_TENNIS_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _TENNIS_MOD, _TENNIS_GEN
+    if cur_mtime != _TENNIS_MTIME or not hasattr(
+        _TENNIS_MOD, "UnweldedTennisRallyController"
+    ):
+        _TENNIS_MOD = importlib.reload(_TENNIS_MOD)
+        _TENNIS_MTIME = cur_mtime
+        _TENNIS_GEN += 1
+    return _TENNIS_MOD, _TENNIS_GEN
+
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
 )
@@ -399,6 +492,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     workbench_pos: tuple[float, float, float] | None = None
     gravity_g: float = 1.0
     physical_covering: str = "none"
+    sports_scene: str = ""
     pelvis_weld_stand: bool = False
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
@@ -529,6 +623,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _lm_grasp_retained: bool = False
     _lm_goal_xy_err_mm: float | None = None
     _lm_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
+    _sp_controller: Any = None
+    _sp_monitor: Any = None
+    _sp_rig_cfg: Any = None
+    _sp_mod_gen: int = -1
+    _sp_start_time: float | None = None
+    _sp_mode: str = ""
+    _sp_launched: bool = False
+    _sp_phase: str = ""
+    _sp_tether_tension_n: float = 0.0
+    _sp_court_shear_n: float = 0.0
+    _sp_non_rubber_contacts: int = 0
+    _sp_racket_clearance_mm: float | None = None
+    _sp_racket_released: bool = False
+    _sp_ball_contacted: bool = False
+    _sp_shot_outcome: str = ""
+    _sp_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any], bool, bool]] | None = None
     _overlay_applied_model_id: int = -1
     _active_preset: str = ""
 
@@ -585,6 +695,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
         return mode == "physics_unwelded_loco_manip_qp"
 
     @staticmethod
+    def _is_sports_mode(mode: str) -> bool:
+        return mode in (
+            "physics_unwelded_soccer_goalie_qp",
+            "physics_unwelded_tennis_rally_qp",
+        )
+
+    @staticmethod
     def _is_balance_mode(mode: str) -> bool:
         return mode in (
             "physics_stand_balance_qp",
@@ -596,6 +713,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_soccer_goalie_qp",
+            "physics_unwelded_tennis_rally_qp",
         )
 
     @staticmethod
@@ -618,6 +737,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_soccer_goalie_qp",
+            "physics_unwelded_tennis_rally_qp",
         )
 
     @staticmethod
@@ -639,6 +760,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             == self._normalize_tote_pos(self.workbench_pos)
             and abs(float(spec.get("gravity_g", 1.0)) - float(self.gravity_g)) < 1e-6
             and str(spec.get("physical_covering", "none")) == str(self.physical_covering)
+            and str(spec.get("sports_scene", "")) == str(self.sports_scene)
             and str(spec["play_mode"]) == str(self.play_mode)
         )
 
@@ -723,7 +845,47 @@ class AnthroSimPlugin(plugin.SimPlugin):
             watched.append(composer.DEFAULT_PROP_XML)
         return watched
 
+    def _build_sports_rig_config(self) -> Any:
+        safety_mod, _ = _get_fresh_safety_rig()
+        return safety_mod.SafetyHarnessConfig(
+            enable_tether=True,
+            tether_slack_m=0.28,
+            enable_racket_anchor=(self.sports_scene == "tennis_rally"),
+            racket_weld_enabled=True,
+            court_protection=True,
+            court_covering=(
+                self.physical_covering
+                if self.physical_covering not in ("", "none")
+                else "elastomer_rubber"
+            ),
+            gravity_g=float(self.gravity_g),
+        )
+
     def _build_spec(self) -> mujoco.MjSpec:
+        if self.sports_scene == "soccer_goalie":
+            soccer_mod, _ = _get_fresh_soccer()
+            cfg = self._build_sports_rig_config()
+            self._sp_rig_cfg = cfg
+            shot0 = soccer_mod.build_default_soccer_shots()[0]
+            spec, _ = soccer_mod.build_soccer_goalie_scene_spec(
+                rig_config=cfg,
+                ball_spawn_xyz=shot0.start_pos_m,
+                lod=self.lod,
+                covering=self.covering,
+            )
+            return spec
+        if self.sports_scene == "tennis_rally":
+            tennis_mod, _ = _get_fresh_tennis()
+            cfg = self._build_sports_rig_config()
+            self._sp_rig_cfg = cfg
+            feed0 = tennis_mod.build_default_tennis_trials()[0].feeds[0]
+            spec, _ = tennis_mod.build_tennis_rally_scene_spec(
+                rig_config=cfg,
+                ball_spawn_xyz=feed0.start_pos_m,
+                lod=self.lod,
+                covering=self.covering,
+            )
+            return spec
         composer = _get_fresh_composer()
         spec = composer.build_anthro_visual_spec(
             lod=self.lod,
@@ -837,6 +999,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._lm_goal_xy_err_mm = None
         self._lm_ctrl_history = None
 
+    def _reset_sports_state(self) -> None:
+        self._sp_controller = None
+        self._sp_monitor = None
+        self._sp_start_time = None
+        self._sp_mode = ""
+        self._sp_launched = False
+        self._sp_phase = ""
+        self._sp_tether_tension_n = 0.0
+        self._sp_court_shear_n = 0.0
+        self._sp_non_rubber_contacts = 0
+        self._sp_racket_clearance_mm = None
+        self._sp_racket_released = False
+        self._sp_ball_contacted = False
+        self._sp_shot_outcome = ""
+        self._sp_ctrl_history = None
+
     def _reset_qp_state(self) -> None:
         self._qp_q_stand = None
         self._qp_q_via = None
@@ -859,6 +1037,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._reset_chained_state()
         self._reset_step_state()
         self._reset_loco_manip_state()
+        self._reset_sports_state()
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -2098,6 +2277,188 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._update_loco_manip_telemetry(info)
         return ctrl
 
+    def _sports_dt_ctrl(self, model: mujoco.MjModel) -> float:
+        if self.play_mode == "physics_unwelded_tennis_rally_qp":
+            return float(model.opt.timestep) * 10
+        return float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
+
+    def _ensure_sports_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        safety_mod, _ = _get_fresh_safety_rig()
+        if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+            sp_mod, sp_gen = _get_fresh_soccer()
+        else:
+            sp_mod, sp_gen = _get_fresh_tennis()
+        if (
+            self._qp_mod_gen != qp_gen
+            or self._sp_mod_gen != sp_gen
+            or self._sp_mode != self.play_mode
+        ):
+            self._qp_topology = None
+            self._sp_controller = None
+            self._sp_monitor = None
+            self._qp_mod_gen = qp_gen
+            self._sp_mod_gen = sp_gen
+            self._sp_mode = self.play_mode
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._sp_start_time is not None
+            and float(data.time) < float(self._sp_start_time) - 1e-9
+        ):
+            self._reset_sports_state()
+            self._sp_mode = self.play_mode
+        if self._sp_controller is None:
+            cfg = (
+                self._sp_rig_cfg
+                if self._sp_rig_cfg is not None
+                else self._build_sports_rig_config()
+            )
+            self._sp_rig_cfg = cfg
+            d_ref = mujoco.MjData(model)
+            if model.nkey > 0:
+                mujoco.mj_resetDataKeyframe(model, d_ref, 0)
+            mujoco.mj_forward(model, d_ref)
+            if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+                self._sp_controller = sp_mod.UnweldedSoccerGoalieController(
+                    model, self._qp_topology, data_ref=d_ref
+                )
+            else:
+                self._sp_controller = sp_mod.UnweldedTennisRallyController(
+                    model, self._qp_topology, data_ref=d_ref
+                )
+            self._sp_start_time = float(data.time)
+            self._sp_controller.reset(self.tonic_level, float(data.time))
+            self._sp_monitor = safety_mod.SafetyRigMonitor(model, cfg)
+            self._sp_monitor.sample_substep(model, data)
+            self._sp_launched = False
+            self._sp_ctrl_history = []
+            self._qp_resync_controller = float(data.time) > 1e-9
+        if self._qp_resync_controller:
+            self._resync_sports_from_history_or_data(model, data)
+            self._qp_resync_controller = False
+        return sp_mod, self._sp_controller, self._sp_monitor
+
+    def _resync_sports_from_history_or_data(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._sp_controller is None:
+            return
+        sim_t = float(data.time)
+        dt_ctrl = self._sports_dt_ctrl(model)
+        if self._sp_ctrl_history:
+            self._sp_ctrl_history = [
+                entry for entry in self._sp_ctrl_history if entry[0] <= sim_t + 1e-9
+            ]
+        if self._sp_ctrl_history:
+            grid_t, ctrl_h, _st_b, st_a, _lb, la = self._sp_ctrl_history[-1]
+            if sim_t < grid_t + dt_ctrl - 1e-9:
+                self._sp_controller.restore_state(st_a)
+                self._sp_launched = bool(la)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t <= grid_t + dt_ctrl + 1e-9:
+                self._sp_controller.restore_state(st_a)
+                self._sp_launched = bool(la)
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                return
+
+    def _update_sports_telemetry(
+        self, info: dict[str, Any], rig_snap: dict[str, Any]
+    ) -> None:
+        self._sp_phase = str(info.get("phase", "") or "")
+        self._sp_tether_tension_n = float(rig_snap.get("tether_tension_n", 0.0) or 0.0)
+        self._sp_court_shear_n = float(rig_snap.get("court_shear_n", 0.0) or 0.0)
+        self._sp_non_rubber_contacts = int(
+            rig_snap.get("non_rubber_floor_contacts", 0) or 0
+        )
+        r_clr = rig_snap.get("racket_floor_clearance_mm")
+        self._sp_racket_clearance_mm = None if r_clr is None else float(r_clr)
+        self._sp_racket_released = bool(rig_snap.get("racket_released", False))
+        if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+            self._sp_ball_contacted = bool(info.get("ball_contacted", False))
+            self._sp_shot_outcome = (
+                "saved_contact" if self._sp_ball_contacted else ("tracking" if info.get("ball_tracking") else "ready")
+            )
+        else:
+            side = str(info.get("stroke_side", "forehand"))
+            self._sp_ball_contacted = bool(
+                getattr(self._sp_controller, "_stroke_done_for_feed", False)
+            )
+            self._sp_shot_outcome = (
+                f"{side}_struck" if self._sp_ball_contacted else side
+            )
+
+    def _compute_sports_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        sp_mod, controller, monitor = self._ensure_sports_qp(model, data)
+        t0 = 0.0 if self._sp_start_time is None else float(self._sp_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        grid_t = t0 + float(ctrl_step) * dt_ctrl
+
+        # Launch canonical soccer shot / tennis feed at exact harness step while
+        # holding the ball on the tee beforehand.
+        launched_before = bool(self._sp_launched)
+        if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+            shot0 = sp_mod.build_default_soccer_shots()[0]
+            launch_step = int(round(float(shot0.launch_time_s) / dt_ctrl))
+            bjid = int(
+                mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "soccer_ball_freejoint")
+            )
+            start_pos = shot0.start_pos_m
+            launch_vel = shot0.launch_vel_mps
+        else:
+            feed0 = sp_mod.build_default_tennis_trials()[0].feeds[0]
+            launch_step = int(round(float(feed0.launch_time_s) / dt_ctrl))
+            bjid = int(
+                mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "tennis_ball_freejoint")
+            )
+            start_pos = feed0.start_pos_m
+            launch_vel = feed0.launch_vel_mps
+
+        if bjid >= 0 and not self._sp_launched:
+            qadr = int(model.jnt_qposadr[bjid])
+            vadr = int(model.jnt_dofadr[bjid])
+            if ctrl_step >= launch_step:
+                data.qpos[qadr : qadr + 3] = start_pos
+                data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                data.qvel[vadr : vadr + 3] = launch_vel
+                data.qvel[vadr + 3 : vadr + 6] = 0.0
+                mujoco.mj_forward(model, data)
+                self._sp_launched = True
+            else:
+                data.qpos[qadr : qadr + 3] = start_pos
+                data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                data.qvel[vadr : vadr + 6] = 0.0
+
+        state_before = controller.capture_state()
+        ctrl, info = controller.compute_ctrl(model, data)
+        state_after = controller.capture_state()
+        launched_after = bool(self._sp_launched)
+        if self._sp_ctrl_history is None:
+            self._sp_ctrl_history = []
+        self._sp_ctrl_history = [
+            entry for entry in self._sp_ctrl_history if entry[0] < grid_t - 1e-9
+        ]
+        self._sp_ctrl_history.append(
+            (float(grid_t), ctrl.copy(), state_before, state_after, launched_before, launched_after)
+        )
+        if len(self._sp_ctrl_history) > 2500:
+            del self._sp_ctrl_history[: len(self._sp_ctrl_history) - 2500]
+
+        rig_snap = monitor.sample_substep(model, data)
+        self._update_sports_telemetry(info, rig_snap)
+        return ctrl
+
     def _compute_bipedal_step_qp_ctrl(
         self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
     ) -> np.ndarray:
@@ -2276,6 +2637,28 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     use_state = state_before if sim_t <= grid_t + 1e-9 else state_after
                     self._lm_stepper.restore_state(use_state)
             self._update_loco_manip_telemetry(self._lm_stepper.last_info)
+        elif self._is_sports_mode(self.play_mode):
+            if self._sp_controller is None or self._sp_monitor is None:
+                return
+            t0 = 0.0 if self._sp_start_time is None else float(self._sp_start_time)
+            sim_t = float(data.time)
+            if sim_t < t0 - 1e-9:
+                self._reset_sports_state()
+                return
+            if restore_state and self._sp_ctrl_history:
+                matching = [
+                    entry for entry in self._sp_ctrl_history if entry[0] <= sim_t + 1e-9
+                ]
+                if matching:
+                    grid_t, _, st_b, st_a, lb, la = matching[-1]
+                    if sim_t <= grid_t + 1e-9:
+                        self._sp_controller.restore_state(st_b)
+                        self._sp_launched = bool(lb)
+                    else:
+                        self._sp_controller.restore_state(st_a)
+                        self._sp_launched = bool(la)
+            rig_snap = self._sp_monitor.sample_substep(model, data)
+            self._update_sports_telemetry(self._sp_controller.last_info, rig_snap)
         elif (
             self.play_mode == "physics_workbench_qp"
             and self._qp_target_pos is not None
@@ -2452,6 +2835,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         is_ch = self._is_chained_mode(self.play_mode)
         is_st = self._is_bipedal_step_mode(self.play_mode)
         is_lm = self._is_loco_manip_mode(self.play_mode)
+        is_sp = self._is_sports_mode(self.play_mode)
         pelvis_up = float(data.body("pelvis").xmat.reshape(3, 3)[2, 1])
         pelvis_tilt_deg = (
             math.degrees(math.acos(min(1.0, max(-1.0, pelvis_up))))
@@ -2718,6 +3102,25 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 if is_lm and self._lm_goal_xy_err_mm is not None
                 else None
             ),
+            sports_scene=str(self.sports_scene),
+            sports_phase=(self._sp_phase if is_sp else ""),
+            sports_tether_tension_n=(
+                round(float(self._sp_tether_tension_n), 3) if is_sp else 0.0
+            ),
+            sports_court_shear_n=(
+                round(float(self._sp_court_shear_n), 3) if is_sp else 0.0
+            ),
+            sports_non_rubber_contacts=(
+                int(self._sp_non_rubber_contacts) if is_sp else 0
+            ),
+            sports_racket_clearance_mm=(
+                round(float(self._sp_racket_clearance_mm), 2)
+                if is_sp and self._sp_racket_clearance_mm is not None
+                else None
+            ),
+            sports_racket_released=(bool(self._sp_racket_released) if is_sp else False),
+            sports_ball_contacted=(bool(self._sp_ball_contacted) if is_sp else False),
+            sports_shot_outcome=(self._sp_shot_outcome if is_sp else ""),
         )
 
     def _publish_snapshot(
@@ -2739,6 +3142,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
     def on_post_model(self, event: messages.PostModelEvent) -> None:
         self._refresh_available_policies()
         if (
+            self.sports_scene in ("soccer_goalie", "tennis_rally")
+            and id(event.model) != self._overlay_applied_model_id
+        ):
+            safety_mod, _ = _get_fresh_safety_rig()
+            cfg = (
+                self._sp_rig_cfg
+                if self._sp_rig_cfg is not None
+                else self._build_sports_rig_config()
+            )
+            self._sp_rig_cfg = cfg
+            safety_mod.apply_safety_rig_runtime(event.model, cfg)
+            self._overlay_applied_model_id = id(event.model)
+        elif (
             self.physical_covering != "none" or abs(float(self.gravity_g) - 1.0) > 1e-9
         ) and id(event.model) != self._overlay_applied_model_id:
             env_cov_mod, _ = _get_fresh_env_covering()
@@ -2794,6 +3210,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._uw_mod_gen = -1
             self._st_mod_gen = -1
             self._lm_mod_gen = -1
+            self._sp_mod_gen = -1
             self._reset_qp_state()
             self.handle.reload()
 
@@ -2937,6 +3354,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.iris_pigment = new_iris
             self.gravity_g = new_grav
             self.physical_covering = new_pcov
+            self.sports_scene = ""
             self._overlay_applied_model_id = -1
             self._active_preset = self._resolve_active_preset()
             self.handle.reload()
@@ -3082,6 +3500,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_wb_pos = self._normalize_tote_pos(spec.get("workbench_pos"))
         new_grav = float(spec.get("gravity_g", 1.0))
         new_pcov = str(spec.get("physical_covering", "none"))
+        new_sports = str(spec.get("sports_scene", ""))
         new_cov = str(spec.get("covering", self.covering))
         if new_cov not in user_messages.COVERING_MODES:
             new_cov = self.covering
@@ -3099,6 +3518,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or new_wb_pos != self._normalize_tote_pos(self.workbench_pos)
             or abs(new_grav - float(self.gravity_g)) > 1e-6
             or new_pcov != self.physical_covering
+            or new_sports != self.sports_scene
             or new_cov != self.covering
             or new_weld != self.pelvis_weld_stand
             or new_dyn != self.dynamic_props
@@ -3110,6 +3530,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self.workbench_pos = new_wb_pos
         self.gravity_g = new_grav
         self.physical_covering = new_pcov
+        self.sports_scene = new_sports
         self.covering = new_cov
         self.pelvis_weld_stand = new_weld
         self.dynamic_props = new_dyn
@@ -3175,6 +3596,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_walk_and_pick"
         elif self.play_mode == "physics_unwelded_lunar_step_qp":
             target_preset = "unwelded_lunar_step"
+        elif self.play_mode == "physics_unwelded_soccer_goalie_qp":
+            target_preset = "unwelded_soccer_goalie"
+        elif self.play_mode == "physics_unwelded_tennis_rally_qp":
+            target_preset = "unwelded_tennis_rally"
         else:
             target_preset = "pick_place_tabletop"
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
@@ -3252,8 +3677,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or self._is_balance_mode(self.play_mode)
         ):
             sim_time = float(event.data.time)
-            dt_ctrl = float(event.model.opt.timestep) * max(
-                1, int(self.policy_frame_skip)
+            dt_ctrl = (
+                self._sports_dt_ctrl(event.model)
+                if self._is_sports_mode(self.play_mode)
+                else float(event.model.opt.timestep) * max(1, int(self.policy_frame_skip))
             )
             if (
                 self._is_bimanual_mode(self.play_mode)
@@ -3289,6 +3716,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 and self._lm_stepper is not None
             ):
                 self._resync_loco_manip_from_history_or_data(event.model, event.data)
+                self._qp_resync_controller = False
+            elif (
+                self._is_sports_mode(self.play_mode)
+                and self._qp_resync_controller
+                and self._sp_controller is not None
+            ):
+                self._resync_sports_from_history_or_data(event.model, event.data)
                 self._qp_resync_controller = False
             need_ctrl = (
                 self._last_policy_ctrl is None
@@ -3328,6 +3762,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
                         event.model, event.data, dt_ctrl
                     )
                     grid_t0 = self._lm_start_time
+                elif self._is_sports_mode(self.play_mode):
+                    ctrl = self._compute_sports_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                    grid_t0 = self._sp_start_time
                 elif self._is_balance_mode(self.play_mode):
                     ctrl = self._compute_balance_qp_ctrl(event.model, event.data)
                     grid_t0 = self._bal_start_time

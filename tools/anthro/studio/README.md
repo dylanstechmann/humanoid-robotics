@@ -15,12 +15,13 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, fifteen one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, seventeen one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
   `unwelded_bimanual_tote`, `unwelded_chained_workflow`, `unwelded_bipedal_step`,
-  `unwelded_yaw_turn`, `unwelded_walk_and_pick`, `unwelded_lunar_step`),
+  `unwelded_yaw_turn`, `unwelded_walk_and_pick`, `unwelded_lunar_step`,
+  `unwelded_soccer_goalie`, `unwelded_tennis_rally`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -189,3 +190,28 @@ twelve M14-M19 presets, sixteen earlier play modes, `OBS_DIM=1515`, and
 live `Pelvis Yaw & Stance Width (deg / mm)` ImPlot trace, synchronized across
 exact `t = 0` harness parity and `<= 1e-12` `SimHistory` backward-scrub and
 resume parity.
+
+## Milestone 21 Presets, Play Modes & Sports Safety Harness Telemetry
+
+Two one-click Milestone 21 floating-base (`pelvis_weld_stand=False`) sports
+pilot presets extend the studio workspace to `17` presets while preserving all
+`15` M14-M20 presets, `OBS_DIM=1515`, and `smoke_untrained.json` index-0
+policy discovery order invariant:
+
+- `unwelded_soccer_goalie` -> `physics_unwelded_soccer_goalie_qp`: floating-base
+  `416`-muscle soccer goalie (`tools/anthro/soccer_goalie_qp.py`) with the
+  shared `SafetyHarnessRig` (slack overhead fall-arrest tether, exact `0.0 N`
+  tension during upright saves, `elastomer_rubber` non-marking court protection)
+  and dynamic `0.43 kg` soccer ball in front of the `2.4 m x 1.8 m` goal frame.
+- `unwelded_tennis_rally` -> `physics_unwelded_tennis_rally_qp`: floating-base
+  `416`-muscle tennis groundstroke rally (`tools/anthro/tennis_rally_qp.py`,
+  `dt = 0.001 s` anti-tunneling substep, `100 Hz` control) with the `0.30 kg`
+  palm + `radius_r` forearm-cuff anchored racket, ITF-calibrated `0.058 kg`
+  tennis ball (`e ~= 0.75`), and regulation `0.914 m` net.
+
+`PlaybackStateSnapshot` exposes live `sports_scene`, `sports_phase`,
+`sports_tether_tension_n`, `sports_court_shear_n`, `sports_non_rubber_contacts`,
+`sports_racket_clearance_mm`, `sports_racket_released`, `sports_ball_contacted`,
+and `sports_shot_outcome` telemetry plus a live `Safety Harness & Court Shear (N)`
+ImPlot trace, synchronized across exact `t = 0` harness parity and `<= 1e-12`
+`SimHistory` backward-scrub and resume parity (`SIMULATION ONLY / smoke_untrained`).

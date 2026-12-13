@@ -1,0 +1,773 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "mujoco==4.1.0",
+#   "gymnasium>=1.0,<2",
+#   "numpy>=2.0,<3",
+# ]
+# ///
+"""F0-weighted beta-annealed DAgger distillation for Milestone 21 sports policies.
+
+Distills deterministic floating-base 416-muscle sports QP teachers
+(``UnweldedSoccerGoalieController`` or ``UnweldedTennisRallyController``) into
+self-contained pure-ASCII ``humanoid-robotics/anthro-sports-policy/1`` JSON
+neural policies (``1531 -> 416``) with live ``SafetyHarnessRig`` enforcement
+and paired float32 stdlib-vs-NumPy inference parity fixtures.
+
+Strictly simulation-only (``simulation_only: true``,
+``physical_operation_authorized: false``, ``manufacturing_release: false``,
+``protective_functions_qualified: false``, ``BG-001..015`` UNRESOLVED).
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import json
+import multiprocessing
+from pathlib import Path
+import sys
+import time
+from typing import Any
+
+import mujoco
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from rl.distill_qp_policy import (  # noqa: E402
+    _NumpyAdamMLP,
+    _TorchAdamMLP,
+    compute_f0_loss_weights,
+)
+from rl.export_policy import (  # noqa: E402
+    ACTION_DIM,
+    OBS_CLIP_DEFAULT,
+    compile_policy_numpy,
+    infer_compiled_policy_numpy,
+    write_json_ascii,
+)
+from rl.sports_env import (  # noqa: E402
+    SPORTS_OBS_DIM,
+    SUPPORTED_SPORTS_TASKS,
+    build_sports_policy_dict,
+    extract_sports_obs,
+    verify_sports_policy_parity,
+)
+from tools.anthro import (  # noqa: E402
+    safety_harness_rig as shr,
+    soccer_goalie_qp as sg,
+    stand_balance_qp as sbq,
+    tennis_rally_qp as tr,
+    workbench_reach_qp as wqp,
+)
+
+
+def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
+    """Collect one sports DAgger episode (worker-safe for multiprocessing spawn)."""
+    task = str(job["task"])
+    seed = int(job["seed"])
+    beta = float(job["beta"])
+    horizon_steps = int(job["horizon_steps"])
+    policy_dict = job["policy_dict"]
+    compiled = compile_policy_numpy(policy_dict) if policy_dict is not None else None
+    rng = np.random.default_rng(seed)
+
+    if task == "soccer_goalie":
+        cfg = shr.SafetyHarnessConfig(
+            enable_tether=True,
+            tether_slack_m=0.28,
+            enable_racket_anchor=False,
+            court_protection=True,
+            court_covering="elastomer_rubber",
+        )
+        # Mix canonical 5 shots (50%) and continuous randomized shots across save envelope (50%).
+        canonical = sg.build_default_soccer_shots()[:5]
+        if seed % 2 == 0:
+            shot = canonical[(seed // 2) % len(canonical)]
+            start_pos = shot.start_pos_m
+            launch_vel = shot.launch_vel_mps
+            launch_time_s = float(shot.launch_time_s)
+        else:
+            tx = float(rng.uniform(-0.30, 0.28))
+            tz = float(rng.uniform(0.74, 1.44))
+            tf = float(rng.uniform(0.43, 0.58))
+            sx = float(rng.uniform(-0.14, 0.14))
+            start_pos = (sx, -4.82, 0.25)
+            launch_vel = sg._solve_launch_vel(start_pos, (tx, sg.INTERCEPT_PLANE_Y_M, tz), tf)
+            launch_time_s = float(rng.uniform(0.50, 0.65))
+        spec, _ = sg.build_soccer_goalie_scene_spec(
+            rig_config=cfg, ball_spawn_xyz=start_pos, lod="lod0"
+        )
+        frame_skip = 5
+        ball_body_name = sg.BALL_BODY_NAME
+        ball_joint_name = "soccer_ball_freejoint"
+    elif task == "tennis_rally":
+        cfg = shr.SafetyHarnessConfig(
+            enable_tether=True,
+            tether_slack_m=0.28,
+            enable_racket_anchor=True,
+            racket_weld_enabled=True,
+            court_protection=True,
+            court_covering="elastomer_rubber",
+        )
+        trials = tr.build_default_tennis_trials()[:3]
+        if seed % 2 == 0:
+            base_feed = trials[(seed // 2) % len(trials)].feeds[0]
+            start_pos = base_feed.start_pos_m
+            launch_vel = base_feed.launch_vel_mps
+            launch_time_s = float(base_feed.launch_time_s)
+        else:
+            base_feed = trials[seed % len(trials)].feeds[0]
+            dx = float(rng.uniform(-0.03, 0.03))
+            start_pos = (
+                base_feed.start_pos_m[0] + dx,
+                base_feed.start_pos_m[1],
+                base_feed.start_pos_m[2],
+            )
+            launch_vel = base_feed.launch_vel_mps
+            launch_time_s = float(base_feed.launch_time_s + rng.uniform(-0.02, 0.02))
+        spec, _ = tr.build_tennis_rally_scene_spec(
+            rig_config=cfg, ball_spawn_xyz=start_pos, lod="lod0"
+        )
+        frame_skip = tr.TENNIS_FRAME_SKIP
+        ball_body_name = tr.TENNIS_BALL_BODY_NAME
+        ball_joint_name = "tennis_ball_freejoint"
+    else:
+        raise ValueError(f"Unsupported sports task {task!r}")
+
+    model = spec.compile()
+    shr.apply_safety_rig_runtime(model, cfg)
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    topology = wqp.build_coupling_topology()
+    if task == "soccer_goalie":
+        teacher: Any = sg.UnweldedSoccerGoalieController(model, topology, data_ref=data)
+    else:
+        teacher = tr.UnweldedTennisRallyController(model, topology, data_ref=data)
+    teacher.reset(0.05, float(data.time))
+    monitor = shr.SafetyRigMonitor(model, cfg)
+    monitor.sample_substep(model, data)
+
+    ball_bid = int(model.body(ball_body_name).id)
+    ball_jid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, ball_joint_name))
+    ball_qadr = int(model.jnt_qposadr[ball_jid])
+    ball_vadr = int(model.jnt_dofadr[ball_jid])
+    pelvis_id = int(model.body("pelvis").id)
+
+    launch_step = int(round(launch_time_s / (float(model.opt.timestep) * frame_skip)))
+    obs_list: list[np.ndarray] = []
+    act_list: list[np.ndarray] = []
+    ball_launched = False
+
+    for step_k in range(horizon_steps):
+        if not ball_launched:
+            if step_k == launch_step:
+                data.qpos[ball_qadr : ball_qadr + 3] = start_pos
+                data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                data.qvel[ball_vadr : ball_vadr + 3] = launch_vel
+                data.qvel[ball_vadr + 3 : ball_vadr + 6] = 0.0
+                mujoco.mj_forward(model, data)
+                ball_launched = True
+            else:
+                data.qpos[ball_qadr : ball_qadr + 3] = start_pos
+                data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                data.qvel[ball_vadr : ball_vadr + 6] = 0.0
+
+        phase_code = 0.5 if ball_launched else 0.0
+        obs = extract_sports_obs(
+            model,
+            data,
+            task=task,
+            ball_bid=ball_bid,
+            monitor=monitor,
+            phase_code=phase_code,
+        )
+        u_teacher, _ = teacher.compute_ctrl(model, data)
+        u_teacher = np.clip(np.asarray(u_teacher[:ACTION_DIM], dtype=np.float32), 0.0, 1.0)
+        obs_list.append(obs)
+        act_list.append(u_teacher)
+
+        if compiled is not None and (beta <= 0.0 or float(rng.random()) >= beta):
+            u_exec = infer_compiled_policy_numpy(compiled, obs)
+        else:
+            u_exec = u_teacher
+
+        data.ctrl[:ACTION_DIM] = u_exec
+        aborted = False
+        for _ in range(frame_skip):
+            mujoco.mj_step(model, data)
+            snap = monitor.sample_substep(model, data)
+            if not snap["nan_free"]:
+                aborted = True
+                break
+        if aborted:
+            break
+        pel_z = float(data.body(pelvis_id).xpos[2])
+        tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+        if pel_z < 0.72 or tilt > 24.0:
+            break
+
+    return {
+        "obs": np.stack(obs_list, axis=0) if obs_list else np.zeros((0, SPORTS_OBS_DIM), dtype=np.float32),
+        "act": np.stack(act_list, axis=0) if act_list else np.zeros((0, ACTION_DIM), dtype=np.float32),
+        "steps": len(obs_list),
+    }
+
+
+def evaluate_neural_soccer_goalie(
+    policy: dict[str, Any],
+    *,
+    num_random_shots: int = 0,
+    seed: int = 21,
+    eval_shots_limit: int | None = None,
+) -> dict[str, Any]:
+    """Evaluate a pure-JSON neural soccer goalie policy on float64 CPU MuJoCo."""
+    compiled = compile_policy_numpy(policy)
+    shots = list(sg.build_default_soccer_shots()[:5])
+    if eval_shots_limit is not None:
+        shots = shots[: max(1, int(eval_shots_limit))]
+    if int(num_random_shots) > 0:
+        rng = np.random.default_rng(seed)
+        for i in range(int(num_random_shots)):
+            tx = float(rng.uniform(-0.28, 0.26))
+            tz = float(rng.uniform(0.76, 1.40))
+            tf = float(rng.uniform(0.45, 0.56))
+            sx = float(rng.uniform(-0.10, 0.10))
+            sp = (sx, -4.82, 0.25)
+            shots.append(
+                sg.SoccerShotSpec(
+                    name=f"unseen_rand_{i}",
+                    start_pos_m=sp,
+                    launch_vel_mps=sg._solve_launch_vel(sp, (tx, sg.INTERCEPT_PLANE_Y_M, tz), tf),
+                    expect_saved=True,
+                )
+            )
+
+    cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=False,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    results: dict[str, dict[str, Any]] = {}
+    canonical_passed = 0
+    total_passed = 0
+
+    for idx, shot in enumerate(shots):
+        spec, _ = sg.build_soccer_goalie_scene_spec(
+            rig_config=cfg, ball_spawn_xyz=shot.start_pos_m, lod="lod0"
+        )
+        model = spec.compile()
+        shr.apply_safety_rig_runtime(model, cfg)
+        data = mujoco.MjData(model)
+        mujoco.mj_resetDataKeyframe(model, data, 0)
+        mujoco.mj_forward(model, data)
+        monitor = shr.SafetyRigMonitor(model, cfg)
+        monitor.sample_substep(model, data)
+
+        ball_bid = int(model.body(sg.BALL_BODY_NAME).id)
+        ball_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, sg.BALL_GEOM_NAME))
+        ball_jid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "soccer_ball_freejoint"))
+        ball_qadr = int(model.jnt_qposadr[ball_jid])
+        ball_vadr = int(model.jnt_dofadr[ball_jid])
+        pelvis_id = int(model.body("pelvis").id)
+        humanoid_bodies = frozenset(range(1, min(104, int(model.nbody))))
+
+        frame_skip = 5
+        step_dt = float(model.opt.timestep) * frame_skip
+        total_steps = max(1, int(round(float(shot.duration_s) / step_dt)))
+        launch_step = int(round(float(shot.launch_time_s) / step_dt))
+        ball_launched = False
+        ball_blocked = False
+        goal_conceded = False
+        end_tilt = 0.0
+        fbuf = np.zeros(6, dtype=np.float64)
+
+        for step_k in range(total_steps):
+            if not ball_launched:
+                if step_k == launch_step:
+                    data.qpos[ball_qadr : ball_qadr + 3] = shot.start_pos_m
+                    data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                    data.qvel[ball_vadr : ball_vadr + 3] = shot.launch_vel_mps
+                    data.qvel[ball_vadr + 3 : ball_vadr + 6] = 0.0
+                    mujoco.mj_forward(model, data)
+                    ball_launched = True
+                else:
+                    data.qpos[ball_qadr : ball_qadr + 3] = shot.start_pos_m
+                    data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                    data.qvel[ball_vadr : ball_vadr + 6] = 0.0
+
+            obs = extract_sports_obs(
+                model,
+                data,
+                task="soccer_goalie",
+                ball_bid=ball_bid,
+                monitor=monitor,
+                phase_code=0.5 if ball_launched else 0.0,
+            )
+            data.ctrl[:ACTION_DIM] = infer_compiled_policy_numpy(compiled, obs)
+            aborted = False
+            for _ in range(frame_skip):
+                mujoco.mj_step(model, data)
+                snap = monitor.sample_substep(model, data)
+                if not snap["nan_free"]:
+                    aborted = True
+                    break
+                if ball_launched:
+                    for cid in range(int(data.ncon)):
+                        con = data.contact[cid]
+                        g1, g2 = int(con.geom1), int(con.geom2)
+                        if g1 != ball_gid and g2 != ball_gid:
+                            continue
+                        ob = int(model.geom_bodyid[g2 if g1 == ball_gid else g1])
+                        if ob in humanoid_bodies:
+                            fbuf.fill(0.0)
+                            mujoco.mj_contactForce(model, data, cid, fbuf)
+                            if abs(float(fbuf[0])) > 1e-3:
+                                ball_blocked = True
+                    bp = data.body(ball_bid).xpos
+                    if (
+                        float(bp[1]) >= sg.GOAL_LINE_Y_M
+                        and abs(float(bp[0]) - sg.GOAL_CENTER_X_M) <= sg.GOAL_HALF_WIDTH_M
+                        and 0.0 <= float(bp[2]) <= sg.GOAL_HEIGHT_M
+                    ):
+                        goal_conceded = True
+            if aborted:
+                break
+            end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+
+        rig_sum = monitor.summary()
+        saved = bool(ball_blocked and not goal_conceded)
+        ok = bool(
+            rig_sum["nan_free"]
+            and saved
+            and rig_sum["non_rubber_floor_contacts"] == 0
+            and rig_sum["tether_peak_tension_n"] <= 1e-6
+            and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.80
+            and end_tilt <= 16.0
+        )
+        if ok:
+            total_passed += 1
+            if idx < 5:
+                canonical_passed += 1
+        results[shot.name] = {
+            "passed": ok,
+            "saved": saved,
+            "goal_conceded": goal_conceded,
+            "min_pelvis_z_m": rig_sum["min_pelvis_z_m"],
+            "end_pelvis_tilt_deg": round(float(end_tilt), 3),
+            "tether_peak_tension_n": rig_sum["tether_peak_tension_n"],
+            "non_rubber_floor_contacts": rig_sum["non_rubber_floor_contacts"],
+        }
+
+    return {
+        "canonical_passed": canonical_passed,
+        "canonical_total": 5,
+        "total_passed": total_passed,
+        "total_shots": len(shots),
+        "all_canonical_passed": bool(canonical_passed == 5),
+        "shots": results,
+    }
+
+
+def evaluate_neural_tennis_rally(
+    policy: dict[str, Any],
+    *,
+    eval_trials_limit: int | None = None,
+) -> dict[str, Any]:
+    """Evaluate a pure-JSON neural tennis rally policy on float64 CPU MuJoCo."""
+    compiled = compile_policy_numpy(policy)
+    trials = list(tr.build_default_tennis_trials()[:3])
+    if eval_trials_limit is not None:
+        trials = trials[: max(1, int(eval_trials_limit))]
+
+    cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=True,
+        racket_weld_enabled=True,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    results: dict[str, dict[str, Any]] = {}
+    canonical_passed = 0
+
+    for trial in trials:
+        feed = trial.feeds[0]
+        spec, _ = tr.build_tennis_rally_scene_spec(
+            rig_config=cfg, ball_spawn_xyz=feed.start_pos_m, lod="lod0"
+        )
+        model = spec.compile()
+        shr.apply_safety_rig_runtime(model, cfg)
+        data = mujoco.MjData(model)
+        mujoco.mj_resetDataKeyframe(model, data, 0)
+        mujoco.mj_forward(model, data)
+        monitor = shr.SafetyRigMonitor(model, cfg)
+        monitor.sample_substep(model, data)
+
+        ball_bid = int(model.body(tr.TENNIS_BALL_BODY_NAME).id)
+        ball_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_BALL_GEOM_NAME))
+        ball_jid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "tennis_ball_freejoint"))
+        ball_qadr = int(model.jnt_qposadr[ball_jid])
+        ball_vadr = int(model.jnt_dofadr[ball_jid])
+        racket_gids = frozenset(
+            int(gid)
+            for gid in range(int(model.ngeom))
+            if (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid) or "").startswith("racket_")
+        )
+        net_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_NET_GEOM_NAME))
+        floor_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "floor"))
+        pelvis_id = int(model.body("pelvis").id)
+
+        step_dt = float(model.opt.timestep) * tr.TENNIS_FRAME_SKIP
+        total_steps = max(1, int(round(float(trial.duration_s) / step_dt)))
+        launch_step = int(round(float(feed.launch_time_s) / step_dt))
+        ball_launched = False
+        struck = False
+        hit_net = False
+        crossed_net = False
+        net_cross_z = None
+        landed_xy = None
+        prev_y = float(feed.start_pos_m[1])
+        end_tilt = 0.0
+        fbuf = np.zeros(6, dtype=np.float64)
+
+        for step_k in range(total_steps):
+            if not ball_launched:
+                if step_k == launch_step:
+                    data.qpos[ball_qadr : ball_qadr + 3] = feed.start_pos_m
+                    data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                    data.qvel[ball_vadr : ball_vadr + 3] = feed.launch_vel_mps
+                    data.qvel[ball_vadr + 3 : ball_vadr + 6] = 0.0
+                    mujoco.mj_forward(model, data)
+                    ball_launched = True
+                else:
+                    data.qpos[ball_qadr : ball_qadr + 3] = feed.start_pos_m
+                    data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                    data.qvel[ball_vadr : ball_vadr + 6] = 0.0
+
+            obs = extract_sports_obs(
+                model,
+                data,
+                task="tennis_rally",
+                ball_bid=ball_bid,
+                monitor=monitor,
+                phase_code=0.5 if ball_launched else 0.0,
+            )
+            data.ctrl[:ACTION_DIM] = infer_compiled_policy_numpy(compiled, obs)
+            aborted = False
+            for _ in range(tr.TENNIS_FRAME_SKIP):
+                mujoco.mj_step(model, data)
+                snap = monitor.sample_substep(model, data)
+                if not snap["nan_free"]:
+                    aborted = True
+                    break
+                if ball_launched:
+                    bp = data.body(ball_bid).xpos
+                    for cid in range(int(data.ncon)):
+                        con = data.contact[cid]
+                        g1, g2 = int(con.geom1), int(con.geom2)
+                        if g1 != ball_gid and g2 != ball_gid:
+                            continue
+                        og = g2 if g1 == ball_gid else g1
+                        fbuf.fill(0.0)
+                        mujoco.mj_contactForce(model, data, cid, fbuf)
+                        fn = abs(float(fbuf[0]))
+                        if og in racket_gids and fn > 1e-3:
+                            struck = True
+                        elif struck and og == net_gid and fn > 1e-3:
+                            hit_net = True
+                        elif struck and og == floor_gid and fn > 1e-3 and landed_xy is None and float(bp[1]) < tr.TENNIS_NET_Y_M:
+                            landed_xy = (float(bp[0]), float(bp[1]))
+                    if struck and not crossed_net and prev_y > tr.TENNIS_NET_Y_M >= float(bp[1]):
+                        crossed_net = True
+                        net_cross_z = float(bp[2])
+                    prev_y = float(bp[1])
+            if aborted:
+                break
+            end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+
+        rig_sum = monitor.summary()
+        in_box = bool(
+            landed_xy is not None
+            and tr.OPPONENT_BOX_X_MIN_M <= landed_xy[0] <= tr.OPPONENT_BOX_X_MAX_M
+            and tr.OPPONENT_BOX_Y_MIN_M <= landed_xy[1] <= tr.OPPONENT_BOX_Y_MAX_M
+        )
+        ok = bool(
+            rig_sum["nan_free"]
+            and struck
+            and not hit_net
+            and crossed_net
+            and (net_cross_z is not None and net_cross_z > tr.TENNIS_NET_HEIGHT_M)
+            and in_box
+            and rig_sum["non_rubber_floor_contacts"] == 0
+            and rig_sum["racket_floor_scrapes"] == 0
+            and rig_sum["tether_peak_tension_n"] <= 1e-6
+            and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.80
+            and end_tilt <= 16.0
+        )
+        if ok:
+            canonical_passed += 1
+        results[trial.name] = {
+            "passed": ok,
+            "struck": struck,
+            "hit_net": hit_net,
+            "crossed_net": crossed_net,
+            "net_cross_z_m": round(float(net_cross_z), 3) if net_cross_z is not None else None,
+            "landed_xy_m": [round(landed_xy[0], 3), round(landed_xy[1], 3)] if landed_xy is not None else None,
+            "in_box": in_box,
+            "min_pelvis_z_m": rig_sum["min_pelvis_z_m"],
+            "end_pelvis_tilt_deg": round(float(end_tilt), 3),
+            "tether_peak_tension_n": rig_sum["tether_peak_tension_n"],
+            "racket_floor_scrapes": rig_sum["racket_floor_scrapes"],
+            "non_rubber_floor_contacts": rig_sum["non_rubber_floor_contacts"],
+        }
+
+    return {
+        "canonical_passed": canonical_passed,
+        "canonical_total": len(trials),
+        "total_passed": canonical_passed,
+        "total_shots": len(trials),
+        "all_canonical_passed": bool(canonical_passed == len(trials)),
+        "trials": results,
+    }
+
+
+def run_sports_dagger_distillation(
+    *,
+    task: str = "soccer_goalie",
+    rounds: int = 4,
+    episodes_per_round: int = 8,
+    horizon_steps: int = 320,
+    net_arch: list[int] | None = None,
+    epochs_per_round: int = 30,
+    batch_size: int = 256,
+    learning_rate: float = 1e-3,
+    weight_decay: float = 1e-4,
+    beta_start: float = 1.0,
+    beta_decay: float = 0.55,
+    beta_min: float = 0.0,
+    seed: int = 42,
+    backend: str = "numpy",
+    device: str = "auto",
+    workers: int = 1,
+    num_random_eval: int = 0,
+    eval_shots_limit: int | None = None,
+    out_policy_path: Path | None = None,
+    out_parity_path: Path | None = None,
+    out_metrics_path: Path | None = None,
+) -> dict[str, Any]:
+    """Run F0-weighted beta-annealed DAgger distillation for a floating-base sports task."""
+    if task not in SUPPORTED_SPORTS_TASKS:
+        raise ValueError(f"Unsupported sports task {task!r}")
+    hidden_dims = list(net_arch) if net_arch is not None else [256, 256]
+
+    base_spec, _ = sg.build_soccer_goalie_scene_spec(lod="lod0")
+    base_model = base_spec.compile()
+    f0_weights = compute_f0_loss_weights(base_model, use_f0_weighting=True)
+
+    rng = np.random.default_rng(seed)
+    if backend == "torch":
+        trainer: Any = _TorchAdamMLP(
+            SPORTS_OBS_DIM,
+            hidden_dims,
+            ACTION_DIM,
+            seed=seed,
+            device=device,
+            lr=learning_rate,
+            weight_decay=weight_decay,
+        )
+        resolved_device = str(trainer.device)
+    elif backend == "numpy":
+        trainer = _NumpyAdamMLP(SPORTS_OBS_DIM, hidden_dims, ACTION_DIM, seed=seed)
+        resolved_device = "cpu"
+    else:
+        raise ValueError(f"Unsupported backend {backend!r}")
+
+    obs_buf: np.ndarray | None = None
+    act_buf: np.ndarray | None = None
+    cur_policy: dict[str, Any] | None = None
+    best_policy: dict[str, Any] | None = None
+    best_eval: dict[str, Any] | None = None
+    best_key = (-1, -1, -1e9)
+    round_logs: list[dict[str, Any]] = []
+    t0 = time.perf_counter()
+
+    for r_idx in range(int(rounds)):
+        beta = 1.0 if r_idx == 0 else max(float(beta_min), float(beta_start) * (float(beta_decay) ** r_idx))
+        jobs = [
+            {
+                "task": task,
+                "seed": int(seed + r_idx * 1000 + ep_i),
+                "beta": float(beta),
+                "horizon_steps": int(horizon_steps),
+                "policy_dict": cur_policy,
+            }
+            for ep_i in range(int(episodes_per_round))
+        ]
+        if int(workers) > 1 and len(jobs) > 1:
+            mp_method = "spawn" if (backend == "torch" or not sys.platform.startswith("linux")) else "fork"
+            ctx = multiprocessing.get_context(mp_method)
+            with ProcessPoolExecutor(max_workers=min(int(workers), len(jobs)), mp_context=ctx) as ex:
+                eps = list(ex.map(_collect_sports_episode, jobs))
+        else:
+            eps = [_collect_sports_episode(j) for j in jobs]
+
+        new_obs = np.concatenate([e["obs"] for e in eps if e["steps"] > 0], axis=0)
+        new_act = np.concatenate([e["act"] for e in eps if e["steps"] > 0], axis=0)
+        if obs_buf is None:
+            obs_buf = new_obs
+            act_buf = new_act
+        else:
+            obs_buf = np.concatenate((obs_buf, new_obs), axis=0)[-250000:]
+            act_buf = np.concatenate((act_buf, new_act), axis=0)[-250000:]
+
+        obs_mean = np.mean(obs_buf, axis=0, dtype=np.float64).astype(np.float32)
+        obs_std = np.maximum(np.std(obs_buf, axis=0, dtype=np.float64), 1e-4).astype(np.float32)
+        x_norm = np.clip((obs_buf - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32)
+
+        lr_now = float(learning_rate) * (0.85 ** r_idx)
+        loss = trainer.train_epochs(
+            x_norm,
+            act_buf,
+            f0_weights,
+            epochs=int(epochs_per_round),
+            batch_size=int(batch_size),
+            lr=lr_now,
+            weight_decay=float(weight_decay),
+            rng=rng,
+        )
+        cur_policy = build_sports_policy_dict(
+            task=task,
+            layers=trainer.to_policy_layers(),
+            obs_mean=obs_mean,
+            obs_std=obs_std,
+            policy_quality=f"distilled_qp_{task}_colab",
+            training_metadata={
+                "algorithm": "f0_weighted_beta_annealed_dagger",
+                "round": r_idx + 1,
+                "rounds_total": int(rounds),
+                "dataset_samples": int(obs_buf.shape[0]),
+                "net_arch": hidden_dims,
+                "backend": backend,
+                "device": resolved_device,
+                "seed": int(seed),
+                "train_loss": round(float(loss), 6),
+            },
+        )
+        ev = (
+            evaluate_neural_soccer_goalie(
+                cur_policy,
+                num_random_shots=int(num_random_eval),
+                seed=seed + 99,
+                eval_shots_limit=eval_shots_limit,
+            )
+            if task == "soccer_goalie"
+            else evaluate_neural_tennis_rally(
+                cur_policy,
+                eval_trials_limit=eval_shots_limit,
+            )
+        )
+        key = (int(ev["canonical_passed"]), int(ev["total_passed"]), -float(loss))
+        if key > best_key:
+            best_key = key
+            best_policy = cur_policy
+            best_eval = ev
+        round_logs.append(
+            {
+                "round": r_idx + 1,
+                "beta": round(float(beta), 4),
+                "dataset_samples": int(obs_buf.shape[0]),
+                "train_loss": round(float(loss), 6),
+                "canonical_passed": int(ev["canonical_passed"]),
+                "total_passed": int(ev["total_passed"]),
+            }
+        )
+        print(
+            f"[sports-dagger:{task}] round={r_idx + 1}/{rounds} beta={beta:.2f} "
+            f"samples={obs_buf.shape[0]} loss={loss:.6f} eval={ev['canonical_passed']}/{ev['canonical_total']} "
+            f"total={ev['total_passed']}/{ev['total_shots']}",
+            flush=True,
+        )
+
+    assert best_policy is not None
+    parity = verify_sports_policy_parity(best_policy, num_samples=4, seed=seed)
+    metrics = {
+        "schema": "humanoid-robotics/anthro-sports-distill-report/1",
+        "simulation_only": True,
+        "physical_operation_authorized": False,
+        "task": task,
+        "backend": backend,
+        "device": resolved_device,
+        "elapsed_s": round(time.perf_counter() - t0, 2),
+        "rounds": round_logs,
+        "best_eval": best_eval,
+        "parity": {
+            "max_abs_diff_stdlib_vs_numpy": parity["max_abs_diff_stdlib_vs_numpy"],
+            "passed": parity["passed"],
+        },
+    }
+    if out_policy_path is not None:
+        write_json_ascii(out_policy_path, best_policy)
+    if out_parity_path is not None:
+        write_json_ascii(out_parity_path, parity)
+    if out_metrics_path is not None:
+        write_json_ascii(out_metrics_path, metrics)
+    return metrics
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Distill Milestone 21 sports QP teachers into neural JSON policies.")
+    parser.add_argument("--task", choices=SUPPORTED_SPORTS_TASKS, default="soccer_goalie")
+    parser.add_argument("--rounds", type=int, default=6)
+    parser.add_argument("--episodes-per-round", type=int, default=16)
+    parser.add_argument("--horizon-steps", type=int, default=320)
+    parser.add_argument("--net-arch", type=str, default="256,256")
+    parser.add_argument("--epochs-per-round", type=int, default=35)
+    parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument("--weight-decay", type=float, default=1e-4)
+    parser.add_argument("--beta-decay", type=float, default=0.55)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--backend", choices=("numpy", "torch"), default="numpy")
+    parser.add_argument("--device", type=str, default="auto")
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--num-random-eval", type=int, default=5)
+    parser.add_argument("--out-policy", type=Path, required=True)
+    parser.add_argument("--out-parity", type=Path, required=True)
+    parser.add_argument("--out-metrics", type=Path, default=None)
+    args = parser.parse_args(argv)
+    arch = [int(x.strip()) for x in args.net_arch.split(",") if x.strip()]
+    report = run_sports_dagger_distillation(
+        task=args.task,
+        rounds=args.rounds,
+        episodes_per_round=args.episodes_per_round,
+        horizon_steps=args.horizon_steps,
+        net_arch=arch,
+        epochs_per_round=args.epochs_per_round,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        weight_decay=args.weight_decay,
+        beta_decay=args.beta_decay,
+        seed=args.seed,
+        backend=args.backend,
+        device=args.device,
+        workers=args.workers,
+        num_random_eval=args.num_random_eval,
+        out_policy_path=args.out_policy,
+        out_parity_path=args.out_parity,
+        out_metrics_path=args.out_metrics,
+    )
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
