@@ -123,12 +123,42 @@ def compute_foot_floor_contact_forces(
     return r_n, l_n, finite
 
 
-def solve_bilateral_grf_fista(
+def rot_z(yaw_rad: float) -> np.ndarray:
+    """Return a 3x3 world-Z horizontal rotation matrix (CCW left turn positive)."""
+    c = math.cos(float(yaw_rad))
+    s = math.sin(float(yaw_rad))
+    return np.array(
+        [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+
+
+def compute_pelvis_yaw_rad(
+    data: mujoco.MjData,
+    pelvis_id: int,
+    r_pelvis_init: np.ndarray,
+) -> float:
+    """Return horizontal pelvis yaw (rad) relative to ``stand_neutral`` (-Y forward, +CCW)."""
+    r_pelvis = data.body(pelvis_id).xmat.reshape(3, 3)
+    r_rel = wqp._det_matmat(r_pelvis, np.ascontiguousarray(r_pelvis_init.T))
+    fwd_xy = wqp._det_matvec(r_rel, np.array([0.0, -1.0, 0.0], dtype=np.float64))
+    return float(math.atan2(float(fwd_xy[0]), float(-fwd_xy[1])))
+
+
+def solve_grf_fista(
     contact_points: np.ndarray,
     com_pos: np.ndarray,
     desired_force: np.ndarray,
     desired_torque: np.ndarray,
     *,
+    w_vec: tuple[float, float, float, float, float, float] = (
+        2.5,
+        2.5,
+        2.5,
+        4.0,
+        4.0,
+        1.5,
+    ),
     friction_coeff: float = 0.70,
     max_iters: int = 80,
     point_reg_weights: np.ndarray | None = None,
@@ -149,9 +179,9 @@ def solve_bilateral_grf_fista(
         grasp[5, 3 * k + 0] = -ry
         grasp[5, 3 * k + 1] = rx
 
-    w_vec = np.array([2.5, 2.5, 2.5, 4.0, 4.0, 1.5], dtype=np.float64)
-    gw = grasp * w_vec[:, None]
-    rhs = np.concatenate((desired_force, desired_torque)) * w_vec
+    weights = np.asarray(w_vec, dtype=np.float64).reshape(6)
+    gw = grasp * weights[:, None]
+    rhs = np.concatenate((desired_force, desired_torque)) * weights
 
     reg_diag = np.zeros(3 * k_count, dtype=np.float64)
     for k in range(k_count):
@@ -206,6 +236,29 @@ def solve_bilateral_grf_fista(
     return f.reshape(k_count, 3)
 
 
+def solve_bilateral_grf_fista(
+    contact_points: np.ndarray,
+    com_pos: np.ndarray,
+    desired_force: np.ndarray,
+    desired_torque: np.ndarray,
+    *,
+    friction_coeff: float = 0.70,
+    max_iters: int = 80,
+    point_reg_weights: np.ndarray | None = None,
+) -> np.ndarray:
+    """Solve friction-cone-bounded multi-point foot GRF QP using deterministic C-BLAS."""
+    return solve_grf_fista(
+        contact_points,
+        com_pos,
+        desired_force,
+        desired_torque,
+        w_vec=(2.5, 2.5, 2.5, 4.0, 4.0, 1.5),
+        friction_coeff=friction_coeff,
+        max_iters=max_iters,
+        point_reg_weights=point_reg_weights,
+    )
+
+
 class UnweldedStandBalanceController:
     """Whole-body floating-base GRF + 71-DOF Hill-muscle FISTA QP balance controller."""
 
@@ -220,8 +273,18 @@ class UnweldedStandBalanceController:
         topology: wqp.CouplingTopology | None = None,
         *,
         data_ref: mujoco.MjData | None = None,
+        markovian_mode: bool = False,
+        gravity_scale_gains: bool = False,
+        friction_coeff: float | None = None,
     ) -> None:
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
+        self.markovian_mode = bool(markovian_mode)
+        self.gravity_scale_gains = bool(gravity_scale_gains)
+        self._friction_coeff = (
+            float(self.FRICTION_COEFF)
+            if friction_coeff is None
+            else float(friction_coeff)
+        )
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
             if model.nkey > 0:
@@ -240,6 +303,9 @@ class UnweldedStandBalanceController:
         self.toes_l_id = int(model.body("toes_l").id)
 
         self.r_pelvis_ref = d_init.body(self.pelvis_id).xmat.reshape(3, 3).copy()
+        self._r_pelvis_init = self.r_pelvis_ref.copy()
+        self._arrival_yaw_rad: float = 0.0
+        self._arrival_bound: bool = False
         self.com_init = d_init.body(self.full_body_id).subtree_com.copy()
 
         # 8 symmetric bilateral foot support points (2 heel + 2 toe per foot) stored
@@ -326,6 +392,77 @@ class UnweldedStandBalanceController:
         nu = min(int(model.nu), wqp.ANTHRO_NU)
         self._a_prev[:nu] = np.clip(data.act[:nu], 0.0, 1.0)
 
+    def bind_arrival_stance(
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        *,
+        arrival_yaw_rad: float | None = None,
+    ) -> dict[str, Any]:
+        """Rebind standing references to an arrived post-walk stance without resetting sim.
+
+        Preserves keyframe-0 local ``contact_specs`` on each foot body (which follow exact
+        foot kinematics anywhere in world XY/yaw) while updating ``com_init``, yaw-aligned
+        upright ``r_pelvis_ref``, arrived leg posture in ``q_ref``, ``_a_prev``, and
+        ``_start_time``.
+        """
+        mujoco.mj_subtreeVel(model, data)
+        yaw = (
+            compute_pelvis_yaw_rad(data, self.pelvis_id, self._r_pelvis_init)
+            if arrival_yaw_rad is None
+            else float(arrival_yaw_rad)
+        )
+        self._arrival_yaw_rad = float(yaw)
+        self._arrival_bound = True
+        self.r_pelvis_ref = wqp._det_matmat(rot_z(yaw), self._r_pelvis_init)
+        com_now = data.body(self.full_body_id).subtree_com.copy()
+        self.com_init = np.array(
+            [float(com_now[0]), float(com_now[1]), max(float(com_now[2]), float(self.com_init[2]))],
+            dtype=np.float64,
+        )
+
+        # Preserve arrived stance width, foot yaw, and differential sagittal foot
+        # stagger while centering common-mode hip flexion upright so post-walk
+        # manipulation does not inherit residual forward pelvis pitch.
+        q_arr = data.qpos[: wqp.ANTHRO_NQ].copy()
+        q_ref = self.q_ref.copy()
+        q_ref[:7] = q_arr[:7]
+        hf_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["hip_flexion_r"]])
+        hf_l_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["hip_flexion_l"]])
+        hf_diff = 0.5 * (float(q_arr[hf_r_qadr]) - float(q_arr[hf_l_qadr]))
+        q_ref[hf_r_qadr] = float(np.clip(0.020 + hf_diff, -0.18, 0.22))
+        q_ref[hf_l_qadr] = float(np.clip(0.020 - hf_diff, -0.18, 0.22))
+        for jname in (
+            "hip_adduction_r",
+            "hip_adduction_l",
+            "hip_rotation_r",
+            "hip_rotation_l",
+            "subtalar_angle_r",
+            "subtalar_angle_l",
+        ):
+            idx = self.topology.name_to_ind[jname]
+            qadr = int(self.topology.ind_qposadr[idx])
+            q_ref[qadr] = float(q_arr[qadr])
+        for jname in ("knee_angle_r", "knee_angle_l"):
+            idx = self.topology.name_to_ind[jname]
+            qadr = int(self.topology.ind_qposadr[idx])
+            q_ref[qadr] = float(np.clip(float(q_arr[qadr]), 0.03, 0.09))
+        for jname in ("ankle_angle_r", "ankle_angle_l"):
+            idx = self.topology.name_to_ind[jname]
+            qadr = int(self.topology.ind_qposadr[idx])
+            q_ref[qadr] = 0.025
+        self.q_ref = self.topology.apply_couplings(q_ref, clamp_limits=True)
+
+        nu = min(int(model.nu), wqp.ANTHRO_NU)
+        self._a_prev[:nu] = np.clip(data.act[:nu], 0.0, 1.0)
+        self._start_time = float(data.time)
+        return {
+            "arrival_yaw_rad": float(yaw),
+            "arrival_yaw_deg": float(math.degrees(yaw)),
+            "com_init_m": [float(v) for v in self.com_init],
+            "start_time_s": float(self._start_time),
+        }
+
     def compute_ctrl(
         self,
         model: mujoco.MjModel,
@@ -336,6 +473,10 @@ class UnweldedStandBalanceController:
         com = data.body(self.full_body_id).subtree_com.copy()
         com_vel = data.subtree_linvel[self.full_body_id].copy()
 
+        if self.markovian_mode:
+            nu = min(int(model.nu), wqp.ANTHRO_NU)
+            self._a_prev[:nu] = np.clip(data.act[:nu], 0.0, 1.0)
+
         # Read bilateral foot touch sensors to modulate contact regularization when
         # one foot partially unloads during strong lateral pushes.
         r_sens = float(data.sensor("r_foot").data[0]) + float(
@@ -345,6 +486,13 @@ class UnweldedStandBalanceController:
             data.sensor("l_toes").data[0]
         )
         total_sens = r_sens + l_sens
+        g_ratio = (
+            min(1.5, max(0.12, self.gravity_mps2 / 9.81))
+            if self.gravity_scale_gains
+            else 1.0
+        )
+        sens_total_min = 20.0 * g_ratio if self.gravity_scale_gains else 20.0
+        sens_unload_max = 5.0 * g_ratio if self.gravity_scale_gains else 5.0
 
         pts = np.empty((len(self.contact_specs), 3), dtype=np.float64)
         reg_w = np.ones(len(self.contact_specs), dtype=np.float64)
@@ -355,24 +503,41 @@ class UnweldedStandBalanceController:
             pts[k, 0] = float(wp[0])
             pts[k, 1] = float(wp[1])
             pts[k, 2] = 0.0
-            if total_sens > 20.0:
+            if total_sens > sens_total_min:
                 foot_load = r_sens if side == "r" else l_sens
-                if foot_load < 5.0:
+                if foot_load < sens_unload_max:
                     reg_w[k] = 3.0
 
-        x_mid = 0.5 * (float(np.min(pts[:, 0])) + float(np.max(pts[:, 0])))
-        y_mid = 0.5 * (float(np.min(pts[:, 1])) + float(np.max(pts[:, 1])))
         elapsed = max(0.0, float(data.time) - self._start_time)
-        s_ramp = min(1.0, elapsed / self.COM_RAMP_S)
-        com_tgt = np.array(
-            [
-                x_mid,
-                (1.0 - s_ramp) * float(self.com_init[1])
-                + s_ramp * (y_mid + self.COM_Y_OFFSET_M),
-                float(self.com_init[2]) - self.COM_Z_DROP_M,
-            ],
-            dtype=np.float64,
-        )
+        s_ramp = 1.0 if self.markovian_mode else min(1.0, elapsed / self.COM_RAMP_S)
+        if self._arrival_bound and abs(self._arrival_yaw_rad) > 1e-9:
+            mid_xy = np.mean(pts[:, :2], axis=0)
+            c_y = math.cos(self._arrival_yaw_rad)
+            s_y = math.sin(self._arrival_yaw_rad)
+            # Heading back vector e_back(yaw) = [-sin(yaw), cos(yaw)]
+            tgt_xy = mid_xy + self.COM_Y_OFFSET_M * np.array(
+                [-s_y, c_y], dtype=np.float64
+            )
+            com_tgt = np.array(
+                [
+                    (1.0 - s_ramp) * float(self.com_init[0]) + s_ramp * float(tgt_xy[0]),
+                    (1.0 - s_ramp) * float(self.com_init[1]) + s_ramp * float(tgt_xy[1]),
+                    float(self.com_init[2]) - self.COM_Z_DROP_M,
+                ],
+                dtype=np.float64,
+            )
+        else:
+            x_mid = 0.5 * (float(np.min(pts[:, 0])) + float(np.max(pts[:, 0])))
+            y_mid = 0.5 * (float(np.min(pts[:, 1])) + float(np.max(pts[:, 1])))
+            com_tgt = np.array(
+                [
+                    x_mid,
+                    (1.0 - s_ramp) * float(self.com_init[1])
+                    + s_ramp * (y_mid + self.COM_Y_OFFSET_M),
+                    float(self.com_init[2]) - self.COM_Z_DROP_M,
+                ],
+                dtype=np.float64,
+            )
 
         r_pelvis = data.body(self.pelvis_id).xmat.reshape(3, 3)
         ori_err = 0.5 * (
@@ -386,9 +551,26 @@ class UnweldedStandBalanceController:
         )
         pelvis_omega = self._vel6[0:3].copy()
 
-        ax = float(np.clip(45.0 * (com_tgt[0] - com[0]) - 15.0 * com_vel[0], -2.8, 2.8))
-        ay = float(np.clip(45.0 * (com_tgt[1] - com[1]) - 15.0 * com_vel[1], -2.8, 2.8))
-        az = float(np.clip(95.0 * (com_tgt[2] - com[2]) - 22.0 * com_vel[2], -5.0, 5.0))
+        if self.gravity_scale_gains:
+            g_sqrt = math.sqrt(g_ratio)
+            kp_xy = 45.0 * g_ratio
+            kd_xy = 15.0 * g_sqrt
+            lim_xy = 2.8 * g_ratio
+            kp_z = 95.0 * g_ratio
+            kd_z = 22.0 * g_sqrt
+            lim_z = min(5.0 * g_ratio, 0.75 * self.gravity_mps2)
+            ax = float(np.clip(kp_xy * (com_tgt[0] - com[0]) - kd_xy * com_vel[0], -lim_xy, lim_xy))
+            ay = float(np.clip(kp_xy * (com_tgt[1] - com[1]) - kd_xy * com_vel[1], -lim_xy, lim_xy))
+            az = float(np.clip(kp_z * (com_tgt[2] - com[2]) - kd_z * com_vel[2], -lim_z, lim_z))
+            ori_kp = 900.0 * max(0.35, g_ratio)
+            ori_kd = 140.0 * max(0.45, g_sqrt)
+            tau_des = ori_kp * ori_err - ori_kd * pelvis_omega
+        else:
+            ax = float(np.clip(45.0 * (com_tgt[0] - com[0]) - 15.0 * com_vel[0], -2.8, 2.8))
+            ay = float(np.clip(45.0 * (com_tgt[1] - com[1]) - 15.0 * com_vel[1], -2.8, 2.8))
+            az = float(np.clip(95.0 * (com_tgt[2] - com[2]) - 22.0 * com_vel[2], -5.0, 5.0))
+            tau_des = 900.0 * ori_err - 140.0 * pelvis_omega
+
         f_des = np.array(
             [
                 self.total_mass_kg * ax,
@@ -397,14 +579,13 @@ class UnweldedStandBalanceController:
             ],
             dtype=np.float64,
         )
-        tau_des = 900.0 * ori_err - 140.0 * pelvis_omega
 
         f_pts = solve_bilateral_grf_fista(
             pts,
             com,
             f_des,
             tau_des,
-            friction_coeff=self.FRICTION_COEFF,
+            friction_coeff=self._friction_coeff,
             max_iters=80,
             point_reg_weights=reg_w,
         )

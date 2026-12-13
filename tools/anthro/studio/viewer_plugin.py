@@ -59,6 +59,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
     _trace_r_force: list[float] | None = None
     _trace_l_force: list[float] | None = None
     _trace_swing_clr: list[float] | None = None
+    _trace_yaw_deg: list[float] | None = None
+    _trace_stance_w: list[float] | None = None
     _trace_mode: str = ""
     _trace_sample_idx: int = 0
 
@@ -79,6 +81,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             or self._trace_r_force is None
             or self._trace_l_force is None
             or self._trace_swing_clr is None
+            or self._trace_yaw_deg is None
+            or self._trace_stance_w is None
         ):
             self._trace_x = []
             self._trace_com_z = []
@@ -86,6 +90,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             self._trace_r_force = []
             self._trace_l_force = []
             self._trace_swing_clr = []
+            self._trace_yaw_deg = []
+            self._trace_stance_w = []
         return (
             self._trace_x,
             self._trace_com_z,
@@ -103,10 +109,17 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         rfs.clear()
         lfs.clear()
         sws.clear()
+        if self._trace_yaw_deg is not None:
+            self._trace_yaw_deg.clear()
+        if self._trace_stance_w is not None:
+            self._trace_stance_w.clear()
         self._trace_sample_idx = 0
 
     def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
         xs, coms, tilts, rfs, lfs, sws = self._ensure_trace_buffers()
+        assert self._trace_yaw_deg is not None and self._trace_stance_w is not None
+        yaws = self._trace_yaw_deg
+        widths = self._trace_stance_w
         mode = snapshot.play_mode
         is_physics = mode in (
             "physics_tonic",
@@ -123,6 +136,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_yaw_turn_qp",
+            "physics_unwelded_loco_manip_qp",
+            "physics_unwelded_lunar_step_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
@@ -131,6 +147,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         tilt_val = float(getattr(snapshot, "pelvis_tilt_deg", 0.0))
         sw_raw = getattr(snapshot, "step_swing_foot_clearance_mm", None)
         sw_val = 0.0 if sw_raw is None else float(sw_raw)
+        yaw_val = float(getattr(snapshot, "pelvis_yaw_deg", 0.0))
+        w_raw = getattr(snapshot, "stance_width_mm", None)
+        w_val = 0.0 if w_raw is None else float(w_raw)
         if is_physics:
             x_val = float(snapshot.sim_time)
             if xs and x_val < xs[-1]:
@@ -141,6 +160,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 rfs[-1] = float(snapshot.r_foot_force_n)
                 lfs[-1] = float(snapshot.l_foot_force_n)
                 sws[-1] = sw_val
+                yaws[-1] = yaw_val
+                widths[-1] = w_val
                 return
         else:
             x_val = float(self._trace_sample_idx)
@@ -152,6 +173,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         rfs.append(float(snapshot.r_foot_force_n))
         lfs.append(float(snapshot.l_foot_force_n))
         sws.append(sw_val)
+        yaws.append(yaw_val)
+        widths.append(w_val)
 
         limit = max(16, int(self.max_trace_samples))
         if len(xs) > limit:
@@ -162,6 +185,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             del rfs[:overflow]
             del lfs[:overflow]
             del sws[:overflow]
+            del yaws[:overflow]
+            del widths[:overflow]
 
     @messages.handler
     def on_state_snapshot(
@@ -313,6 +338,21 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_bipedal_step",
                 "Unwelded Bipedal Stepping###PresetUnweldedBipedalStepBtn",
                 "One-click unwelded 416-muscle dynamic\nalternating 4-step forward walk & recovery.",
+            ),
+            (
+                "unwelded_yaw_turn",
+                "Unwelded Yaw Turn (-25 deg)###PresetUnweldedYawTurnBtn",
+                "One-click unwelded 6-step progressive\n-25 deg yaw turn with stance-width preservation.",
+            ),
+            (
+                "unwelded_walk_and_pick",
+                "Unwelded Walk & Pick###PresetUnweldedWalkPickBtn",
+                "One-click zero-reset walk-to-workbench\nfollowed by tabletop vial pick-and-place.",
+            ),
+            (
+                "unwelded_lunar_step",
+                "Unwelded Lunar Step (0.165 g)###PresetUnweldedLunarStepBtn",
+                "One-click Moon gravity (0.165 g)\nelastomer-rubber 4-step bipedal walk.",
             ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
@@ -927,12 +967,18 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(ch_shift):.2f} mm" if ch_shift is not None else "-",
                         )
                     )
-                if s.play_mode == "physics_unwelded_bipedal_step_qp":
+                if s.play_mode in (
+                    "physics_unwelded_bipedal_step_qp",
+                    "physics_unwelded_yaw_turn_qp",
+                    "physics_unwelded_lunar_step_qp",
+                ):
                     st_r_clr = getattr(s, "step_r_foot_clearance_mm", None)
                     st_l_clr = getattr(s, "step_l_foot_clearance_mm", None)
                     st_sw_clr = getattr(s, "step_swing_foot_clearance_mm", None)
                     st_fwd = getattr(s, "step_forward_progress_m", None)
                     st_cfwd = getattr(s, "step_com_forward_progress_m", None)
+                    st_yaw = float(getattr(s, "pelvis_yaw_deg", 0.0))
+                    st_width = getattr(s, "stance_width_mm", None)
                     telemetry_rows.append(
                         (
                             "Step Phase",
@@ -979,6 +1025,51 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(st_cfwd):+.4f} m" if st_cfwd is not None else "-",
                         )
                     )
+                    telemetry_rows.append(("Pelvis Yaw", f"{st_yaw:+.2f} deg"))
+                    telemetry_rows.append(
+                        (
+                            "Stance Width",
+                            f"{float(st_width):.1f} mm" if st_width is not None else "-",
+                        )
+                    )
+                if s.play_mode == "physics_unwelded_loco_manip_qp":
+                    lm_stage = int(getattr(s, "loco_manip_stage", 0))
+                    lm_lbl = (
+                        "1: Approach Walk"
+                        if lm_stage == 1
+                        else ("2: Workbench Pick & Place" if lm_stage == 2 else "-")
+                    )
+                    lm_gerr = getattr(s, "loco_manip_goal_xy_err_mm", None)
+                    lm_w = getattr(s, "stance_width_mm", None)
+                    telemetry_rows.append(("Loco-Manip Stage", lm_lbl))
+                    telemetry_rows.append(
+                        ("Loco-Manip Phase", str(getattr(s, "loco_manip_phase", "") or "-"))
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Grasp Retained",
+                            "yes"
+                            if bool(getattr(s, "loco_manip_grasp_retained", False))
+                            else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Goal XY Error",
+                            f"{float(lm_gerr):.1f} mm" if lm_gerr is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Stance Width",
+                            f"{float(lm_w):.1f} mm" if lm_w is not None else "-",
+                        )
+                    )
+                grav_g = float(getattr(s, "gravity_g", 1.0))
+                phys_cov = str(getattr(s, "physical_covering", "none"))
+                if abs(grav_g - 1.0) > 1e-4 or phys_cov != "none":
+                    telemetry_rows.append(("Gravity", f"{grav_g:.3f} g"))
+                    telemetry_rows.append(("Physical Covering", phys_cov))
                 if s.play_mode in (
                     "physics_stand_balance_qp",
                     "physics_unwelded_pick_place_qp",
@@ -986,6 +1077,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_unwelded_bimanual_tote_qp",
                     "physics_unwelded_chained_workflow_qp",
                     "physics_unwelded_bipedal_step_qp",
+                    "physics_unwelded_yaw_turn_qp",
+                    "physics_unwelded_loco_manip_qp",
+                    "physics_unwelded_lunar_step_qp",
                 ):
                     telemetry_rows.append(
                         (
@@ -1040,6 +1134,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_yaw_turn_qp",
+            "physics_unwelded_loco_manip_qp",
+            "physics_unwelded_lunar_step_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
@@ -1061,6 +1158,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_yaw_turn_qp",
+            "physics_unwelded_loco_manip_qp",
+            "physics_unwelded_lunar_step_qp",
         ):
             if implot.BeginPlot(
                 "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
@@ -1072,7 +1172,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 finally:
                     implot.EndPlot()
 
-        if self.state.play_mode == "physics_unwelded_bipedal_step_qp":
+        if self.state.play_mode in (
+            "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_yaw_turn_qp",
+            "physics_unwelded_lunar_step_qp",
+        ):
             if implot.BeginPlot(
                 "Swing Foot Clearance##AnthroSwingClearancePlot",
                 imgui.Vec2(-1.0, 110.0),
@@ -1081,6 +1185,24 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     implot.SetupAxes(x_label, "mm", axis_flags, axis_flags)
                     if xs:
                         implot.PlotLine("Swing clr (mm)", xs, sws)
+                finally:
+                    implot.EndPlot()
+
+        if self.state.play_mode in (
+            "physics_unwelded_yaw_turn_qp",
+            "physics_unwelded_loco_manip_qp",
+            "physics_unwelded_lunar_step_qp",
+        ):
+            assert self._trace_yaw_deg is not None and self._trace_stance_w is not None
+            if implot.BeginPlot(
+                "Pelvis Yaw & Stance Width##AnthroYawWidthPlot",
+                imgui.Vec2(-1.0, 110.0),
+            ):
+                try:
+                    implot.SetupAxes(x_label, "deg / mm", axis_flags, axis_flags)
+                    if xs:
+                        implot.PlotLine("Yaw (deg)", xs, self._trace_yaw_deg)
+                        implot.PlotLine("Width (mm)", xs, self._trace_stance_w)
                 finally:
                     implot.EndPlot()
 

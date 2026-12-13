@@ -1269,15 +1269,21 @@ class AnthroStudioMuJoCoTests(unittest.TestCase):
             if not env.get("DISPLAY") and "MUJOCO_GL" not in env:
                 env["MUJOCO_GL"] = "osmesa"
 
+            cmd = [
+                sys.executable,
+                str(studiod_path),
+                "--workspace_dir=tools/anthro/studio",
+                "--headless_test_steps=3",
+                f"--session_file={session_file}",
+                f"--runtime_dir={runtime_dir}",
+            ]
+            if "--trust_workspace_plugins" in studiod_path.read_text(
+                encoding="utf-8", errors="ignore"
+            ):
+                cmd.append("--trust_workspace_plugins")
+
             proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(studiod_path),
-                    "--workspace_dir=tools/anthro/studio",
-                    "--headless_test_steps=3",
-                    f"--session_file={session_file}",
-                    f"--runtime_dir={runtime_dir}",
-                ],
+                cmd,
                 cwd=str(REPO_ROOT),
                 env=env,
                 capture_output=True,

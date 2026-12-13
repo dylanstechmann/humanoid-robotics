@@ -603,3 +603,135 @@ owner-reviewed work.
      - Track A combined heavy + mid-transport nudge (`pp_combined_mass1p15_nudge_transport_pos_x_40n`): `70d683d8410f5c097b709b5951356cab3249d001fb50c394b1d47195ae637782`
      - Track B continuous chained loaded-tote workflow (`run_unwelded_chained_workflow_harness`): `09f280568fa254e14fdde5624d52e4ebf26a8998350d5c0c5c459c83278d3f37`
      - Track C dynamic 4-step bipedal walk (`run_bipedal_step_harness`): `b41c5837fe930feab37e280551f07a8582ccfb28f5a07e5a19f2e4a94d54ab4a`
+
+---
+
+## 11. M20 Yaw-Invariant Stepping, Zero-Reset Loco-Manipulation, Non-Biological Coverings & Moon/Mars Suite, and Colab A100 MJWarp RL Audit
+
+All M20 checks below are exploratory agent-run MuJoCo `4.1.0` / `mujoco_warp`
+`4.1.0` (`Apache-2.0`) simulation audits on `MyoHub/myo_sim` (`0.2.5`,
+`Apache-2.0`) anatomy (distinct from owner-reviewed checks), preserving
+canonical `robots/anthro-01/model/*` (`261` files, `3,100,132` bytes),
+`robots/anthro-01/coverings.json`, `robots/anthro-01/policies/smoke_untrained.json`,
+`OBS_DIM=1515`, `ACTION_DIM=416`, `simulation_only: true`,
+`physical_operation_authorized: false`, `manufacturing_release: false`, and
+`BG-001..BG-015` `UNRESOLVED`.
+
+1. **Track A -- Yaw-Invariant Stepping, Anti-Slip Stance-Width Preservation & Goal Arrival (`tools/anthro/bipedal_step_qp.py`, `--mode locomotion_v2_suite`, schema `humanoid-robotics/unwelded-locomotion-v2-suite/1`):**
+   - Shared deterministic C-BLAS `solve_grf_fista` (`stand_balance_qp.py`) and
+     `wqp._det_dot` heading-frame projections pass **8/8** suite checks strictly
+     under `pelvis_weld_stand=False`, zero external wrenches, and zero `qpos`
+     rewrites:
+     - `straight_6step_stance_preserved`: `6/6` steps, `prog=0.706 m`,
+       `yaw=-0.49 deg`, `end_w=145.3 mm`, `min_recover_w=138.1 mm`,
+       `max_tilt=11.43 deg`.
+     - `turn_left_25deg_6step` (`target_stance_width_m=0.162`): `6/6` steps,
+       `yaw=+24.66 deg` (`err=0.34 deg`), `end_w=141.8 mm`,
+       `min_recover_w=128.1 mm`, `prog=0.648 m`, `max_tilt=11.18 deg`.
+     - `turn_right_25deg_6step` (`target_stance_width_m=0.162`): `6/6` steps,
+       `yaw=-25.89 deg` (`err=0.89 deg`), `end_w=160.7 mm`,
+       `min_recover_w=151.8 mm`, `prog=0.670 m`, `max_tilt=11.18 deg`.
+     - `turn_right_30deg_6step` (`target_stance_width_m=0.162`): `6/6` steps,
+       `yaw=-30.26 deg` (`err=0.26 deg`), `end_w=155.4 mm`,
+       `min_recover_w=155.1 mm`, `prog=0.642 m`, `max_tilt=11.18 deg`.
+     - `disturbed_turn_right_25deg_mid_swing_6ns` (`+40 N X x 0.15 s = 6.0 N*s`
+       at `5.25 s`, `target_stance_width_m=0.162`): `6/6` steps,
+       `yaw=-26.54 deg` (`err=1.54 deg`), `end_w=156.9 mm`,
+       `min_recover_w=151.7 mm`, `prog=0.676 m`, `max_tilt=11.18 deg`.
+     - `goal_directed_arrival_4step` (`goal_xy_m=(0.0, -0.325)`): `4/4` steps,
+       `goal_xy_error_mm=20.058 mm`, `yaw=-0.99 deg`, `end_w=141.3 mm`,
+       `min_recover_w=131.5 mm`, `prog=0.406 m`.
+     - Fail-closed checks (`fail_closed_tonic_baseline` and
+       `fail_closed_extreme_push_turn` at `-340 N Y x 0.35 s = 119 N*s`):
+       `passed=False`, `completed_steps=0`, `nan_free=True`.
+2. **Track B -- Continuous Zero-Reset Walk-to-Workbench Loco-Manipulation (`tools/anthro/loco_manipulation_qp.py`, `--mode suite`, schema `humanoid-robotics/unwelded-loco-manip-suite/1`):**
+   - Combines a 4-step floating-base approach walk (`goal_xy_m=(0.0, -0.345)`,
+     `workbench_pos=(-0.025, -0.925, 0.0)`) with closed-loop 3-DOF neutral-thumb
+     PD hold during approach walking, zero-reset `bind_arrival_stance` handoff,
+     and post-walk unwelded manipulation (`0` approach workbench contacts, `0`
+     hand-table/hand-tote penetrations), passing **7/7** suite checks:
+     - `walk_to_workbench_tabletop_pick_place`: `passed=True`,
+       `lift_ret=1.000`, `tr_ret=1.000`, `peak_slip=16.5 mm`,
+       `place_xy=24.0 mm`, `max_tilt=11.29 deg`, `bilateral_support=1.0`.
+     - `walk_to_workbench_vial_to_tote`: `passed=True`, `lift_ret=1.000`,
+       `tr_ret=1.000`, `peak_slip=18.2 mm`, `place_xy=26.3 mm`,
+       `inside_cavity=True`, `min_wall_margin=89.158 mm`, `max_tilt=11.29 deg`.
+     - `walk_to_workbench_mid_lift_nudge_6ns` (`+40 N X x 0.15 s` at `14.0 s`):
+       `passed=True`, `lift_ret=1.000`, `tr_ret=1.000`, `peak_slip=16.5 mm`,
+       `place_xy=24.3 mm`, `max_tilt=11.29 deg`.
+     - `walk_to_workbench_v2t_mid_transport_nudge_6ns` (`+40 N X x 0.15 s` at
+       `16.5 s`): `passed=True`, `lift_ret=1.000`, `tr_ret=1.000`,
+       `peak_slip=18.2 mm`, `place_xy=29.9 mm`, `inside_cavity=True`,
+       `min_wall_margin=91.715 mm`, `max_tilt=11.29 deg`.
+     - Fail-closed checks (`fail_closed_truncated_walk_short`,
+       `fail_closed_truncated_grasp`, `fail_closed_extreme_push`): `3/3` fail
+       closed cleanly (`passed=False`, `nan_free=True`).
+3. **Track E -- Non-Biological Physical Coverings & Earth/Mars/Moon Gravity Suite (`tools/anthro/env_covering_suite.py`, `--mode suite`, schema `humanoid-robotics/env-covering-suite/1`):**
+   - Evaluates `none` (`+0.0 kg`), `printed_polymer` (`+3.2 kg`),
+     `printed_metal` (`+7.4 kg`), and additive simulation-only
+     `elastomer_rubber` (`+4.2 kg`, compliant non-marking sole
+     `sole_solref=(0.021, 1.2)`) across Earth (`1.000 g`), Mars (`0.378 g`),
+     and Moon (`0.165 g`) with `geom_priority=1`, `geom_margin=0.0` (restoring
+     accurate `mjSENS_TOUCH` foot force readings under stiff/low-g soles),
+     scaled torsional/rolling floor friction, `hands_unobscured: true`, and
+     explicit `bioprinted_skin` deferral (`ValueError`). Passes **22/22** checks:
+     - `12/12` standing balance cells (4 coverings x 3 gravities, gravity-scaled
+       disturbance pushes, full bilateral support).
+     - `5/5` bipedal stepping trials across Earth/Mars/Moon coverings, including
+       `4/4` alternating lunar stepping (`elastomer_rubber`, `0.165 g`:
+       `prog=0.263 m`, `com_prog=0.252 m`, `max_tilt=10.15 deg`,
+       `min_clearance=11.09 mm`, `end_total_foot_sensor_n=141.1 N`).
+     - `3/3` covering-loaded unwelded manipulation trials (`printed_polymer`,
+       `printed_metal`, `elastomer_rubber`: `100%/100%` lift/transport
+       retention, `place_xy=17.31-23.5 mm`, `0` penetrations).
+     - `2/2` fail-closed checks (`moon_ice_slip` at `mu=0.05` and
+       `mars_extreme_push`).
+4. **Track C -- Colab A100 CUDA MJWarp Benchmarks & Neural Policies (`rl/`):**
+   - Executed on Google Colab **NVIDIA A100-SXM4-80GB** (`12` CPUs,
+     `mujoco==4.1.0`, `mujoco-warp==4.1.0`, `warp-lang==1.20.1`,
+     `torch==2.14.1+cu130`; `9.05` CU total spend from `2,467.16` to
+     `2,458.11` CU; `0` active sessions verified post-run):
+     - **CUDA MJWarp Scaling (`scaling_cuda_a100_graph.json` vs `eager`):**
+       Peak **`204,640.56 env_steps/s` (`409.28x` RT, `5.004 ms/batch`,
+       `overflow_bits=0`) at `nworld=1024`** with CUDA graphs (`99,688.3` at
+       `256`, `33,857.9` at `64`, `9,391.1` at `16`, `2,260.3` at `4`, `636.8`
+       at `1`), a **`3.11x`** speedup over eager CUDA (`65,811.56 env_steps/s`,
+       `131.62x` RT at `1024`).
+     - **CUDA MJWarp Parity (`parity_cuda_a100.json`, 20 steps):**
+       `overflow_bits=0`, `non_finite=False`, `contact_mismatches={}`, Level 2
+       `max_qpos_abs=6.624e-7` (`norm=0.065`), `max_qvel_abs=3.313e-4`
+       (`norm=0.317`, `3x` below `9.915e-4` f32 baseline), `1` ambiguous
+       contact step (`step 18`, `max_qacc_abs=0.2732`, `norm=2.390`), plus
+       expected near-zero float32 sparse `M` rounding (`max_abs=2.083e-5`).
+     - **Promoted Standing Policy (`robots/anthro-01/policies/trained_stand_balance_colab.json`):**
+       6-round multi-covering/push DAgger (`128x128 -> 416`, `29,918` samples,
+       `"quality": "distilled_qp_stand"`, `4.346e-6` stdlib/NumPy parity).
+       Independently verified locally on float64 CPU: `1000.0/1000` steps
+       (`10.00 s`, `0` collapses across `4` parallel envs, `mean_com_z=0.9365 m`,
+       `min_com_z=0.9339 m`, `r/l_duty=0.9995/0.9998`), `6/6` `50-60 N`
+       4-direction push recoveries (`6.0 s`, `max_tilt <= 6.83 deg`), `4/4`
+       Earth coverings (`6.0 s`, `max_tilt <= 7.13 deg`), and `2/4` zero-shot
+       Mars survival (`printed_metal`, `elastomer_rubber`; other Mars/Moon
+       cells honestly drift after `4.21-5.25 s`).
+     - **GPU MJWarp PPO & Un-Promoted Walking Candidates:** KL-guarded
+       `train_mjwarp_ppo.py` ran `1.51M` steps at `27,508` physics steps/s
+       (`overflow_bits=0`, improving stand survival from `221.3` to `800.5/1000`,
+       still below DAgger's `1000.0/1000`); SB3 `--init-from-policy --device cuda`
+       verified at `479.4` steps/s (`3.269e-6` parity). Bipedal walking DAgger
+       (`gait_period_s=7.2`, `5.958 s` mean survival, `3/4` collapsing) and
+       MJWarp PPO (`+0.277 m` forward progress, `3.647 s` survival, `4/4`
+       collapsing) were honestly NOT promoted into `robots/anthro-01/policies/`.
+5. **Track D -- MuJoCo Studio (`15` Presets), CI (`23` Modules), & 4-CPU `OPENBLAS_CORETYPE` Determinism:**
+   - Adds `unwelded_yaw_turn`, `unwelded_walk_and_pick`, and
+     `unwelded_lunar_step` presets with exact `t = 0` harness parity and
+     `<= 1e-12` `SimHistory` backward-scrub/resume parity, registers
+     `tests/test_anthro_m20.py` in `.github/workflows/ci.yml`, and documents
+     the wood-free, `bioprinted_skin`-deferred M21-M23 roadmap in
+     `docs/rl-task-suite-roadmap.md`.
+   - Verified bit-for-bit identical canonical JSON SHA-256 hashes across
+     `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen` (`OPENBLAS_NUM_THREADS=1`,
+     compact `json.dumps(..., sort_keys=True, ensure_ascii=True)`):
+     - M19 4-step bipedal regression (`run_bipedal_step_harness`): `5447feabe4fd0208fcb4d15d33291b1f8488b34c4a03008f530f3dbe9bdb83a2` (CLI `indent=2` digest `b41c5837fe930feab37e280551f07a8582ccfb28f5a07e5a19f2e4a94d54ab4a` preserved)
+     - M20 Track A 6-step `-25 deg` yaw turn (`turn_right_25deg_6step`): `3b0e467bbe0f809bfd1e602faaae07fb28ce319477b8300a1b27ff564e35cb48`
+     - M20 Track B zero-reset walk-to-workbench tabletop (`run_unwelded_loco_manip_harness(task='tabletop')`): `4c4a737f1986a57d4f202d7ef3f7351eb9f5c3a14ad984822be61a76e50a08e8`
+     - M20 Track E lunar `0.165 g` `elastomer_rubber` 4-step walk (`run_env_covering_step_trial`): `e481fcbac70512b0f09b59c1a37bdfc2b1eae0b0dab772b9de9308e12b14d623`

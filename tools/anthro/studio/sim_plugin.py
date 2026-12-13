@@ -55,6 +55,12 @@ _UNWELDED_GEN: int = 0
 _STEP_MOD: Any = None
 _STEP_MTIME: float = 0.0
 _STEP_GEN: int = 0
+_LOCO_MOD: Any = None
+_LOCO_MTIME: float = 0.0
+_LOCO_GEN: int = 0
+_ENV_COV_MOD: Any = None
+_ENV_COV_MTIME: float = 0.0
+_ENV_COV_GEN: int = 0
 
 ANTHRO_NQ = 129
 ANTHRO_NV = 128
@@ -241,6 +247,62 @@ def _get_fresh_step() -> tuple[Any, int]:
         _STEP_GEN += 1
     return _STEP_MOD, _STEP_GEN
 
+
+def _get_fresh_loco_manip() -> tuple[Any, int]:
+    global _LOCO_MOD, _LOCO_MTIME, _LOCO_GEN
+    _get_fresh_qp()
+    _get_fresh_balance()
+    _get_fresh_unwelded()
+    _get_fresh_step()
+    if _LOCO_MOD is None:
+        from tools.anthro import loco_manipulation_qp as mod
+
+        _LOCO_MOD = mod
+        _LOCO_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _LOCO_MTIME = path.stat().st_mtime
+        except OSError:
+            _LOCO_MTIME = 0.0
+        return _LOCO_MOD, _LOCO_GEN
+    path = Path(_LOCO_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _LOCO_MOD, _LOCO_GEN
+    if cur_mtime != _LOCO_MTIME or not hasattr(_LOCO_MOD, "UnweldedLocoManipStepper"):
+        _LOCO_MOD = importlib.reload(_LOCO_MOD)
+        _LOCO_MTIME = cur_mtime
+        _LOCO_GEN += 1
+    return _LOCO_MOD, _LOCO_GEN
+
+
+def _get_fresh_env_covering() -> tuple[Any, int]:
+    global _ENV_COV_MOD, _ENV_COV_MTIME, _ENV_COV_GEN
+    if _ENV_COV_MOD is None:
+        from tools.anthro import env_covering_suite as mod
+
+        _ENV_COV_MOD = mod
+        _ENV_COV_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _ENV_COV_MTIME = path.stat().st_mtime
+        except OSError:
+            _ENV_COV_MTIME = 0.0
+        return _ENV_COV_MOD, _ENV_COV_GEN
+    path = Path(_ENV_COV_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _ENV_COV_MOD, _ENV_COV_GEN
+    if cur_mtime != _ENV_COV_MTIME or not hasattr(
+        _ENV_COV_MOD, "apply_non_bio_covering_and_gravity"
+    ):
+        _ENV_COV_MOD = importlib.reload(_ENV_COV_MOD)
+        _ENV_COV_MTIME = cur_mtime
+        _ENV_COV_GEN += 1
+    return _ENV_COV_MOD, _ENV_COV_GEN
+
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
 )
@@ -334,6 +396,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
     include_workbench: bool = False
     include_prop: bool = False
     tote_pos: tuple[float, float, float] | None = None
+    workbench_pos: tuple[float, float, float] | None = None
+    gravity_g: float = 1.0
+    physical_covering: str = "none"
     pelvis_weld_stand: bool = False
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
@@ -453,6 +518,18 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _st_fwd_prog_m: float | None = None
     _st_com_fwd_prog_m: float | None = None
     _st_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
+    _st_mode: str = ""
+    _st_pelvis_yaw_deg: float = 0.0
+    _st_stance_width_mm: float | None = None
+    _lm_stepper: Any = None
+    _lm_mod_gen: int = -1
+    _lm_start_time: float | None = None
+    _lm_stage: int = 0
+    _lm_phase: str = ""
+    _lm_grasp_retained: bool = False
+    _lm_goal_xy_err_mm: float | None = None
+    _lm_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
+    _overlay_applied_model_id: int = -1
     _active_preset: str = ""
 
     @staticmethod
@@ -497,7 +574,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
     @staticmethod
     def _is_bipedal_step_mode(mode: str) -> bool:
-        return mode == "physics_unwelded_bipedal_step_qp"
+        return mode in (
+            "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_yaw_turn_qp",
+            "physics_unwelded_lunar_step_qp",
+        )
+
+    @staticmethod
+    def _is_loco_manip_mode(mode: str) -> bool:
+        return mode == "physics_unwelded_loco_manip_qp"
 
     @staticmethod
     def _is_balance_mode(mode: str) -> bool:
@@ -508,6 +593,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_yaw_turn_qp",
+            "physics_unwelded_loco_manip_qp",
+            "physics_unwelded_lunar_step_qp",
         )
 
     @staticmethod
@@ -527,6 +615,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_yaw_turn_qp",
+            "physics_unwelded_loco_manip_qp",
+            "physics_unwelded_lunar_step_qp",
         )
 
     @staticmethod
@@ -535,34 +626,31 @@ class AnthroSimPlugin(plugin.SimPlugin):
             return None
         return (float(val[0]), float(val[1]), float(val[2]))
 
+    def _matches_preset_spec(self, spec: dict[str, Any]) -> bool:
+        return bool(
+            bool(spec["include_workbench"]) == bool(self.include_workbench)
+            and bool(spec["include_tote"]) == bool(self.include_tote)
+            and bool(spec["include_prop"]) == bool(self.include_prop)
+            and bool(spec["pelvis_weld_stand"]) == bool(self.pelvis_weld_stand)
+            and bool(spec["dynamic_props"]) == bool(self.dynamic_props)
+            and self._normalize_tote_pos(spec.get("tote_pos"))
+            == self._normalize_tote_pos(self.tote_pos)
+            and self._normalize_tote_pos(spec.get("workbench_pos"))
+            == self._normalize_tote_pos(self.workbench_pos)
+            and abs(float(spec.get("gravity_g", 1.0)) - float(self.gravity_g)) < 1e-6
+            and str(spec.get("physical_covering", "none")) == str(self.physical_covering)
+            and str(spec["play_mode"]) == str(self.play_mode)
+        )
+
     def _resolve_active_preset(self) -> str:
         specs = getattr(user_messages, "WORKBENCH_PRESET_SPECS", {})
-        cur_tote_pos = self._normalize_tote_pos(self.tote_pos)
-        if self._active_preset in specs:
-            spec = specs[self._active_preset]
-            if (
-                bool(spec["include_workbench"]) == bool(self.include_workbench)
-                and bool(spec["include_tote"]) == bool(self.include_tote)
-                and bool(spec["include_prop"]) == bool(self.include_prop)
-                and bool(spec["pelvis_weld_stand"]) == bool(self.pelvis_weld_stand)
-                and bool(spec["dynamic_props"]) == bool(self.dynamic_props)
-                and self._normalize_tote_pos(spec.get("tote_pos")) == cur_tote_pos
-                and str(spec["play_mode"]) == str(self.play_mode)
-            ):
-                return self._active_preset
+        if self._active_preset in specs and self._matches_preset_spec(
+            specs[self._active_preset]
+        ):
+            return self._active_preset
         for name in getattr(user_messages, "WORKBENCH_PRESETS", ()):
             spec = specs.get(name)
-            if spec is None:
-                continue
-            if (
-                bool(spec["include_workbench"]) == bool(self.include_workbench)
-                and bool(spec["include_tote"]) == bool(self.include_tote)
-                and bool(spec["include_prop"]) == bool(self.include_prop)
-                and bool(spec["pelvis_weld_stand"]) == bool(self.pelvis_weld_stand)
-                and bool(spec["dynamic_props"]) == bool(self.dynamic_props)
-                and self._normalize_tote_pos(spec.get("tote_pos")) == cur_tote_pos
-                and str(spec["play_mode"]) == str(self.play_mode)
-            ):
+            if spec is not None and self._matches_preset_spec(spec):
                 return str(name)
         return ""
 
@@ -637,12 +725,17 @@ class AnthroSimPlugin(plugin.SimPlugin):
 
     def _build_spec(self) -> mujoco.MjSpec:
         composer = _get_fresh_composer()
-        return composer.build_anthro_visual_spec(
+        spec = composer.build_anthro_visual_spec(
             lod=self.lod,
             covering=self.covering,
             hair_pigment=self.hair_pigment,
             iris_pigment=self.iris_pigment,
             include_workbench=self.include_workbench,
+            workbench_pos=(
+                self.workbench_pos
+                if self.workbench_pos is not None
+                else composer.DEFAULT_WORKBENCH_POS
+            ),
             include_tote=self.include_tote,
             tote_pos=self.tote_pos,
             include_prop=self.include_prop,
@@ -651,6 +744,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             strip_freejoint=False,
             include_floor=True,
         )
+        if abs(float(self.gravity_g) - 1.0) > 1e-9:
+            spec.option.gravity = [0.0, 0.0, -9.81 * float(self.gravity_g)]
+        return spec
 
     def _reset_pp_slip_state(self) -> None:
         self._pp_slip_reference = None
@@ -728,6 +824,18 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._st_fwd_prog_m = None
         self._st_com_fwd_prog_m = None
         self._st_ctrl_history = None
+        self._st_mode = ""
+        self._st_pelvis_yaw_deg = 0.0
+        self._st_stance_width_mm = None
+
+    def _reset_loco_manip_state(self) -> None:
+        self._lm_stepper = None
+        self._lm_start_time = None
+        self._lm_stage = 0
+        self._lm_phase = ""
+        self._lm_grasp_retained = False
+        self._lm_goal_xy_err_mm = None
+        self._lm_ctrl_history = None
 
     def _reset_qp_state(self) -> None:
         self._qp_q_stand = None
@@ -750,6 +858,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._reset_balance_state()
         self._reset_chained_state()
         self._reset_step_state()
+        self._reset_loco_manip_state()
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -1779,14 +1888,44 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if (
             self._st_start_time is not None
             and float(data.time) < float(self._st_start_time) - 1e-9
-        ):
+        ) or (self._st_mode and self._st_mode != self.play_mode):
             self._reset_step_state()
         if self._st_controller is None:
-            self._st_controller = step_mod.UnweldedBipedalStepController(
-                model,
-                self._qp_topology,
-                data_ref=data,
-            )
+            if self.play_mode == "physics_unwelded_yaw_turn_qp":
+                self._st_controller = step_mod.UnweldedBipedalStepController(
+                    model,
+                    self._qp_topology,
+                    data_ref=data,
+                    num_steps=6,
+                    stride_scale=0.68,
+                    recover_steps=200,
+                    heading_frame=True,
+                    preserve_stance_width=True,
+                    target_yaw_deg=-25.0,
+                )
+            elif self.play_mode == "physics_unwelded_lunar_step_qp":
+                self._st_controller = step_mod.UnweldedBipedalStepController(
+                    model,
+                    self._qp_topology,
+                    data_ref=data,
+                    num_steps=4,
+                    stride_scale=0.60,
+                    recover_steps=200,
+                    heading_frame=True,
+                    preserve_stance_width=True,
+                    gravity_scale_gains=True,
+                    friction_coeff=0.70,
+                    first_shift_steps=125,
+                    transfer_shift_steps=135,
+                    swing_steps=60,
+                )
+            else:
+                self._st_controller = step_mod.UnweldedBipedalStepController(
+                    model,
+                    self._qp_topology,
+                    data_ref=data,
+                )
+            self._st_mode = self.play_mode
             self._st_start_time = float(data.time)
             self._st_controller.reset(tonic=self.tonic_level, data=data)
             self._st_ctrl_history = []
@@ -1851,6 +1990,113 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._st_sw_clr_mm = None if sw_clr is None else float(sw_clr)
         self._st_fwd_prog_m = None if fwd is None else float(fwd)
         self._st_com_fwd_prog_m = None if cfwd is None else float(cfwd)
+        pyaw = info.get("pelvis_yaw_deg")
+        swidth = info.get("stance_width_mm")
+        self._st_pelvis_yaw_deg = 0.0 if pyaw is None else float(pyaw)
+        self._st_stance_width_mm = None if swidth is None else float(swidth)
+
+    def _ensure_loco_manip_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        lm_mod, lm_gen = _get_fresh_loco_manip()
+        if self._qp_mod_gen != qp_gen or self._lm_mod_gen != lm_gen:
+            self._qp_topology = None
+            self._lm_stepper = None
+            self._qp_mod_gen = qp_gen
+            self._lm_mod_gen = lm_gen
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._lm_start_time is not None
+            and float(data.time) < float(self._lm_start_time) - 1e-9
+        ):
+            self._reset_loco_manip_state()
+        if self._lm_stepper is None:
+            self._lm_stepper = lm_mod.UnweldedLocoManipStepper(
+                model,
+                self._qp_topology,
+                data,
+                task="tabletop",
+            )
+            self._lm_start_time = float(data.time)
+            self._lm_stepper.reset(tonic=self.tonic_level, data=data)
+            self._lm_ctrl_history = []
+            self._qp_resync_controller = float(data.time) > 1e-9
+        if self._qp_resync_controller:
+            self._resync_loco_manip_from_history_or_data(model, data)
+            self._qp_resync_controller = False
+        return lm_mod, self._lm_stepper
+
+    def _resync_loco_manip_from_history_or_data(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._lm_stepper is None:
+            return
+        sim_t = float(data.time)
+        dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
+        if self._lm_ctrl_history:
+            self._lm_ctrl_history = [
+                entry for entry in self._lm_ctrl_history if entry[0] <= sim_t + 1e-9
+            ]
+        if self._lm_ctrl_history:
+            grid_t, ctrl_h, _state_before, state_after = self._lm_ctrl_history[-1]
+            if sim_t < grid_t + dt_ctrl - 1e-9:
+                self._lm_stepper.restore_state(state_after)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t <= grid_t + dt_ctrl + 1e-9:
+                self._lm_stepper.restore_state(state_after)
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                return
+
+    def _update_loco_manip_telemetry(self, info: dict[str, Any]) -> None:
+        raw_stage = info.get("stage", 0)
+        if raw_stage == "approach_walk":
+            self._lm_stage = 1
+        elif raw_stage == "post_walk_manip":
+            self._lm_stage = 2
+        elif isinstance(raw_stage, int):
+            self._lm_stage = raw_stage
+        else:
+            self._lm_stage = 0
+        self._lm_phase = str(info.get("phase", "") or "")
+        self._lm_grasp_retained = bool(info.get("grasp_retained", False))
+        gerr = info.get("goal_xy_error_mm")
+        self._lm_goal_xy_err_mm = None if gerr is None else float(gerr)
+        pyaw = info.get("pelvis_yaw_deg")
+        swidth = info.get("stance_width_mm")
+        self._st_pelvis_yaw_deg = 0.0 if pyaw is None else float(pyaw)
+        self._st_stance_width_mm = None if swidth is None else float(swidth)
+
+    def _compute_loco_manip_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        _lm_mod, stepper = self._ensure_loco_manip_qp(model, data)
+        t0 = 0.0 if self._lm_start_time is None else float(self._lm_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        grid_t = t0 + float(ctrl_step) * dt_ctrl
+        state_before = stepper.capture_state()
+        ctrl, info = stepper.step_at(model, data, ctrl_step, dt_ctrl)
+        state_after = stepper.capture_state()
+        if self._lm_ctrl_history is None:
+            self._lm_ctrl_history = []
+        self._lm_ctrl_history = [
+            entry for entry in self._lm_ctrl_history if entry[0] < grid_t - 1e-9
+        ]
+        self._lm_ctrl_history.append(
+            (float(grid_t), ctrl.copy(), state_before, state_after)
+        )
+        if len(self._lm_ctrl_history) > 3500:
+            del self._lm_ctrl_history[: len(self._lm_ctrl_history) - 3500]
+        self._update_loco_manip_telemetry(info)
+        return ctrl
 
     def _compute_bipedal_step_qp_ctrl(
         self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
@@ -2013,6 +2259,23 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     model, data, global_ctrl_step=ctrl_step
                 )
             self._update_step_telemetry(self._st_controller.last_step_info)
+        elif self._is_loco_manip_mode(self.play_mode):
+            if self._lm_stepper is None:
+                return
+            t0 = 0.0 if self._lm_start_time is None else float(self._lm_start_time)
+            sim_t = float(data.time)
+            if sim_t < t0 - 1e-9:
+                self._reset_loco_manip_state()
+                return
+            if restore_state and self._lm_ctrl_history:
+                matching = [
+                    entry for entry in self._lm_ctrl_history if entry[0] <= sim_t + 1e-9
+                ]
+                if matching:
+                    grid_t, _, state_before, state_after = matching[-1]
+                    use_state = state_before if sim_t <= grid_t + 1e-9 else state_after
+                    self._lm_stepper.restore_state(use_state)
+            self._update_loco_manip_telemetry(self._lm_stepper.last_info)
         elif (
             self.play_mode == "physics_workbench_qp"
             and self._qp_target_pos is not None
@@ -2188,6 +2451,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         is_bm = self._is_bimanual_mode(self.play_mode)
         is_ch = self._is_chained_mode(self.play_mode)
         is_st = self._is_bipedal_step_mode(self.play_mode)
+        is_lm = self._is_loco_manip_mode(self.play_mode)
         pelvis_up = float(data.body("pelvis").xmat.reshape(3, 3)[2, 1])
         pelvis_tilt_deg = (
             math.degrees(math.acos(min(1.0, max(-1.0, pelvis_up))))
@@ -2434,6 +2698,26 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 if is_st and self._st_com_fwd_prog_m is not None
                 else None
             ),
+            gravity_g=round(float(self.gravity_g), 4),
+            physical_covering=str(self.physical_covering),
+            pelvis_yaw_deg=round(
+                float(self._st_pelvis_yaw_deg) if (is_st or is_lm) else 0.0, 2
+            ),
+            stance_width_mm=(
+                round(float(self._st_stance_width_mm), 2)
+                if (is_st or is_lm) and self._st_stance_width_mm is not None
+                else None
+            ),
+            loco_manip_stage=(int(self._lm_stage) if is_lm else 0),
+            loco_manip_phase=(self._lm_phase if is_lm else ""),
+            loco_manip_grasp_retained=(
+                bool(self._lm_grasp_retained) if is_lm else False
+            ),
+            loco_manip_goal_xy_err_mm=(
+                round(float(self._lm_goal_xy_err_mm), 2)
+                if is_lm and self._lm_goal_xy_err_mm is not None
+                else None
+            ),
         )
 
     def _publish_snapshot(
@@ -2454,6 +2738,16 @@ class AnthroSimPlugin(plugin.SimPlugin):
     @messages.handler
     def on_post_model(self, event: messages.PostModelEvent) -> None:
         self._refresh_available_policies()
+        if (
+            self.physical_covering != "none" or abs(float(self.gravity_g) - 1.0) > 1e-9
+        ) and id(event.model) != self._overlay_applied_model_id:
+            env_cov_mod, _ = _get_fresh_env_covering()
+            env_cov_mod.apply_non_bio_covering_and_gravity(
+                event.model,
+                covering=self.physical_covering,
+                gravity_g=float(self.gravity_g),
+            )
+            self._overlay_applied_model_id = id(event.model)
         self._actuator_names = tuple(
             mujoco.mj_id2name(event.model, int(mujoco.mjtObj.mjOBJ_ACTUATOR), i)
             or f"act_{i}"
@@ -2499,6 +2793,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._bal_mod_gen = -1
             self._uw_mod_gen = -1
             self._st_mod_gen = -1
+            self._lm_mod_gen = -1
             self._reset_qp_state()
             self.handle.reload()
 
@@ -2608,6 +2903,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_dyn = bool(getattr(event, "dynamic_props", self.dynamic_props))
         new_hair = str(getattr(event, "hair_pigment", self.hair_pigment))
         new_iris = str(getattr(event, "iris_pigment", self.iris_pigment))
+        ev_grav = getattr(event, "gravity_g", None)
+        new_grav = float(self.gravity_g if ev_grav is None else ev_grav)
+        ev_pcov = getattr(event, "physical_covering", None)
+        new_pcov = str(self.physical_covering if ev_pcov is None else ev_pcov)
         if new_hair not in user_messages.HAIR_PIGMENTS:
             new_hair = self.hair_pigment
         if new_iris not in user_messages.IRIS_PIGMENTS:
@@ -2622,6 +2921,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or new_dyn != self.dynamic_props
             or new_hair != self.hair_pigment
             or new_iris != self.iris_pigment
+            or abs(new_grav - float(self.gravity_g)) > 1e-6
+            or new_pcov != self.physical_covering
         )
         if changed:
             self.covering = event.covering
@@ -2629,10 +2930,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.include_workbench = new_wb
             self.include_prop = new_prop
             self.tote_pos = None
+            self.workbench_pos = None
             self.pelvis_weld_stand = new_weld
             self.dynamic_props = new_dyn
             self.hair_pigment = new_hair
             self.iris_pigment = new_iris
+            self.gravity_g = new_grav
+            self.physical_covering = new_pcov
+            self._overlay_applied_model_id = -1
             self._active_preset = self._resolve_active_preset()
             self.handle.reload()
 
@@ -2774,6 +3079,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_tote = bool(spec["include_tote"])
         new_prop = bool(spec["include_prop"])
         new_tote_pos = self._normalize_tote_pos(spec.get("tote_pos"))
+        new_wb_pos = self._normalize_tote_pos(spec.get("workbench_pos"))
+        new_grav = float(spec.get("gravity_g", 1.0))
+        new_pcov = str(spec.get("physical_covering", "none"))
+        new_cov = str(spec.get("covering", self.covering))
+        if new_cov not in user_messages.COVERING_MODES:
+            new_cov = self.covering
         new_weld = bool(spec["pelvis_weld_stand"])
         new_dyn = bool(spec["dynamic_props"])
         new_mode = str(spec["play_mode"])
@@ -2785,6 +3096,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or new_tote != self.include_tote
             or new_prop != self.include_prop
             or new_tote_pos != self._normalize_tote_pos(self.tote_pos)
+            or new_wb_pos != self._normalize_tote_pos(self.workbench_pos)
+            or abs(new_grav - float(self.gravity_g)) > 1e-6
+            or new_pcov != self.physical_covering
+            or new_cov != self.covering
             or new_weld != self.pelvis_weld_stand
             or new_dyn != self.dynamic_props
         )
@@ -2792,9 +3107,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self.include_tote = new_tote
         self.include_prop = new_prop
         self.tote_pos = new_tote_pos
+        self.workbench_pos = new_wb_pos
+        self.gravity_g = new_grav
+        self.physical_covering = new_pcov
+        self.covering = new_cov
         self.pelvis_weld_stand = new_weld
         self.dynamic_props = new_dyn
         self.play_mode = new_mode
+        if scene_changed:
+            self._overlay_applied_model_id = -1
         if new_clip in user_messages.CLIP_NAMES:
             self.clip = new_clip
         if new_hand in user_messages.HAND_POSTURES:
@@ -2848,6 +3169,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_chained_workflow"
         elif self.play_mode == "physics_unwelded_bipedal_step_qp":
             target_preset = "unwelded_bipedal_step"
+        elif self.play_mode == "physics_unwelded_yaw_turn_qp":
+            target_preset = "unwelded_yaw_turn"
+        elif self.play_mode == "physics_unwelded_loco_manip_qp":
+            target_preset = "unwelded_walk_and_pick"
+        elif self.play_mode == "physics_unwelded_lunar_step_qp":
+            target_preset = "unwelded_lunar_step"
         else:
             target_preset = "pick_place_tabletop"
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
@@ -2956,6 +3283,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ):
                 self._resync_step_from_history_or_data(event.model, event.data)
                 self._qp_resync_controller = False
+            elif (
+                self._is_loco_manip_mode(self.play_mode)
+                and self._qp_resync_controller
+                and self._lm_stepper is not None
+            ):
+                self._resync_loco_manip_from_history_or_data(event.model, event.data)
+                self._qp_resync_controller = False
             need_ctrl = (
                 self._last_policy_ctrl is None
                 or self._last_policy_ctrl_time is None
@@ -2989,6 +3323,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
                         event.model, event.data, dt_ctrl
                     )
                     grid_t0 = self._st_start_time
+                elif self._is_loco_manip_mode(self.play_mode):
+                    ctrl = self._compute_loco_manip_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                    grid_t0 = self._lm_start_time
                 elif self._is_balance_mode(self.play_mode):
                     ctrl = self._compute_balance_qp_ctrl(event.model, event.data)
                     grid_t0 = self._bal_start_time

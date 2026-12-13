@@ -15,9 +15,12 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, fifteen one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
-  `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`),
+  `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
+  `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
+  `unwelded_bimanual_tote`, `unwelded_chained_workflow`, `unwelded_bipedal_step`,
+  `unwelded_yaw_turn`, `unwelded_walk_and_pick`, `unwelded_lunar_step`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -160,3 +163,29 @@ ten M14-M18 presets, fourteen earlier play modes, and `OBS_DIM=1515` invariant:
 trace in `physics_unwelded_bipedal_step_qp` mode, synchronized across pause,
 replay (`ReplayPickPlaceEvent`), and backward/forward or mid-interval
 `SimHistory` scrubbing and resume (`<= 1e-12` `qpos` parity).
+
+## Milestone 20 Presets, Play Modes & Locomotion v2 / Loco-Manipulation / Lunar Telemetry
+
+Three one-click Milestone 20 presets and play modes extend the studio workspace
+strictly under floating-base `pelvis_weld_stand=False` physics while keeping all
+twelve M14-M19 presets, sixteen earlier play modes, `OBS_DIM=1515`, and
+`smoke_untrained.json` index-0 discovery order invariant:
+
+- `unwelded_yaw_turn` -> `physics_unwelded_yaw_turn_qp`: 6-step heading-frame
+  progressive `-25 deg` yaw turn with dual-phase double-support anti-slip
+  stance-width preservation and quiet-standing recovery.
+- `unwelded_walk_and_pick` -> `physics_unwelded_loco_manip_qp`: zero-reset
+  continuous approach walk to the workbench (`workbench_pos=(-0.025, -0.925, 0.0)`)
+  followed seamlessly by unwelded tabletop vial pick-and-place
+  (`UnweldedLocoManipStepper`, zero simulation reset between stages).
+- `unwelded_lunar_step` -> `physics_unwelded_lunar_step_qp`: Moon gravity
+  (`0.165 g`) dynamic 4-step bipedal walk with the additive simulation-only
+  `elastomer_rubber` physical covering overlay (`geom_priority=1`,
+  `hands_unobscured: true`, `bioprinted_skin` deferred).
+
+`PlaybackStateSnapshot` exposes live `gravity_g`, `physical_covering`,
+`pelvis_yaw_deg`, `stance_width_mm`, `loco_manip_stage`, `loco_manip_phase`,
+`loco_manip_grasp_retained`, and `loco_manip_goal_xy_err_mm` telemetry plus a
+live `Pelvis Yaw & Stance Width (deg / mm)` ImPlot trace, synchronized across
+exact `t = 0` harness parity and `<= 1e-12` `SimHistory` backward-scrub and
+resume parity.

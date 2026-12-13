@@ -63,6 +63,9 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_bimanual_tote_qp",
     "physics_unwelded_chained_workflow_qp",
     "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_loco_manip_qp",
+    "physics_unwelded_lunar_step_qp",
 )
 
 WORKBENCH_PRESETS: tuple[str, ...] = (
@@ -78,6 +81,9 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_bimanual_tote",
     "unwelded_chained_workflow",
     "unwelded_bipedal_step",
+    "unwelded_yaw_turn",
+    "unwelded_walk_and_pick",
+    "unwelded_lunar_step",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -211,6 +217,45 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "pelvis_weld_stand": False,
         "dynamic_props": False,
         "play_mode": "physics_unwelded_bipedal_step_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_yaw_turn": {
+        "label": "Unwelded Yaw Turn (-25 deg)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "gravity_g": 1.0,
+        "play_mode": "physics_unwelded_yaw_turn_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_walk_and_pick": {
+        "label": "Unwelded Walk & Pick",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": True,
+        "workbench_pos": (-0.025, -0.925, 0.0),
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "gravity_g": 1.0,
+        "play_mode": "physics_unwelded_loco_manip_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_lunar_step": {
+        "label": "Unwelded Lunar Step (0.165 g)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "covering": "printed_polymer",
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 0.165,
+        "play_mode": "physics_unwelded_lunar_step_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
@@ -380,6 +425,8 @@ class PlaybackStateSnapshot(messages.Snapshot):
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
     iris_pigment: str = "cyan_sensor"
+    gravity_g: float | None = None
+    physical_covering: str | None = None
     play_mode: str = "kinematic_play"
     selected_policy: str = DEFAULT_POLICY_REL
     policy_quality: str = "smoke_untrained"
@@ -444,6 +491,14 @@ class PlaybackStateSnapshot(messages.Snapshot):
     step_swing_foot_clearance_mm: float | None = None
     step_forward_progress_m: float | None = None
     step_com_forward_progress_m: float | None = None
+    gravity_g: float = 1.0
+    physical_covering: str = "none"
+    pelvis_yaw_deg: float = 0.0
+    stance_width_mm: float | None = None
+    loco_manip_stage: int = 0
+    loco_manip_phase: str = ""
+    loco_manip_grasp_retained: bool = False
+    loco_manip_goal_xy_err_mm: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -479,6 +534,8 @@ class SetSceneOptionsEvent(messages.Event):
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
     iris_pigment: str = "cyan_sensor"
+    gravity_g: float | None = None
+    physical_covering: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)

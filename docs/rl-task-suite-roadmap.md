@@ -1,0 +1,152 @@
+# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-23)
+
+> **Scope & Safety Notice:** This repository is a personal hobby and learning
+> project developed with AI assistance. All simulation benchmarks, neural
+> policies, and task environments described below are strictly simulation-only
+> (`simulation_only: true`, `physical_operation_authorized: false`,
+> `manufacturing_release: false`) with all physical hardware build gates
+> (`BG-001..015`) remaining `UNRESOLVED`. No simulation policy or harness in
+> this roadmap authorizes physical robot operation.
+
+## Purpose & Design Choices
+
+Milestone 20 establishes the locomotion v2 baseline, zero-reset
+walk-to-workbench loco-manipulation, non-biological physical covering overlays
+(`none`, `printed_polymer`, `printed_metal`, `elastomer_rubber`) across Earth
+(`1.000 g`), Mars (`0.378 g`), and Moon (`0.165 g`), and the GPU-accelerated
+`mujoco_warp 4.1.0` (`AnthroMJWarpVecEnv`) + `F0`-weighted DAgger/PPO training
+engine.
+
+This roadmap organizes the follow-on embodied RL task suite (Milestones 21-23)
+for future Colab GPU training campaigns and eventual showcase playback inside
+`living-settlement-sim`, reflecting two explicit owner design decisions:
+
+1. **Printable / modular materials only (wood workflow removed):** All
+   construction and assembly tasks use printable and modular materials
+   (printed polymer/plastic, compliant elastomer/rubber, and CNC/printed metal)
+   rather than tree felling, lumber sawing, or wooden carpentry.
+2. **Biological skin deferred:** Physical covering evaluations focus on
+   non-biological polymer, metal, and elastomer overlays; `bioprinted_skin`
+   physical dynamics remain deferred pending progress in
+   `bioprinting-workbench`.
+
+---
+
+## Milestone 21: Physical-First Sports Pilots & Safety Harness Rig
+
+**Goal:** Build the highest-priority physical-experimentation candidates first
+(`soccer_goalie` and `tennis_rally`) around a shared, reusable
+`SafetyHarnessRig` so safety constraints are baked into the reward, physics,
+and telemetry from day one.
+
+### Shared Safety Rig (`tools/anthro/safety_harness_rig.py`)
+
+| Safety Feature | Simulation Implementation | Target Guardrail |
+| :--- | :--- | :--- |
+| Overhead fall-arrest tether | Damped overhead gantry `tendon` / shock-absorbing wire attached to dorsal `torso` harness anchor (`solref="0.03 1.0"`, deadband slack zone for normal play) | Arrests falls before pelvis height drops below `0.60 m`; logs peak tether impulse |
+| Forearm racket anchor (`tennis_rally`) | Compliant cuff attached to `radius_r` + `weld` constraint locking racket handle to right palm/forearm frame | Zero unplanned racket release under high-speed swing acceleration |
+| Court surface protection | `elastomer_rubber` non-marking sole overlay (`geom_priority=1`, `friction=1.25`, `solref=(0.021, 1.2)`) + live tangential shear/slip monitor | Bounded court tangential shear impulse and zero hard-edge scuff contacts |
+| Emergency stop & energy cap | Actuator torque/velocity envelope + soft power limiter on hip/shoulder drives | Zero NaN/Inf states; bounded peak joint velocities during dives or swings |
+
+### Tasks
+
+1. **`soccer_goalie` (Goalie Lateral Shuffle & Block/Catch):**
+   - **Physics:** `dt = 0.002 s` (`frame_skip = 5`), regulation mass `0.43 kg`,
+     radius `0.11 m` soccer ball launched along randomized 3D goal-mouth
+     trajectories (`6-14 m/s`, ground rollers to mid-height shots).
+   - **Skills:** Ready crouch, rapid lateral shuffle along the goal line while
+     preserving bilateral stance width, bimanual parry/catch with compliant
+     wrist damping, and harness-arrested recovery on extreme lateral dives.
+   - **Metrics:** Shot block/catch rate, post-save upright recovery rate, peak
+     tether load, court scuff/slip score (`0` non-rubber floor contacts).
+
+2. **`tennis_rally` (Novice/Intermediate Ball-Feed Rally):**
+   - **Physics:** `dt = 0.001 s` (higher substep rate to prevent fast ball
+     tunneling through the racket stringbed), `0.058 kg` tennis ball
+     (`r = 0.0335 m`, restitution `e ~= 0.75` calibrated via contact `solref`),
+     `0.30 kg` composite racket anchored to right hand + `radius_r` cuff.
+   - **Skills:** Split-step timing, footwork adjustment to bounce landing zone,
+     forehand and backhand groundstroke swing returning novice/intermediate
+     feeds (`10-18 m/s`) back over a regulation `0.914 m` net into the
+     opponent court box.
+   - **Metrics:** In-bounds rally return rate, consecutive rally length, racket
+     cuff load margin, zero floor scrape by racket frame, upright balance
+     retention.
+
+---
+
+## Milestone 22: Kitchen & Laundry Domestic Suite
+
+**Goal:** Expand dexterous whole-body manipulation from rigid vials/totes into
+force-sensitive kitchen preparation and deformable fabric handling.
+
+| Task | Physics & Asset Strategy | Core Loco-Manipulation Skills | Key Verification Gates |
+| :--- | :--- | :--- | :--- |
+| **`fruit_juicing`** | Whole citrus/fruit proxy with force-threshold crush core + hinged manual press/juicer lever (`0.25-0.45 m` stroke) on workbench | Bimanual stabilization of juicer base, fruit placement in press cup, controlled downward forearm/trunk force application, cup pouring | Zero workbench/base tip-over, target juice-yield force integral achieved, zero finger-pinch penetration |
+| **`pancake_cooking`** | Static griddle/skillet with thermal-timer state machine, ladle + batter disc proxy, thin beveled spatula (`mass = 0.12 kg`) | Ladle dip & pour onto griddle target zone, low-clearance spatula slide under cooked pancake disc, wrist pronation/supination flip onto plate | Batter centered inside skillet, flip inversion (`cos(theta) < -0.95`) without floor drop, zero hot-zone hand contact |
+| **`laundry_handling`** | Two-tier progression: **Tier 1** hinged 4-panel rigid garment proxy for fast MJWarp PPO curriculum; **Tier 2** MuJoCo 4.1.0 `6x6` `<flexcomp>` cloth sheet with explicit MJWarp capacities (`nconmax >= 350`, `njmax >= 1800`) | Bimanual edge pinch grasp, lift-and-shake unfold, two-fold tabletop tuck, and transfer into laundry basket | Zero MJWarp contact/constraint overflow (`overflow_bits == 0`), fold aspect ratio convergence, garment fully inside basket |
+
+---
+
+## Milestone 23: Printable-Material Modular Assembly & Optional Sapling Planting
+
+**Goal:** Train whole-body loco-manipulation for modular habitat construction
+using printable/reusable materials (plastic/polymer panels, elastomer gaskets,
+and metal brackets -- zero wood, tree felling, or lumber sawing), plus an
+optional low-force biological stewardship task (sapling planting).
+
+1. **`modular_plastic_assembly` (Printable Snap-Fit / Bolted Shelter Modules):**
+   - **Materials:** Interlocking 3D-printed polymer wall/frame struts
+     (`0.8-2.0 kg`), compliant elastomer corner gaskets, and printed-metal
+     alignment pins/brackets.
+   - **Workflow:** Walk from staging rack to assembly jig -> bimanual panel
+     pick & carry -> precision slot alignment (`<= 8 mm` XY tolerance) ->
+     controlled snap-fit insertion or captive-pin seating -> repeat across
+     Earth (`1.000 g`), Mars (`0.378 g`), and Moon (`0.165 g`) gravity regimes.
+   - **Verification:** Multi-panel structural alignment tolerance, zero panel
+     drop, bilateral upright balance throughout heavy carry, and Mars/Moon
+     gravity-scaled success rate.
+
+2. **`sapling_planting` (Optional Low-Force Environmental Stewardship Task):**
+   - **Scope:** Strictly non-destructive planting (zero tree cutting/sawing):
+     carry potted nursery sapling container to prepared soil planter box, tilt
+     and seat rootball upright into cavity, and perform gentle bilateral
+     surface tamping.
+   - **Verification:** Upright stem alignment (`cos(tilt) >= 0.96`), bounded
+     rootball contact force (no crush), clean upright recovery from kneeling or
+     deep-squat posture.
+
+---
+
+## Cross-Repo Showcase Integration Pulse (Phase 5 -- Separate Sync)
+
+During active feature waves inside `humanoid-robotics`, single-repo spoke
+isolation keeps all code, policy, and test changes strictly inside this
+repository. Once Milestone 21-23 neural policies pass independent float64 CPU
+verification:
+
+1. Export compact `(qpos + prop_pose)` showcase motion clips preserving the
+   downstream `living-settlement-sim` `motion-clips.json <= 250 KiB` bundle
+   budget.
+2. Run a dedicated Integration Pulse against `living-settlement-sim` to preview
+   the verified `soccer_goalie` and `tennis_rally` clips on the existing Sports
+   Court (`project/scripts/world_builder.gd`) and the domestic / printable
+   assembly clips inside the Earth, Mars, and Moon habitat scenes, keeping
+   `simulation_only: true` badges visible in all UI overlays.
+
+---
+
+## Compute & Verification Discipline
+
+- **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP
+  teachers (`F0`-weighted clean `beta`-annealed DAgger) to bootstrap 416-muscle
+  policies, followed by zero-copy `AnthroMJWarpVecEnv` GPU PPO fine-tuning on
+  Colab A100/L4 GPUs in checkpointed `<= 45 min` segments.
+- **Independent Float64 Gate:** Every candidate policy trained in float32
+  MJWarp CUDA must pass independent float64 MuJoCo CPU verification
+  (`rl/batch_rollout.py`, `rl/export_policy.py` stdlib-vs-NumPy `< 1e-5`,
+  cross-covering & multi-gravity stress checks) before promotion into
+  `robots/anthro-01/policies/`.
+- **Credit & Provenance:** Anthro-01 musculoskeletal geometry builds on
+  `MyoHub/myo_sim` (`myo-sim==0.2.5`, Apache-2.0) running on MuJoCo `4.1.0`
+  (Apache-2.0) and `mujoco_warp 4.1.0`.

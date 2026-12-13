@@ -108,8 +108,18 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         *,
         com_y_offset_m: float = DEFAULT_UNWELDED_COM_Y_OFFSET_M,
         perturbation_hardened: bool = False,
+        arrival_data: mujoco.MjData | None = None,
+        arrival_yaw_rad: float = 0.0,
+        gravity_scale_gains: bool = False,
+        friction_coeff: float | None = None,
         **kwargs: Any,
     ) -> None:
+        if arrival_data is not None and "q_stance_base" not in kwargs:
+            kwargs["q_stance_base"] = arrival_data.qpos[: wqp.ANTHRO_NQ].copy()
+        if arrival_data is not None and "q_start" not in kwargs:
+            kwargs["q_start"] = arrival_data.qpos[: wqp.ANTHRO_NQ].copy()
+        if abs(float(arrival_yaw_rad)) > 1e-12 and "arrival_yaw_rad" not in kwargs:
+            kwargs["arrival_yaw_rad"] = float(arrival_yaw_rad)
         super().__init__(model, topology, **kwargs)
         self.perturbation_hardened = bool(perturbation_hardened)
         d_init = mujoco.MjData(model)
@@ -117,15 +127,34 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
             mujoco.mj_resetDataKeyframe(model, d_init, 0)
         mujoco.mj_forward(model, d_init)
 
+        # Keep contact_specs anchored to keyframe-0 local foot frames; rebind arrived
+        # post-walk stance via bind_arrival_stance() when arrival_data is supplied.
         self.stand_balance = sbq.UnweldedStandBalanceController(
-            model, topology, data_ref=d_init
+            model,
+            topology,
+            data_ref=d_init,
+            gravity_scale_gains=bool(gravity_scale_gains),
+            friction_coeff=friction_coeff,
         )
         self._target_com_y_offset_m = float(com_y_offset_m)
         self.stand_balance.COM_Y_OFFSET_M = float(UNWELDED_COM_Y_RAMP_START_M)
-        self.stand_balance.reset(0.05, float(d_init.time))
+        if arrival_data is not None:
+            self.stand_balance.bind_arrival_stance(
+                model,
+                arrival_data,
+                arrival_yaw_rad=(
+                    float(arrival_yaw_rad)
+                    if abs(float(arrival_yaw_rad)) > 1e-12
+                    else None
+                ),
+            )
+            d_ref_part = arrival_data
+        else:
+            self.stand_balance.reset(0.05, float(d_init.time))
+            d_ref_part = d_init
 
         leg_ind, leg_musc, leg_musc_set = _extract_leg_partition(
-            model, topology, d_init
+            model, topology, d_ref_part
         )
         self._leg_ind = leg_ind
         self._leg_musc = leg_musc
@@ -194,6 +223,10 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         reactive_grasp: bool = True,
         com_y_offset_m: float = DEFAULT_UNWELDED_COM_Y_OFFSET_M,
         perturbation_hardened: bool = False,
+        arrival_data: mujoco.MjData | None = None,
+        arrival_yaw_rad: float = 0.0,
+        gravity_scale_gains: bool = False,
+        friction_coeff: float | None = None,
     ) -> UnweldedPickPlaceStepper:
         inst = super().for_vial_to_tote(
             model,
@@ -201,15 +234,44 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
             data,
             initial_vial=initial_vial,
             place_object=place_object,
-            q_start=q_start,
+            q_start=(
+                arrival_data.qpos[: wqp.ANTHRO_NQ].copy()
+                if (q_start is None and arrival_data is not None)
+                else q_start
+            ),
             lift_height_m=lift_height_m,
             phase_steps=phase_steps,
             tabletop_z=tabletop_z,
             reactive_grasp=reactive_grasp,
+            q_stance_base=(
+                arrival_data.qpos[: wqp.ANTHRO_NQ].copy()
+                if arrival_data is not None
+                else None
+            ),
+            arrival_yaw_rad=arrival_yaw_rad,
         )
         if not isinstance(inst, UnweldedPickPlaceStepper):
             raise TypeError(f"Expected UnweldedPickPlaceStepper, got {type(inst).__name__}")
         inst._target_com_y_offset_m = float(com_y_offset_m)
+        inst.stand_balance.gravity_scale_gains = bool(gravity_scale_gains)
+        if friction_coeff is not None:
+            inst.stand_balance._friction_coeff = float(friction_coeff)
+        if arrival_data is not None:
+            inst.stand_balance.bind_arrival_stance(
+                model,
+                arrival_data,
+                arrival_yaw_rad=(
+                    float(arrival_yaw_rad)
+                    if abs(float(arrival_yaw_rad)) > 1e-12
+                    else None
+                ),
+            )
+            inst.last_balance_info["com_z_m"] = float(
+                arrival_data.body(inst.stand_balance.full_body_id).subtree_com[2]
+            )
+            inst.last_balance_info["pelvis_tilt_deg"] = sbq.compute_pelvis_tilt_deg(
+                arrival_data, inst.stand_balance.pelvis_id
+            )
         if perturbation_hardened:
             inst.perturbation_hardened = True
             inst.kp_null[inst.wrist_mask_prox] = float(inst.PERTURB_KP_WN)

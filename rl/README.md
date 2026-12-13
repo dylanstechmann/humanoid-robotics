@@ -29,13 +29,16 @@ via `uv run --no-project`:
 | File | Dependencies | Role |
 | :--- | :--- | :--- |
 | `rl/reference_gait.py` | Pure stdlib | Deterministic normative motion curves (`stand_neutral`, `idle_breathing`, `walk`, `work_reach`) and hand postures (`open`, `power_grasp`, `pinch`, `point`) respecting all joint limits and all 51 equality couplings. |
-| `rl/anthro_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | `AnthroEnv(gymnasium.Env)` on `robots/anthro-01/model/anthro01_physics.xml` supporting `stand_balance`, `track_reference_gait` with configurable joint-group imitation MSE weights (`imitation_group_weights`), optional `pelvis_weld_stand=True`, and optional `render_mode="rgb_array"`. |
-| `rl/batch_rollout.py` | PEP 723 (`mujoco==4.1.0`, `numpy`) | Multi-threaded float64 CPU policy evaluation via `mujoco.batch.Batch` (`evaluate_policy_batch`) and open-loop stateless rollouts via `mujoco.rollout.rollout` (`run_stateless_rollout`), with `--pelvis-weld-stand` and `--terminate-on-collapse` parity options. |
+| `rl/anthro_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | `AnthroEnv(gymnasium.Env)` on `robots/anthro-01/model/anthro01_physics.xml` supporting `stand_balance`, `track_reference_gait` with configurable joint-group imitation MSE weights (`imitation_group_weights`), `gravity_g` (Earth/Mars/Moon), non-biological `covering` (`none`, `printed_polymer`, `printed_metal`, `elastomer_rubber`; `bioprinted_skin` deferred), optional `pelvis_weld_stand=True`, and optional `render_mode="rgb_array"`. |
+| `rl/batch_rollout.py` | PEP 723 (`mujoco==4.1.0`, `numpy`) | Multi-threaded float64 CPU policy evaluation via `mujoco.batch.Batch` (`evaluate_policy_batch`) and open-loop stateless rollouts via `mujoco.rollout.rollout` (`run_stateless_rollout`), with `--pelvis-weld-stand`, `--terminate-on-collapse`, `--gravity-g`, and `--covering` options. |
+| `rl/distill_qp_policy.py` | PEP 723 (`mujoco==4.1.0`, `numpy`; optional `torch`) | Multi-process DAgger behavioral distillation from M17-M20 QP teachers (`stand_balance` and `bipedal_step`) into framework-free `humanoid-robotics/anthro-policy/1` JSON policies (`F0`-weighted MSE, multi-covering/push domain randomization, `obs_std >= 1e-3`, PyTorch CUDA or pure-NumPy backend). |
+| `rl/mjwarp_vec_env.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `torch`, `numpy`) | Zero-copy GPU vectorized environment (`AnthroMJWarpVecEnv`) matching `OBS_DIM=1515` (`1.788e-7` max `t=0` diff vs CPU `AnthroEnv`) with CUDA-graph capture, auto-reset, horizontal torso pushes, `gravity_g`, and non-biological `covering` support. |
+| `rl/train_mjwarp_ppo.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `torch`, `numpy`) | Zero-copy GPU PPO trainer on `AnthroMJWarpVecEnv` supporting `--init-from-policy` warm-start, `--anchor-coef` behavioral anchor, `--target-kl` early stopping, critic warmup, wall-clock guard, and direct JSON + parity-fixture export. |
 | `rl/parity_mjwarp.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `numpy`) | Stage-by-stage Level 1 (`mj_forward` vs `mjw.forward`) and Level 2 (`mj_step` vs `mjw.step`) float64-vs-float32 physics parity harness with overflow checks and normalized bounds. |
-| `rl/benchmark_mjwarp_scaling.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `numpy`) | MJWarp `nworld` throughput and scaling benchmark (`humanoid-robotics/anthro-mjwarp-scaling/1`) for CPU smoke checks and RTX 3080 `--device cuda` / `--use-cuda-graph` sweeps. |
-| `rl/train_ppo.py` | PEP 723 (+ `stable-baselines3`, `torch`) | Multi-env PPO trainer (`DummyVecEnv` / `SubprocVecEnv`, `VecNormalize`, periodic checkpointing, `--resume-model` / `--resume-vecnorm` continuation, `--imitation-weights`, JSON policy + 3-case parity fixture export). |
+| `rl/benchmark_mjwarp_scaling.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `numpy`) | MJWarp `nworld` throughput and scaling benchmark (`humanoid-robotics/anthro-mjwarp-scaling/1`) for CPU smoke checks and CUDA / `--use-cuda-graph` sweeps. |
+| `rl/train_ppo.py` | PEP 723 (+ `stable-baselines3`, `torch`) | Multi-env PPO trainer (`DummyVecEnv` / `SubprocVecEnv`, `VecNormalize`, periodic checkpointing, `--resume-model` / `--resume-vecnorm`, `--init-from-policy` / `--init-log-std` warm-start, `--imitation-weights`, `--gravity-g`, `--covering`, JSON policy + 3-case parity fixture export). |
 | `rl/export_policy.py` | Pure stdlib (+ lazy `numpy`/`torch`) | Schema validator, `humanoid-robotics/anthro-policy/1` JSON exporter, pure-Python `infer_policy_stdlib`, NumPy `infer_policy_numpy`, and parity fixture builder. |
-| `rl/train_rtx3080.ps1` | PowerShell 5.1 / 7+ | Windows one-command launcher tailored for an RTX 3080 Laptop GPU (16 GB VRAM / 8-core CPU / 64 GB RAM): runs CUDA preflight, launches `rl/train_ppo.py` (with resume and hyperparameter controls), exports via `rl/export_policy.py`, verifies PyTorch/NumPy/stdlib parity, and optionally runs `rl/batch_rollout.py` evaluation (`-RunBatchEval`). |
+| `rl/train_rtx3080.ps1` | PowerShell 5.1 / 7+ | Windows one-command launcher tailored for an RTX 3080 Laptop GPU (16 GB VRAM / 8-core CPU / 64 GB RAM): runs CUDA preflight, launches `rl/train_ppo.py` (including `-InitPolicy` / `-InitLogStd` warm-start and resume controls), exports via `rl/export_policy.py`, verifies PyTorch/NumPy/stdlib parity, and optionally runs `rl/batch_rollout.py` evaluation (`-RunBatchEval`). |
 
 ## Smoke check and local test commands
 
@@ -146,6 +149,80 @@ tendons, `51` polynomial equality couplings):
   strict `atol=1e-8` threshold due to float32 `cdof`/`cinert` rounding, without
   exceeding tolerances on downstream `qacc_smooth` or `qacc`.
 
+## Milestone 20 Colab A100 CUDA Benchmarks, DAgger Distillation & Promoted Policy
+
+Agent-run Colab A100 (`NVIDIA A100-SXM4-80GB`, `12` CPUs, `mujoco==4.1.0`,
+`mujoco-warp==4.1.0`, `warp-lang==1.20.1`, `torch==2.14.1+cu130`; `9.05` CU
+total spend across all campaigns, all results independently verified locally on
+float64 CPU; distinct from owner-reviewed work) established the first live CUDA
+MJWarp benchmarks and promoted neural standing policy for Anthro-01:
+
+### 1. Live NVIDIA A100 CUDA MJWarp Parity & Scaling
+
+- **CUDA Level 1 & Level 2 parity (`rl/parity_mjwarp.py --device cuda --steps 20`):**
+  `overflow_bits = 0`, `non_finite = false`, `contact_mismatches = {}`, Level 2
+  `max_qpos_abs = 6.624e-7` (`norm = 0.065`), `max_qvel_abs = 3.313e-4`
+  (`norm = 0.317`, `3x` below the `9.915e-4` float32-perturbed CPU shadow
+  baseline), with `1` ambiguous contact step (`step 18`, `max_qacc_abs = 0.273`,
+  `norm = 2.390`) and the expected near-zero float32 sparse `M` entry rounding
+  (`max_abs = 2.083e-5`, `qacc_smooth` within tolerance).
+- **CUDA `nworld` throughput scaling (`rl/benchmark_mjwarp_scaling.py --device cuda`):**
+  With `--use-cuda-graph`, throughput reaches **`204,640.56 env_steps/s`
+  (`409.28x` real-time, `5.004 ms/batch`, `overflow_bits = 0`) at `nworld = 1024`**
+  (`99,688.3` at `256`, `33,857.9` at `64`, `9,391.1` at `16`, `2,260.3` at `4`,
+  `636.8` at `1`), a **`3.11x` CUDA-graph speedup** over eager CUDA
+  (`65,811.56 env_steps/s`, `131.62x` real-time at `nworld = 1024`).
+
+### 2. Promoted Neural Standing Policy (`trained_stand_balance_colab.json`)
+
+`robots/anthro-01/policies/trained_stand_balance_colab.json` (`128x128` tanh
+MLP -> `416` muscles, `"quality": "distilled_qp_stand"`, `1.46 MB`, pure ASCII,
+zero QP at inference time) and its 3-case parity fixture
+`robots/anthro-01/policies/trained_stand_balance_colab_parity_fixture.json`
+(`max_stdlib_vs_numpy_err = 4.346e-6 < 1e-5`) were distilled from the M17/M20
+floating-base QP teacher via 6-round multi-covering/push DAgger
+(`rl/distill_qp_policy.py`, `29,918` teacher samples, `150.4 s` on A100 + 12
+CPUs). `robots/anthro-01/policies/smoke_untrained.json` remains untouched and
+stays first in Studio policy discovery.
+
+Independent float64 CPU evaluation (`rl/batch_rollout.py --n-envs 4 --steps 1000 --terminate-on-collapse`):
+
+- **10.0 s standing balance (Earth, `none`):** `mean_episode_length = 1000.0`
+  (`10.00 s`), `collapsed_envs = 0`, `mean_com_z = 0.9365 m`,
+  `min_com_z = 0.9339 m`, `r/l_foot_duty_cycle = 0.9995 / 0.9998`,
+  `all_finite = true`.
+- **Horizontal torso push recovery (`6.0 s`, `0.15 s` impulse at `t = 2.0 s`):**
+  **6/6 PASS** across `+50 N X`, `-50 N X`, `+50 N Y`, `-50 N Y`, `+60 N X`, and
+  `-60 N Y` (`min_com_z >= 0.9341 m`, `max_tilt <= 6.83 deg`).
+- **Non-biological covering & Mars/Moon transfer (`6.0 s`, honest zero-shot
+  evaluation of an Earth-trained policy):** **4/4 PASS on Earth** (`none`,
+  `printed_polymer`, `printed_metal`, `elastomer_rubber`; `min_com_z >= 0.9307 m`,
+  `max_tilt <= 7.13 deg`), **2/4 zero-shot PASS on Mars (`0.378 g`)**
+  (`printed_metal` and `elastomer_rubber`), while unconditioned Mars/Moon cells
+  honestly drift/collapse after `4.21-5.25 s` because Earth-calibrated muscle
+  activations overshoot `0.165 g` lunar weight by `6x`.
+
+### 3. Honest GPU MJWarp PPO & Bipedal Stepping RL Findings
+
+- **KL-guarded GPU MJWarp PPO (`rl/train_mjwarp_ppo.py`):** Warm-starting from
+  `dagger_stand_balance.json` across `256` CUDA-graph worlds ran at
+  `5,501.6` control steps/s (`27,508.1` physics steps/s, `overflow_bits = 0`,
+  `1.51M` steps in `274 s`) and improved float64 survival from `221.3` steps
+  (un-guarded PPO) to `800.5/1000` steps (`4/6` pushes, `4/4` Earth coverings),
+  while `dagger_stand_balance.json` remained superior (`1000.0/1000`, `6/6`
+  pushes) and was promoted. SB3 `rl/train_ppo.py --init-from-policy --device cuda`
+  was also verified end-to-end (`479.4` steps/s, parity `3.269e-6`).
+- **Neural bipedal stepping (`bipedal_step`, NOT promoted):** Unaliased-phase
+  10-round `256x256` DAgger (`gait_period_s = 7.2`, `63,465` samples) reached
+  `5.958 s` mean survival (`1/4` episodes surviving the full `7.2 s`, `3/4`
+  collapsing before completion), and GPU MJWarp PPO (`1.51M` steps at `27,183`
+  physics steps/s) increased forward progress to `+0.277 m` (`3.65 s` mean
+  survival, `4/4` collapsing before `7.2 s`). Neither walking candidate met the
+  zero-collapse promotion bar, so neither was checked into
+  `robots/anthro-01/policies/`; history/recurrent actors and multi-gravity PPO
+  curricula remain Milestone 21 follow-up work (see
+  [`docs/rl-task-suite-roadmap.md`](../docs/rl-task-suite-roadmap.md)).
+
 ### Offscreen rendering in `AnthroEnv`
 
 `AnthroEnv` defaults to `render_mode=None` and never mutates
@@ -224,13 +301,15 @@ Key launcher behaviors and options:
   NumPy, and pure-stdlib/JS-schema inference. Pass `-RunBatchEval` (with
   optional `-EvalEnvs`, `-EvalSteps`, `-EvalTerminateOnCollapse`) to run Step 4/4
   closed-loop float64 evaluation via `rl/batch_rollout.py`.
-- **Hyperparameters & checkpoint resume:** `-Seed` (default `42`), `-Device`
+- **Hyperparameters, warm-start & checkpoint resume:** `-Seed` (default `42`), `-Device`
   (`cuda` / `auto` / `cpu`), `-NetArch` (default `"256,256"`), `-NSteps`,
   `-BatchSize` (default `512`), `-LearningRate` (default `0.0003`),
   `-FrameSkip` (default `5`), `-MaxEpisodeSteps` (default `500`),
-  `-ImitationWeights`, `-ResumeModel` (auto-loads sibling `.vecnorm.pkl` or
-  `CheckpointCallback` `_vecnormalize_<N>_steps.pkl` unless `-ResumeVecNorm` is
-  passed), `-CheckpointFreq` (default `100000`), and `-PelvisWeldStand`.
+  `-ImitationWeights`, `-InitPolicy` / `-InitLogStd` (warm-start SB3 actor and
+  `VecNormalize` stats from a distilled JSON policy), `-ResumeModel`
+  (auto-loads sibling `.vecnorm.pkl` or `CheckpointCallback`
+  `_vecnormalize_<N>_steps.pkl` unless `-ResumeVecNorm` is passed),
+  `-CheckpointFreq` (default `100000`), and `-PelvisWeldStand`.
 
 ### Direct cross-platform CLI: standing balance (`stand_balance`)
 

@@ -79,6 +79,15 @@ Optional saved SB3 PPO .zip checkpoint path passed to --resume-model.
 Optional saved VecNormalize .pkl path passed to --resume-vecnorm (requires
 -ResumeModel; defaults to sibling .vecnorm.pkl when omitted).
 
+.PARAMETER InitPolicy
+Optional humanoid-robotics/anthro-policy/1 JSON path passed to --init-from-policy
+to warm-start actor weights and VecNormalize stats (mutually exclusive with
+-ResumeModel).
+
+.PARAMETER InitLogStd
+Initial action log_std passed to --init-log-std when -InitPolicy is supplied
+(default: -2.5 -> std ~= 0.082 so [0, 1] standing behavior is preserved).
+
 .PARAMETER CheckpointFreq
 Total timesteps between periodic SB3 checkpoints (default: 100000).
 
@@ -167,6 +176,11 @@ param(
     [string]$ResumeModel = "",
 
     [string]$ResumeVecNorm = "",
+
+    [string]$InitPolicy = "",
+
+    [ValidateRange(-10.0, 2.0)]
+    [double]$InitLogStd = -2.5,
 
     [ValidateRange(1, 2147483647)]
     [int]$CheckpointFreq = 100000,
@@ -482,6 +496,14 @@ if (-not [string]::IsNullOrWhiteSpace($ResumeVecNorm)) {
     }
     $EffectiveResumeVecNorm = Resolve-CallerPath -UserPath $ResumeVecNorm.Trim() -CallerDir $CallerDir -RepoRoot $RepoRoot
 }
+$EffectiveInitPolicy = ""
+if (-not [string]::IsNullOrWhiteSpace($InitPolicy)) {
+    if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeModel)) {
+        throw "-InitPolicy and -ResumeModel are mutually exclusive."
+    }
+    $EffectiveInitPolicy = Resolve-CallerPath -UserPath $InitPolicy.Trim() -CallerDir $CallerDir -RepoRoot $RepoRoot
+}
+$InitLogStdStr = $InitLogStd.ToString("G", [System.Globalization.CultureInfo]::InvariantCulture)
 
 if ([string]::IsNullOrWhiteSpace($Quality)) {
     if ($TotalTimesteps -ge 500000) {
@@ -559,8 +581,10 @@ $TrainPayload = New-Object System.Collections.Generic.List[string]
 [void]$TrainPayload.Add($Device)
 [void]$TrainPayload.Add("--seed")
 [void]$TrainPayload.Add($Seed.ToString())
-[void]$TrainPayload.Add("--net-arch")
-[void]$TrainPayload.Add($NetArch)
+if ([string]::IsNullOrWhiteSpace($EffectiveInitPolicy) -or $PSBoundParameters.ContainsKey("NetArch")) {
+    [void]$TrainPayload.Add("--net-arch")
+    [void]$TrainPayload.Add($NetArch)
+}
 if ($UseExplicitNSteps) {
     [void]$TrainPayload.Add("--n-steps")
     [void]$TrainPayload.Add($EffectiveNSteps.ToString())
@@ -593,6 +617,12 @@ if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeModel)) {
 if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeVecNorm)) {
     [void]$TrainPayload.Add("--resume-vecnorm")
     [void]$TrainPayload.Add($EffectiveResumeVecNorm)
+}
+if (-not [string]::IsNullOrWhiteSpace($EffectiveInitPolicy)) {
+    [void]$TrainPayload.Add("--init-from-policy")
+    [void]$TrainPayload.Add($EffectiveInitPolicy)
+    [void]$TrainPayload.Add("--init-log-std")
+    [void]$TrainPayload.Add($InitLogStdStr)
 }
 
 # Build exact CLI arguments matching rl/export_policy.py.
@@ -678,6 +708,9 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeVecNorm)) {
         Write-Host ("  ResumeVecNorm   : {0}" -f $EffectiveResumeVecNorm)
     }
+    if (-not [string]::IsNullOrWhiteSpace($EffectiveInitPolicy)) {
+        Write-Host ("  InitPolicy      : {0} (InitLogStd={1})" -f $EffectiveInitPolicy, $InitLogStdStr)
+    }
     Write-Host ("  RunBatchEval    : {0}" -f $RunBatchEval.IsPresent)
     Write-Host ("  Quality         : {0} ({1})" -f $EffectiveQuality, $QualitySource)
     Write-Host ("  RunDir          : {0}" -f $EffectiveRunDir)
@@ -744,6 +777,11 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($EffectiveResumeVecNorm)) {
         if (-not (Test-Path -LiteralPath $EffectiveResumeVecNorm -PathType Leaf)) {
             throw ("Resume VecNormalize file not found: {0}" -f $EffectiveResumeVecNorm)
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($EffectiveInitPolicy)) {
+        if (-not (Test-Path -LiteralPath $EffectiveInitPolicy -PathType Leaf)) {
+            throw ("Warm-start policy JSON file not found: {0}" -f $EffectiveInitPolicy)
         }
     }
 
