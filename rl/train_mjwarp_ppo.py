@@ -41,6 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from rl import decoupled_actor as da  # noqa: E402
 from rl.export_policy import (  # noqa: E402
     ACTION_DIM,
     DEFAULT_PHYSICS_XML_PATH,
@@ -139,11 +140,16 @@ class AnthroActorCritic(torch.nn.Module):
         *,
         activation: str = "tanh",
         init_log_std: float = -1.5,
+        arch: str = "mlp",
+        physics_xml_path: Path = DEFAULT_PHYSICS_XML_PATH,
     ) -> None:
         super().__init__()
         if activation not in ("tanh", "relu"):
             raise ValueError(f"Unsupported activation {activation!r}")
+        if arch not in ("mlp", "decoupled"):
+            raise ValueError(f"Unsupported arch {arch!r}")
         self.activation_name = activation
+        self.arch = str(arch)
         act_cls = torch.nn.Tanh if activation == "tanh" else torch.nn.ReLU
 
         def _build_mlp(out_dim: int, out_gain: float, out_bias: float) -> torch.nn.Sequential:
@@ -162,7 +168,18 @@ class AnthroActorCritic(torch.nn.Module):
             mods.append(head)
             return torch.nn.Sequential(*mods)
 
-        self.actor = _build_mlp(action_dim, 0.05, 0.05)
+        if self.arch == "decoupled":
+            h0 = int(hidden_dims[0]) // 2 if len(hidden_dims) >= 1 and int(hidden_dims[0]) >= 64 else 160
+            h1 = int(hidden_dims[1]) // 2 if len(hidden_dims) >= 2 and int(hidden_dims[1]) >= 64 else h0
+            self.actor: torch.nn.Module = da.build_torch_decoupled_actor(
+                obs_dim,
+                bal_hidden=(h0, h1),
+                man_hidden=(h0, h1),
+                activation=activation,
+                physics_xml_path=physics_xml_path,
+            )
+        else:
+            self.actor = _build_mlp(action_dim, 0.05, 0.05)
         self.critic = _build_mlp(1, 1.0, 0.0)
         self.log_std = torch.nn.Parameter(
             torch.full((action_dim,), float(init_log_std), dtype=torch.float32)
@@ -191,6 +208,11 @@ class AnthroActorCritic(torch.nn.Module):
         self, policy_dict: dict[str, Any], *, init_log_std: float
     ) -> None:
         layers = policy_dict["layers"]
+        if self.arch == "decoupled":
+            self.actor.load_from_policy_layers(layers)  # type: ignore[operator]
+            with torch.no_grad():
+                self.log_std.data.fill_(float(init_log_std))
+            return
         linears = [m for m in self.actor if isinstance(m, torch.nn.Linear)]
         if len(linears) != len(layers):
             raise ValueError(
@@ -214,6 +236,8 @@ class AnthroActorCritic(torch.nn.Module):
             self.log_std.data.fill_(float(init_log_std))
 
     def to_policy_layers(self) -> list[dict[str, Any]]:
+        if self.arch == "decoupled":
+            return list(self.actor.to_policy_layers())  # type: ignore[operator]
         linears = [m for m in self.actor if isinstance(m, torch.nn.Linear)]
         layers: list[dict[str, Any]] = []
         for idx, lin in enumerate(linears):
@@ -307,6 +331,7 @@ def train_mjwarp_ppo(
     anchor_coef: float = 0.0,
     target_kl: float | None = 0.5,
     net_arch: list[int] | None = None,
+    arch: str = "mlp",
     init_from_policy: Path | None = None,
     init_log_std: float = -2.5,
     critic_warmup_updates: int | None = None,
@@ -386,6 +411,8 @@ def train_mjwarp_ppo(
         resolved_arch,
         activation=activation,
         init_log_std=init_log_std,
+        arch=arch,
+        physics_xml_path=physics_xml_path,
     ).to(t_dev)
 
     anchor_actor: AnthroActorCritic | None = None
@@ -399,6 +426,8 @@ def train_mjwarp_ppo(
                 resolved_arch,
                 activation=activation,
                 init_log_std=init_log_std,
+                arch=arch,
+                physics_xml_path=physics_xml_path,
             ).to(t_dev)
             anchor_actor.load_actor_from_policy(init_policy_dict, init_log_std=init_log_std)
             for p in anchor_actor.parameters():
@@ -708,6 +737,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--nconmax", type=int, default=64)
     parser.add_argument("--njmax", type=int, default=512)
     parser.add_argument("--no-cuda-graph", action="store_true")
+    parser.add_argument("--arch", choices=("mlp", "decoupled"), default="mlp")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--quality-label", type=str, default="trained_colab_cuda")
@@ -740,6 +770,7 @@ def main(argv: list[str] | None = None) -> int:
         anchor_coef=args.anchor_coef,
         target_kl=args.target_kl if args.target_kl > 0.0 else None,
         net_arch=args.net_arch,
+        arch=args.arch,
         init_from_policy=args.init_from_policy,
         init_log_std=args.init_log_std,
         critic_warmup_updates=args.critic_warmup_updates,

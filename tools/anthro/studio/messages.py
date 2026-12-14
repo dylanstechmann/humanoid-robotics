@@ -71,6 +71,8 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_fruit_juicing_qp",
     "physics_unwelded_pancake_cooking_qp",
     "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_sapling_planting_qp",
 )
 
 WORKBENCH_PRESETS: tuple[str, ...] = (
@@ -94,6 +96,8 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_fruit_juicing",
     "unwelded_pancake_cooking",
     "unwelded_laundry_handling",
+    "unwelded_modular_assembly",
+    "unwelded_sapling_planting",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -336,6 +340,34 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "gravity_g": 1.0,
         "domestic_scene": "laundry_handling",
         "play_mode": "physics_unwelded_laundry_handling_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_modular_assembly": {
+        "label": "Unwelded Modular Assembly",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "assembly_scene": "modular_plastic_assembly",
+        "play_mode": "physics_unwelded_modular_assembly_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_sapling_planting": {
+        "label": "Unwelded Sapling Planting",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "assembly_scene": "sapling_planting",
+        "play_mode": "physics_unwelded_sapling_planting_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
@@ -596,6 +628,13 @@ class PlaybackStateSnapshot(messages.Snapshot):
     domestic_tether_tension_n: float = 0.0
     domestic_non_rubber_contacts: int = 0
     domestic_status: str = ""
+    assembly_scene: str = ""
+    assembly_phase: str = ""
+    assembly_primary_metric: float = 0.0
+    assembly_secondary_metric: float = 0.0
+    assembly_tether_tension_n: float = 0.0
+    assembly_non_rubber_contacts: int = 0
+    assembly_status: str = ""
 
 
 @dataclasses.dataclass(frozen=True)

@@ -939,3 +939,121 @@ five tracks while preserving canonical assets (`robots/anthro-01/model/*`),
      - Track B pancake cooking (`pancake_cooking_qp` nominal): `567718b28d9486587c966e89aa76fff5209e036313f67ac334d086e0208fdba6`
      - Track C laundry Tier 1 (`laundry_handling_qp` hinged garment): `386f3a397eeef96555b4decda0eecdec307bb0a354c3a137feb75392cc098997`
      - Track C laundry Tier 2 (`laundry_handling_qp` `6x6 <flexcomp>` cloth): `f3b0fb653d72c853c9d471ebafff31d797fc8de473c5a714c76d69e26d0d7d2e`
+
+## 14. Milestone 23 Printable-Material Modular Assembly, Non-Destructive Sapling Planting & Decoupled Colab GPU RL (Simulation Only)
+
+In this personal hobby and learning repository, agent-run MuJoCo `4.1.0`
+(`Apache-2.0`) and `mujoco_warp` `4.1.0` simulations (built on
+`MyoHub/myo_sim` `0.2.5`, `Apache-2.0`, and distinct from owner-reviewed
+checks) implement Milestone 23 across five tracks while preserving canonical
+assets (`robots/anthro-01/model/*`), `robots/anthro-01/coverings.json`,
+`robots/anthro-01/policies/smoke_untrained.json`, `OBS_DIM=1515`,
+`ACTION_DIM=416`, `simulation_only: true`,
+`physical_operation_authorized: false`, `manufacturing_release: false`,
+`protective_functions_qualified: false`, and `BG-001..BG-015` `UNRESOLVED`
+(strictly printable/modular materials only, `WOOD_USED=False`,
+`WOOD_CUTTING_USED=False`, `bioprinted_skin` deferred):
+
+1. **Track A -- Floating-Base 416-Muscle Printable-Material Modular Assembly (`tools/anthro/modular_plastic_assembly_qp.py`, `8/8 + MJWarp` PASS):**
+   - `pelvis_weld_stand=False`, `SafetyHarnessRig`, zero wood/lumber, Pin-First
+     -> Panel-Second zero-reset workflow with low-CoM steel-base captive
+     alignment pin (`0.18 kg`), 3D-printed polymer wall module (`1.20-1.80 kg`),
+     and compliant elastomer receiver dock (`<= 8.0 mm` XY gate):
+     - `nominal_earth_panel_and_pin`: `passed=True`, `max_panel_lift_mm=109.998`,
+       `panel_xy_err_mm=4.909`, `panel_z_err_mm=0.631`,
+       `panel_upright_cos=0.99999`, `pin_bore_xy_err_mm=13.979`,
+       `pin_upright_cos=0.99999`, `pin_seated_in_bore=True`,
+       `end_pelvis_tilt_deg=2.379`, `tether=0.0 N`, `non_rubber=0`.
+     - `heavy_polymer_panel_1p8kg`: `passed=True`, `max_panel_lift_mm=149.954`,
+       `panel_xy_err_mm=1.342`, `panel_z_err_mm=0.595`,
+       `panel_upright_cos=0.99999`, `end_pelvis_tilt_deg=2.350`, `tether=0.0 N`.
+     - `perturbed_xy_and_mid_carry_nudge` (`+4/-3 mm`, `+30 N` nudge at `16.5 s`):
+       `passed=True`, `max_panel_lift_mm=114.367`, `panel_xy_err_mm=4.048`,
+       `panel_z_err_mm=0.557`, `panel_upright_cos=0.99999`,
+       `pin_bore_xy_err_mm=12.984`, `pin_upright_cos=0.99999`,
+       `end_pelvis_tilt_deg=2.190`, `tether=0.0 N`.
+     - `mars_0p378g_printed_polymer`: `passed=True`, `max_panel_lift_mm=154.199`,
+       `panel_xy_err_mm=5.025`, `panel_z_err_mm=0.851`,
+       `panel_upright_cos=0.99998`, `end_pelvis_tilt_deg=0.882`, `tether=0.0 N`.
+     - `moon_0p165g_elastomer_rubber`: `passed=True`, `max_panel_lift_mm=149.086`,
+       `panel_xy_err_mm=6.034`, `panel_z_err_mm=2.101`,
+       `panel_upright_cos=0.99995`, `end_pelvis_tilt_deg=0.784`, `tether=0.0 N`.
+     - `walk_to_jig_zero_reset_assembly` (4-step approach walk -> zero-reset
+       dock seating): `passed=True`, `max_panel_lift_mm=124.684`,
+       `panel_xy_err_mm=4.016`, `panel_z_err_mm=0.595`,
+       `panel_upright_cos=0.99999`, `end_pelvis_tilt_deg=4.991`, `tether=0.0 N`.
+     - `fail_closed_tonic_limp_collapse` (`expectation_met=True`,
+       `peak_tether_tension_n=2098.276 N`, `min_pelvis_z_m=0.65722 m`) &
+       `fail_closed_obstructed_slot_misaligned` (`expectation_met=True`,
+       rejected at `panel_xy_err_mm=37.241`, `panel_z_err_mm=76.403`,
+       `panel_upright_cos=0.82274`, `tether=0.0 N`).
+     - `mjwarp_capacity_gate`: `available=True`, `nworld=2`, `steps=20`,
+       `max_nacon=48 < 256`, `max_nefc=193 < 1200`, `overflow_bits=0`,
+       `nan_free=True`, `passed=True`.
+2. **Track B -- Floating-Base 416-Muscle Non-Destructive Sapling Planting (`tools/anthro/sapling_planting_qp.py`, `6/6` PASS):**
+   - `pelvis_weld_stand=False`, `SafetyHarnessRig`, `WOOD_CUTTING_USED=False`,
+     `NON_DESTRUCTIVE_STEWARDSHIP=True`: Stage 1 gentle tactile pickup & upright
+     seating (`0.18 kg` rootball plug) -> zero-reset Stage 2 knee-flexion crouch
+     (`>= 12 mm`), bilateral soil-collar tamping, and upright recovery:
+     - `nominal_earth_sapling_plant`: `passed=True`, `max_sapling_lift_mm=223.739`,
+       `cavity_xy_err_mm=22.644`, `cavity_z_err_mm=0.086`, `stem_upright_cos=1.0`,
+       `peak_rootball_hand_force_n=62.774`, `tamp_l/r=42/195`,
+       `peak_tamp_force_n=32.454`, `crouch_drop_mm=12.656`,
+       `upright_recovery_err_mm=1.191`, `end_pelvis_tilt_deg=6.132`, `tether=0.0 N`.
+     - `perturbed_xy_and_wet_rootball` (`+2/-2 mm`, `1.15x` mass): `passed=True`,
+       `cavity_xy_err_mm=23.753`, `stem_upright_cos=1.0`, `tamp_l/r=32/227`,
+       `peak_tamp_force_n=35.970`, `crouch_drop_mm=13.510`,
+       `end_pelvis_tilt_deg=6.421`, `tether=0.0 N`.
+     - `mars_greenhouse_0p378g_sapling_plant` (`0.378 g`, `printed_polymer`):
+       `passed=True`, `cavity_xy_err_mm=32.163`, `stem_upright_cos=1.0`,
+       `tamp_l/r=187/315`, `peak_tamp_force_n=59.991`, `crouch_drop_mm=12.277`,
+       `end_pelvis_tilt_deg=2.439`, `tether=0.0 N`.
+     - `mid_tamp_torso_nudge_recovery` (`+30 N` torso push at `11.40 s`):
+       `passed=True`, `cavity_xy_err_mm=22.644`, `tamp_l/r=151/131`,
+       `peak_tamp_force_n=28.626`, `crouch_drop_mm=12.441`,
+       `end_pelvis_tilt_deg=6.783`, `tether=0.0 N`.
+     - `fail_closed_tonic_limp_collapse` (`expectation_met=True`,
+       `peak_tether_tension_n=2125.248 N`, `min_pelvis_z_m=0.63754 m`) &
+       `fail_closed_blocked_cavity_reject` (`expectation_met=True`, rejected at
+       `348.998 mm` XY, `tether=0.0 N`).
+3. **Track C -- Block-Diagonal Decoupled Actor (`rl/decoupled_actor.py`) & Colab L4 GPU RL (`7.89 CU`, `0` Promoted):**
+   - `DecoupledAnthroMLP` partitions `416 = 290` Leg+Trunk + `126` Arm+Hand and
+     packs into standard 2-hidden-layer JSON (`max_offdiag_l1=0.0`,
+     `max_offdiag_l2=0.0`, `strictly_block_diagonal=True`). Executed on Google
+     Colab **NVIDIA L4** (`12` CPUs, `7.89 CU` total spend from `2,446.29` to
+     `2,438.40 CU`, `0` active sessions verified post-run):
+     - `pancake_cooking` (`192+192` decoupled, Campaign 5D): **`2/3` full local
+       float64 passes** (`nominal` `-1.0000` on plate, `6.286 deg`; `+35 N` nudge
+       `-1.0000` on plate, `5.664 deg`), `3/3` upright (`0.0 N` tether, `0` hot
+       contacts) across Rounds 4-12, `parity=2.563e-6 < 1e-5` -> NOT promoted.
+     - `modular_plastic_assembly` (`192+192` decoupled, Campaign 5D): `3/3`
+       upright (`0.0 N` tether) across Rounds 4-11, `parity=1.758e-6 < 1e-5`,
+       `1/3` full pass (`perturbed_nudge` `+30 N` at `3.281 mm` XY, `7.798 deg`;
+       `heavy_1p8kg` seated at `3.935 mm` XY); Campaign 5C (`192+224`) hit `2/3`
+       Colab / `1/3` local (`nominal_earth` `3.122 mm` XY, `3.048 deg`;
+       `heavy_1p8kg` `9.901 mm` XY, `3.995 deg`; `parity=1.063e-5`) -> NOT
+       promoted.
+     - `laundry_handling` (`192+192`, Campaign 5C): `1/2` pass (`nominal` `1.0`
+       in basket, `0.4197` fold ratio, `0.0 N` tether, `parity=2.779e-6`) -> NOT
+       promoted.
+     - `sapling_planting` (`192+192`, Campaign 5C): `0/3` pass (`1/3` upright at
+       Round 5, `parity=1.758e-6`) -> NOT promoted.
+     - `bipedal_step` (`192+192`, Campaign 5C): decoupled DAgger (`4.12 s`
+       float64 survival, `parity=6.315e-6`) -> `mujoco_warp 4.1.0` GPU PPO
+       (`401,408` control / `2.01M` physics steps at `12,311.8 phys/s`,
+       `overflow_bits=0`, `3.07 s` float64 survival, `parity=5.609e-6`) -> NOT
+       promoted.
+   - Zero M23/M22/M21 candidates promoted under the strict `100%` multi-trial
+     float64 + `< 1e-5` parity gate; `robots/anthro-01/policies/` remains
+     untouched.
+4. **Track D & E -- MuJoCo Studio (`22` Presets), CI (`26` Modules), & 4-CPU `OPENBLAS_CORETYPE` Determinism:**
+   - Adds `unwelded_modular_assembly` and `unwelded_sapling_planting` Studio
+     presets (`22` total) with live assembly/planting telemetry, exact `t = 0`
+     harness parity, and `<= 1e-12` `SimHistory` scrub/resume parity; registers
+     `tests/test_anthro_m23.py` (`15/15` tests) in `.github/workflows/ci.yml`
+     (`26` unit test modules).
+   - Verified bit-for-bit identical canonical JSON SHA-256 hashes across
+     `OPENBLAS_CORETYPE` variants `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen`
+     (`OPENBLAS_NUM_THREADS=1`):
+     - Track A modular assembly (`nominal_earth_panel_and_pin`): `cdb53654e0ca0fc07f1ffcec925e30938d0622122fefbeb1ba7e49328187e4ed`
+     - Track B sapling planting (`nominal_earth_sapling_plant`): `315a556ee5210e8d795bf8670863da0fb39afd14bc616280e2f1751fafa8d59b`

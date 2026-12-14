@@ -79,6 +79,12 @@ _PANCAKE_GEN: int = 0
 _LAUNDRY_MOD: Any = None
 _LAUNDRY_MTIME: float = 0.0
 _LAUNDRY_GEN: int = 0
+_ASSEMBLY_MOD: Any = None
+_ASSEMBLY_MTIME: float = 0.0
+_ASSEMBLY_GEN: int = 0
+_SAPLING_MOD: Any = None
+_SAPLING_MTIME: float = 0.0
+_SAPLING_GEN: int = 0
 
 ANTHRO_NQ = 129
 ANTHRO_NV = 128
@@ -490,6 +496,64 @@ def _get_fresh_laundry() -> tuple[Any, int]:
         _LAUNDRY_GEN += 1
     return _LAUNDRY_MOD, _LAUNDRY_GEN
 
+
+def _get_fresh_modular_assembly() -> tuple[Any, int]:
+    global _ASSEMBLY_MOD, _ASSEMBLY_MTIME, _ASSEMBLY_GEN
+    _get_fresh_safety_rig()
+    _get_fresh_unwelded()
+    if _ASSEMBLY_MOD is None:
+        from tools.anthro import modular_plastic_assembly_qp as mod
+
+        _ASSEMBLY_MOD = mod
+        _ASSEMBLY_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _ASSEMBLY_MTIME = path.stat().st_mtime
+        except OSError:
+            _ASSEMBLY_MTIME = 0.0
+        return _ASSEMBLY_MOD, _ASSEMBLY_GEN
+    path = Path(_ASSEMBLY_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _ASSEMBLY_MOD, _ASSEMBLY_GEN
+    if cur_mtime != _ASSEMBLY_MTIME or not hasattr(
+        _ASSEMBLY_MOD, "UnweldedModularAssemblyController"
+    ):
+        _ASSEMBLY_MOD = importlib.reload(_ASSEMBLY_MOD)
+        _ASSEMBLY_MTIME = cur_mtime
+        _ASSEMBLY_GEN += 1
+    return _ASSEMBLY_MOD, _ASSEMBLY_GEN
+
+
+def _get_fresh_sapling_planting() -> tuple[Any, int]:
+    global _SAPLING_MOD, _SAPLING_MTIME, _SAPLING_GEN
+    _get_fresh_safety_rig()
+    _get_fresh_unwelded()
+    if _SAPLING_MOD is None:
+        from tools.anthro import sapling_planting_qp as mod
+
+        _SAPLING_MOD = mod
+        _SAPLING_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _SAPLING_MTIME = path.stat().st_mtime
+        except OSError:
+            _SAPLING_MTIME = 0.0
+        return _SAPLING_MOD, _SAPLING_GEN
+    path = Path(_SAPLING_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _SAPLING_MOD, _SAPLING_GEN
+    if cur_mtime != _SAPLING_MTIME or not hasattr(
+        _SAPLING_MOD, "UnweldedSaplingPlantingController"
+    ):
+        _SAPLING_MOD = importlib.reload(_SAPLING_MOD)
+        _SAPLING_MTIME = cur_mtime
+        _SAPLING_GEN += 1
+    return _SAPLING_MOD, _SAPLING_GEN
+
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
 )
@@ -588,6 +652,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     physical_covering: str = "none"
     sports_scene: str = ""
     domestic_scene: str = ""
+    assembly_scene: str = ""
     pelvis_weld_stand: bool = False
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
@@ -749,6 +814,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _dom_status: str = ""
     _dom_init_area: float = 0.05
     _dom_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
+    _asm_controller: Any = None
+    _asm_monitor: Any = None
+    _asm_rig_cfg: Any = None
+    _asm_mod_gen: int = -1
+    _asm_start_time: float | None = None
+    _asm_mode: str = ""
+    _asm_phase: str = ""
+    _asm_primary_metric: float = 0.0
+    _asm_secondary_metric: float = 0.0
+    _asm_tether_tension_n: float = 0.0
+    _asm_non_rubber_contacts: int = 0
+    _asm_status: str = ""
+    _asm_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
     _overlay_applied_model_id: int = -1
     _active_preset: str = ""
 
@@ -820,6 +898,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
 
     @staticmethod
+    def _is_assembly_mode(mode: str) -> bool:
+        return mode in (
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_sapling_planting_qp",
+        )
+
+    @staticmethod
     def _is_balance_mode(mode: str) -> bool:
         return mode in (
             "physics_stand_balance_qp",
@@ -836,6 +921,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_sapling_planting_qp",
         )
 
     @staticmethod
@@ -863,6 +950,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_sapling_planting_qp",
         )
 
     @staticmethod
@@ -886,6 +975,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             and str(spec.get("physical_covering", "none")) == str(self.physical_covering)
             and str(spec.get("sports_scene", "")) == str(self.sports_scene)
             and str(spec.get("domestic_scene", "")) == str(self.domestic_scene)
+            and str(spec.get("assembly_scene", "")) == str(self.assembly_scene)
             and str(spec["play_mode"]) == str(self.play_mode)
         )
 
@@ -1001,6 +1091,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
             gravity_g=float(self.gravity_g),
         )
 
+    def _build_assembly_rig_config(self) -> Any:
+        safety_mod, _ = _get_fresh_safety_rig()
+        return safety_mod.SafetyHarnessConfig(
+            enable_tether=True,
+            tether_slack_m=0.30 if self.assembly_scene == "sapling_planting" else 0.28,
+            enable_racket_anchor=False,
+            court_protection=True,
+            court_covering=(
+                self.physical_covering
+                if self.physical_covering not in ("", "none")
+                else "elastomer_rubber"
+            ),
+            gravity_g=float(self.gravity_g),
+        )
+
     def _build_spec(self) -> mujoco.MjSpec:
         if self.sports_scene == "soccer_goalie":
             soccer_mod, _ = _get_fresh_soccer()
@@ -1055,6 +1160,39 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 garment_tier="hinged_garment",
                 lod=self.lod,
                 covering=self.covering,
+            )
+            return spec
+        if self.assembly_scene == "modular_plastic_assembly":
+            asm_mod, _ = _get_fresh_modular_assembly()
+            cfg = self._build_assembly_rig_config()
+            self._asm_rig_cfg = cfg
+            phys_cov = (
+                self.physical_covering
+                if self.physical_covering not in ("", "none")
+                else "elastomer_rubber"
+            )
+            spec, _ = asm_mod.build_modular_assembly_scene_spec(
+                rig_config=cfg,
+                gravity_g=float(self.gravity_g),
+                covering=phys_cov,
+                include_pin_stage=True,
+                lod=self.lod,
+            )
+            return spec
+        if self.assembly_scene == "sapling_planting":
+            sap_mod, _ = _get_fresh_sapling_planting()
+            cfg = self._build_assembly_rig_config()
+            self._asm_rig_cfg = cfg
+            phys_cov = (
+                self.physical_covering
+                if self.physical_covering not in ("", "none")
+                else "elastomer_rubber"
+            )
+            spec, _ = sap_mod.build_sapling_planting_scene_spec(
+                rig_config=cfg,
+                gravity_g=float(self.gravity_g),
+                covering=phys_cov,
+                lod=self.lod,
             )
             return spec
         composer = _get_fresh_composer()
@@ -1201,6 +1339,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._dom_init_area = 0.05
         self._dom_ctrl_history = None
 
+    def _reset_assembly_state(self) -> None:
+        self._asm_controller = None
+        self._asm_monitor = None
+        self._asm_start_time = None
+        self._asm_mode = ""
+        self._asm_phase = ""
+        self._asm_primary_metric = 0.0
+        self._asm_secondary_metric = 0.0
+        self._asm_tether_tension_n = 0.0
+        self._asm_non_rubber_contacts = 0
+        self._asm_status = ""
+        self._asm_ctrl_history = None
+
     def _reset_qp_state(self) -> None:
         self._qp_q_stand = None
         self._qp_q_via = None
@@ -1225,6 +1376,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._reset_loco_manip_state()
         self._reset_sports_state()
         self._reset_domestic_state()
+        self._reset_assembly_state()
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -2811,6 +2963,173 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._update_domestic_telemetry(dom_mod, model, data, info, rig_snap)
         return ctrl
 
+    def _ensure_assembly_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        safety_mod, _ = _get_fresh_safety_rig()
+        if self.play_mode == "physics_unwelded_modular_assembly_qp":
+            asm_mod, asm_gen = _get_fresh_modular_assembly()
+        else:
+            asm_mod, asm_gen = _get_fresh_sapling_planting()
+        if (
+            self._qp_mod_gen != qp_gen
+            or self._asm_mod_gen != asm_gen
+            or self._asm_mode != self.play_mode
+        ):
+            self._qp_topology = None
+            self._asm_controller = None
+            self._asm_monitor = None
+            self._qp_mod_gen = qp_gen
+            self._asm_mod_gen = asm_gen
+            self._asm_mode = self.play_mode
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._asm_start_time is not None
+            and float(data.time) < float(self._asm_start_time) - 1e-9
+        ):
+            self._reset_assembly_state()
+            self._asm_mode = self.play_mode
+        if self._asm_controller is None:
+            cfg = (
+                self._asm_rig_cfg
+                if self._asm_rig_cfg is not None
+                else self._build_assembly_rig_config()
+            )
+            self._asm_rig_cfg = cfg
+            d_ref = mujoco.MjData(model)
+            if model.nkey > 0:
+                mujoco.mj_resetDataKeyframe(model, d_ref, 0)
+            mujoco.mj_forward(model, d_ref)
+            phys_cov = (
+                self.physical_covering
+                if self.physical_covering not in ("", "none")
+                else "elastomer_rubber"
+            )
+            if self.play_mode == "physics_unwelded_modular_assembly_qp":
+                self._asm_controller = asm_mod.UnweldedModularAssemblyController(
+                    model,
+                    self._qp_topology,
+                    data_ref=d_ref,
+                    covering=phys_cov,
+                    gravity_g=float(self.gravity_g),
+                    include_pin_stage=True,
+                )
+                self._asm_controller.reset(self.tonic_level, float(data.time), data=data)
+            else:
+                self._asm_controller = asm_mod.UnweldedSaplingPlantingController(
+                    model,
+                    self._qp_topology,
+                    data_ref=d_ref,
+                    covering=phys_cov,
+                    gravity_g=float(self.gravity_g),
+                )
+                self._asm_controller.reset(self.tonic_level, float(data.time))
+            self._asm_start_time = float(data.time)
+            self._asm_monitor = safety_mod.SafetyRigMonitor(model, cfg)
+            self._asm_monitor.sample_substep(model, data)
+            self._asm_ctrl_history = []
+            self._qp_resync_controller = float(data.time) > 1e-9
+        if self._qp_resync_controller:
+            self._resync_assembly_from_history_or_data(model, data)
+            self._qp_resync_controller = False
+        return asm_mod, self._asm_controller, self._asm_monitor
+
+    def _resync_assembly_from_history_or_data(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._asm_controller is None:
+            return
+        sim_t = float(data.time)
+        dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
+        if self._asm_ctrl_history:
+            self._asm_ctrl_history = [
+                entry for entry in self._asm_ctrl_history if entry[0] <= sim_t + 1e-9
+            ]
+        if self._asm_ctrl_history:
+            grid_t, ctrl_h, _st_b, st_a = self._asm_ctrl_history[-1]
+            if sim_t < grid_t + dt_ctrl - 1e-9:
+                self._asm_controller.restore_state(st_a)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t <= grid_t + dt_ctrl + 1e-9:
+                self._asm_controller.restore_state(st_a)
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                return
+
+    def _update_assembly_telemetry(
+        self,
+        asm_mod: Any,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        info: dict[str, Any],
+        rig_snap: dict[str, Any],
+    ) -> None:
+        self._asm_phase = str(info.get("phase", "") or "")
+        self._asm_tether_tension_n = float(rig_snap.get("tether_tension_n", 0.0) or 0.0)
+        self._asm_non_rubber_contacts = int(
+            rig_snap.get("non_rubber_floor_contacts", 0) or 0
+        )
+        if self.play_mode == "physics_unwelded_modular_assembly_qp":
+            pbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, asm_mod.PANEL_BODY_NAME)
+            ssid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, asm_mod.JIG_SLOT_SITE)
+            if pbid >= 0 and ssid >= 0:
+                ppos = data.body(pbid).xpos
+                spos = data.site_xpos[ssid]
+                xy_mm = math.hypot(float(ppos[0] - spos[0]), float(ppos[1] - spos[1])) * 1000.0
+                up_cos = float(data.body(pbid).xmat[8])
+            else:
+                xy_mm, up_cos = 0.0, 1.0
+            self._asm_primary_metric = xy_mm
+            self._asm_secondary_metric = up_cos
+            self._asm_status = "seated" if (xy_mm <= 8.0 and up_cos >= 0.97) else str(info.get("stage", "assembly"))
+        else:
+            sbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, asm_mod.SAPLING_BODY_NAME)
+            csid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, asm_mod.PLANTER_CAVITY_SITE)
+            if sbid >= 0 and csid >= 0:
+                spos = data.body(sbid).xpos
+                cpos = data.site_xpos[csid]
+                xy_mm = math.hypot(float(spos[0] - cpos[0]), float(spos[1] - cpos[1])) * 1000.0
+                up_cos = float(data.body(sbid).xmat[8])
+            else:
+                xy_mm, up_cos = 0.0, 1.0
+            self._asm_primary_metric = xy_mm
+            self._asm_secondary_metric = up_cos
+            self._asm_status = "planted" if (xy_mm <= 36.0 and up_cos >= 0.96) else str(info.get("stage", "planting"))
+
+    def _compute_assembly_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        asm_mod, controller, monitor = self._ensure_assembly_qp(model, data)
+        t0 = 0.0 if self._asm_start_time is None else float(self._asm_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        grid_t = t0 + float(ctrl_step) * dt_ctrl
+
+        state_before = controller.capture_state()
+        ctrl, info = controller.compute_ctrl(model, data, ctrl_step=ctrl_step, dt_ctrl=dt_ctrl)
+        state_after = controller.capture_state()
+        if self._asm_ctrl_history is None:
+            self._asm_ctrl_history = []
+        self._asm_ctrl_history = [
+            entry for entry in self._asm_ctrl_history if entry[0] < grid_t - 1e-9
+        ]
+        self._asm_ctrl_history.append(
+            (float(grid_t), ctrl.copy(), state_before, state_after)
+        )
+        if len(self._asm_ctrl_history) > 3000:
+            del self._asm_ctrl_history[: len(self._asm_ctrl_history) - 3000]
+
+        rig_snap = monitor.sample_substep(model, data)
+        self._update_assembly_telemetry(asm_mod, model, data, info, rig_snap)
+        return ctrl
+
     def _compute_bipedal_step_qp_ctrl(
         self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
     ) -> np.ndarray:
@@ -3037,6 +3356,30 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._update_domestic_telemetry(
                 dom_mod, model, data, self._dom_controller.last_info, rig_snap
             )
+        elif self._is_assembly_mode(self.play_mode):
+            if self._asm_controller is None or self._asm_monitor is None:
+                return
+            t0 = 0.0 if self._asm_start_time is None else float(self._asm_start_time)
+            sim_t = float(data.time)
+            if sim_t < t0 - 1e-9:
+                self._reset_assembly_state()
+                return
+            if restore_state and self._asm_ctrl_history:
+                matching = [
+                    entry for entry in self._asm_ctrl_history if entry[0] <= sim_t + 1e-9
+                ]
+                if matching:
+                    grid_t, _, st_b, st_a = matching[-1]
+                    use_state = st_b if sim_t <= grid_t + 1e-9 else st_a
+                    self._asm_controller.restore_state(use_state)
+            if self.play_mode == "physics_unwelded_modular_assembly_qp":
+                asm_mod, _ = _get_fresh_modular_assembly()
+            else:
+                asm_mod, _ = _get_fresh_sapling_planting()
+            rig_snap = self._asm_monitor.sample_substep(model, data)
+            self._update_assembly_telemetry(
+                asm_mod, model, data, self._asm_controller.last_info, rig_snap
+            )
         elif (
             self.play_mode == "physics_workbench_qp"
             and self._qp_target_pos is not None
@@ -3215,6 +3558,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         is_lm = self._is_loco_manip_mode(self.play_mode)
         is_sp = self._is_sports_mode(self.play_mode)
         is_dom = self._is_domestic_mode(self.play_mode)
+        is_asm = self._is_assembly_mode(self.play_mode)
         pelvis_up = float(data.body("pelvis").xmat.reshape(3, 3)[2, 1])
         pelvis_tilt_deg = (
             math.degrees(math.acos(min(1.0, max(-1.0, pelvis_up))))
@@ -3516,6 +3860,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 int(self._dom_non_rubber_contacts) if is_dom else 0
             ),
             domestic_status=(self._dom_status if is_dom else ""),
+            assembly_scene=str(self.assembly_scene),
+            assembly_phase=(self._asm_phase if is_asm else ""),
+            assembly_primary_metric=(
+                round(float(self._asm_primary_metric), 4) if is_asm else 0.0
+            ),
+            assembly_secondary_metric=(
+                round(float(self._asm_secondary_metric), 4) if is_asm else 0.0
+            ),
+            assembly_tether_tension_n=(
+                round(float(self._asm_tether_tension_n), 3) if is_asm else 0.0
+            ),
+            assembly_non_rubber_contacts=(
+                int(self._asm_non_rubber_contacts) if is_asm else 0
+            ),
+            assembly_status=(self._asm_status if is_asm else ""),
         )
 
     def _publish_snapshot(
@@ -3561,6 +3920,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
             )
             self._dom_rig_cfg = cfg
             safety_mod.apply_safety_rig_runtime(event.model, cfg)
+            self._overlay_applied_model_id = id(event.model)
+        elif (
+            self.assembly_scene in ("modular_plastic_assembly", "sapling_planting")
+            and id(event.model) != self._overlay_applied_model_id
+        ):
+            env_cov_mod, _ = _get_fresh_env_covering()
+            phys_cov = (
+                self.physical_covering
+                if self.physical_covering not in ("", "none")
+                else "elastomer_rubber"
+            )
+            env_cov_mod.apply_non_bio_covering_and_gravity(
+                event.model,
+                covering=phys_cov,
+                gravity_g=float(self.gravity_g),
+            )
             self._overlay_applied_model_id = id(event.model)
         elif (
             self.physical_covering != "none" or abs(float(self.gravity_g) - 1.0) > 1e-9
@@ -3620,6 +3995,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._lm_mod_gen = -1
             self._sp_mod_gen = -1
             self._dom_mod_gen = -1
+            self._asm_mod_gen = -1
             self._reset_qp_state()
             self.handle.reload()
 
@@ -3765,6 +4141,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.physical_covering = new_pcov
             self.sports_scene = ""
             self.domestic_scene = ""
+            self.assembly_scene = ""
             self._overlay_applied_model_id = -1
             self._active_preset = self._resolve_active_preset()
             self.handle.reload()
@@ -3912,6 +4289,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_pcov = str(spec.get("physical_covering", "none"))
         new_sports = str(spec.get("sports_scene", ""))
         new_domestic = str(spec.get("domestic_scene", ""))
+        new_assembly = str(spec.get("assembly_scene", ""))
         new_cov = str(spec.get("covering", self.covering))
         if new_cov not in user_messages.COVERING_MODES:
             new_cov = self.covering
@@ -3931,6 +4309,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or new_pcov != self.physical_covering
             or new_sports != self.sports_scene
             or new_domestic != self.domestic_scene
+            or new_assembly != self.assembly_scene
             or new_cov != self.covering
             or new_weld != self.pelvis_weld_stand
             or new_dyn != self.dynamic_props
@@ -3944,6 +4323,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self.physical_covering = new_pcov
         self.sports_scene = new_sports
         self.domestic_scene = new_domestic
+        self.assembly_scene = new_assembly
         self.covering = new_cov
         self.pelvis_weld_stand = new_weld
         self.dynamic_props = new_dyn
@@ -4019,6 +4399,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_pancake_cooking"
         elif self.play_mode == "physics_unwelded_laundry_handling_qp":
             target_preset = "unwelded_laundry_handling"
+        elif self.play_mode == "physics_unwelded_modular_assembly_qp":
+            target_preset = "unwelded_modular_assembly"
+        elif self.play_mode == "physics_unwelded_sapling_planting_qp":
+            target_preset = "unwelded_sapling_planting"
         else:
             target_preset = "pick_place_tabletop"
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
@@ -4150,6 +4534,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ):
                 self._resync_domestic_from_history_or_data(event.model, event.data)
                 self._qp_resync_controller = False
+            elif (
+                self._is_assembly_mode(self.play_mode)
+                and self._qp_resync_controller
+                and self._asm_controller is not None
+            ):
+                self._resync_assembly_from_history_or_data(event.model, event.data)
+                self._qp_resync_controller = False
             need_ctrl = (
                 self._last_policy_ctrl is None
                 or self._last_policy_ctrl_time is None
@@ -4198,6 +4589,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
                         event.model, event.data, dt_ctrl
                     )
                     grid_t0 = self._dom_start_time
+                elif self._is_assembly_mode(self.play_mode):
+                    ctrl = self._compute_assembly_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                    grid_t0 = self._asm_start_time
                 elif self._is_balance_mode(self.play_mode):
                     ctrl = self._compute_balance_qp_ctrl(event.model, event.data)
                     grid_t0 = self._bal_start_time

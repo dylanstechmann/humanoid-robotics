@@ -164,6 +164,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_sapling_planting_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
@@ -180,13 +182,25 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
         )
+        is_asm_mode = mode in (
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_sapling_planting_qp",
+        )
         tet_val = float(
-            getattr(snapshot, "domestic_tether_tension_n", 0.0)
-            if is_dom_mode
-            else getattr(snapshot, "sports_tether_tension_n", 0.0)
+            getattr(snapshot, "assembly_tether_tension_n", 0.0)
+            if is_asm_mode
+            else (
+                getattr(snapshot, "domestic_tether_tension_n", 0.0)
+                if is_dom_mode
+                else getattr(snapshot, "sports_tether_tension_n", 0.0)
+            )
         )
         shr_val = float(getattr(snapshot, "sports_court_shear_n", 0.0))
-        dom_p_val = float(getattr(snapshot, "domestic_primary_metric", 0.0))
+        dom_p_val = float(
+            getattr(snapshot, "assembly_primary_metric", 0.0)
+            if is_asm_mode
+            else getattr(snapshot, "domestic_primary_metric", 0.0)
+        )
         if is_physics:
             x_val = float(snapshot.sim_time)
             if xs and x_val < xs[-1]:
@@ -424,6 +438,16 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_laundry_handling",
                 "Unwelded Laundry Handling###PresetUnweldedLaundryHandlingBtn",
                 "One-click floating-base bare-hand 3-wing\nlaundry folding & basket transfer QP.",
+            ),
+            (
+                "unwelded_modular_assembly",
+                "Unwelded Modular Assembly###PresetUnweldedModularAssemblyBtn",
+                "One-click floating-base printable polymer\nwall panel + elastomer dock + metal pin QP (zero wood).",
+            ),
+            (
+                "unwelded_sapling_planting",
+                "Unwelded Sapling Planting###PresetUnweldedSaplingPlantingBtn",
+                "One-click floating-base non-destructive\nsapling pickup, seating, crouch tamp & recovery QP.",
             ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
@@ -1215,6 +1239,33 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{int(getattr(s, 'domestic_non_rubber_contacts', 0))}",
                         )
                     )
+                if s.play_mode in (
+                    "physics_unwelded_modular_assembly_qp",
+                    "physics_unwelded_sapling_planting_qp",
+                ):
+                    telemetry_rows.append(
+                        ("Assembly Phase", str(getattr(s, "assembly_phase", "") or "-"))
+                    )
+                    telemetry_rows.append(
+                        (
+                            "XY Error / Upright",
+                            f"{float(getattr(s, 'assembly_primary_metric', 0.0)):.2f} mm / "
+                            f"{float(getattr(s, 'assembly_secondary_metric', 0.0)):.4f}",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Assembly Status",
+                            str(getattr(s, "assembly_status", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tether / Non-Rubber",
+                            f"{float(getattr(s, 'assembly_tether_tension_n', 0.0)):.2f} N / "
+                            f"{int(getattr(s, 'assembly_non_rubber_contacts', 0))}",
+                        )
+                    )
                 grav_g = float(getattr(s, "gravity_g", 1.0))
                 phys_cov = str(getattr(s, "physical_covering", "none"))
                 if abs(grav_g - 1.0) > 1e-4 or phys_cov != "none":
@@ -1235,6 +1286,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_unwelded_fruit_juicing_qp",
                     "physics_unwelded_pancake_cooking_qp",
                     "physics_unwelded_laundry_handling_qp",
+                    "physics_unwelded_modular_assembly_qp",
+                    "physics_unwelded_sapling_planting_qp",
                 ):
                     telemetry_rows.append(
                         (
@@ -1297,6 +1350,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_sapling_planting_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
@@ -1326,6 +1381,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_sapling_planting_qp",
         ):
             if implot.BeginPlot(
                 "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
@@ -1341,10 +1398,21 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_sapling_planting_qp",
         ):
             assert self._trace_domestic_primary is not None and self._trace_tether_n is not None
+            plot_title = (
+                "Assembly XY Error & Tether##AnthroAssemblyPlot"
+                if self.state.play_mode
+                in (
+                    "physics_unwelded_modular_assembly_qp",
+                    "physics_unwelded_sapling_planting_qp",
+                )
+                else "Domestic Metric & Tether##AnthroDomesticPlot"
+            )
             if implot.BeginPlot(
-                "Domestic Metric & Tether##AnthroDomesticPlot",
+                plot_title,
                 imgui.Vec2(-1.0, 110.0),
             ):
                 try:

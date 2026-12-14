@@ -48,6 +48,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from rl import decoupled_actor as da  # noqa: E402
 from rl.export_policy import (  # noqa: E402
     ACTION_DIM,
     CONTACT_THRESHOLD_N,
@@ -700,6 +701,125 @@ class _TorchAdamMLP:
         return layers
 
 
+class _DecoupledTorchAdamMLP:
+    """Isolated two-branch (290 Leg+Trunk / 126 Arm+Hand) PyTorch trainer for 1515->416 DAgger."""
+
+    def __init__(
+        self,
+        in_dim: int,
+        hidden_dims: list[int],
+        out_dim: int,
+        *,
+        seed: int = 42,
+        device: str = "auto",
+        lr: float = 1e-3,
+        weight_decay: float = 1e-4,
+    ) -> None:
+        del out_dim
+        import torch
+
+        torch.manual_seed(seed)
+        if device == "cuda" or (device == "auto" and torch.cuda.is_available()):
+            self.device = torch.device("cuda")
+            torch.cuda.manual_seed_all(seed)
+        else:
+            self.device = torch.device("cpu")
+        self._torch = torch
+        h0 = int(hidden_dims[0]) if len(hidden_dims) >= 1 else 160
+        h1 = int(hidden_dims[1]) if len(hidden_dims) >= 2 else h0
+        self.model = da.build_torch_decoupled_actor(
+            in_dim, bal_hidden=(h0, h1), man_hidden=(h0, h1)
+        ).to(self.device)
+        self._weight_decay = float(weight_decay)
+        self._opt_bal = torch.optim.AdamW(
+            self.model.bal_net.parameters(), lr=float(lr), weight_decay=self._weight_decay
+        )
+        self._opt_man = torch.optim.AdamW(
+            self.model.man_net.parameters(), lr=float(lr) * 1.15, weight_decay=self._weight_decay
+        )
+
+    def fit_epoch(
+        self,
+        obs_norm: np.ndarray,
+        targets: np.ndarray,
+        weights: np.ndarray,
+        *,
+        batch_size: int = 256,
+        lr: float = 1e-3,
+        weight_decay: float = 1e-4,
+        rng: np.random.Generator,
+    ) -> float:
+        del weight_decay
+        torch = self._torch
+        opt_bal = self._opt_bal
+        opt_man = self._opt_man
+        for pg in opt_bal.param_groups:
+            pg["lr"] = float(lr)
+        for pg in opt_man.param_groups:
+            pg["lr"] = float(lr) * 1.15
+        bal_idx = self.model.bal_idx_t
+        man_idx = self.model.man_idx_t
+        x_t = torch.from_numpy(obs_norm.astype(np.float32, copy=False)).to(self.device)
+        y_t = torch.from_numpy(targets.astype(np.float32, copy=False)).to(self.device)
+        y_bal = y_t.index_select(1, bal_idx)
+        y_man = y_t.index_select(1, man_idx)
+        w_all = torch.from_numpy(weights.astype(np.float32, copy=False)).to(self.device)
+        w_bal = torch.clamp(w_all.index_select(0, bal_idx), 0.6, 2.5).reshape(1, -1)
+        w_bal = w_bal / torch.mean(w_bal)
+        w_man = torch.clamp(w_all.index_select(0, man_idx), 0.8, 1.8).reshape(1, -1)
+        w_man = w_man / torch.mean(w_man)
+
+        n = int(x_t.shape[0])
+        perm = torch.from_numpy(rng.permutation(n)).to(self.device)
+        self.model.train()
+        tot = 0.0
+        nb = 0
+        for start in range(0, n, int(batch_size)):
+            idx = perm[start : start + int(batch_size)]
+            pb, pm = self.model.forward_branches(x_t[idx])
+            lb = torch.mean(w_bal * (pb - y_bal[idx]) ** 2)
+            lm = torch.mean(w_man * (pm - y_man[idx]) ** 2)
+            opt_bal.zero_grad(set_to_none=True)
+            opt_man.zero_grad(set_to_none=True)
+            lb.backward()
+            lm.backward()
+            torch.nn.utils.clip_grad_norm_(self.model.bal_net.parameters(), 2.0)
+            torch.nn.utils.clip_grad_norm_(self.model.man_net.parameters(), 2.0)
+            opt_bal.step()
+            opt_man.step()
+            tot += 0.5 * (float(lb.detach().cpu().item()) + float(lm.detach().cpu().item()))
+            nb += 1
+        return tot / max(1, nb)
+
+    def train_epochs(
+        self,
+        obs_norm: np.ndarray,
+        targets: np.ndarray,
+        weights: np.ndarray,
+        *,
+        epochs: int,
+        batch_size: int = 256,
+        lr: float = 1e-3,
+        weight_decay: float = 1e-4,
+        rng: np.random.Generator,
+    ) -> float:
+        last_loss = 0.0
+        for _ in range(int(epochs)):
+            last_loss = self.fit_epoch(
+                obs_norm,
+                targets,
+                weights,
+                batch_size=batch_size,
+                lr=lr,
+                weight_decay=weight_decay,
+                rng=rng,
+            )
+        return float(last_loss)
+
+    def to_policy_layers(self) -> list[dict[str, Any]]:
+        return self.model.to_policy_layers()
+
+
 def run_dagger_distillation(
     *,
     task: str = "stand_balance",
@@ -709,6 +829,7 @@ def run_dagger_distillation(
     eval_episodes: int = 2,
     eval_steps: int = 200,
     net_arch: list[int] | None = None,
+    arch: str = "mlp",
     epochs_per_round: int = 25,
     batch_size: int = 256,
     learning_rate: float = 1e-3,
@@ -767,8 +888,19 @@ def run_dagger_distillation(
     physics_sha256 = compute_file_sha256(physics_xml_path)
 
     rng = np.random.default_rng(seed)
-    if backend == "torch":
-        trainer: Any = _TorchAdamMLP(
+    if backend == "torch" and arch == "decoupled":
+        trainer: Any = _DecoupledTorchAdamMLP(
+            OBS_DIM,
+            hidden_dims,
+            ACTION_DIM,
+            seed=seed,
+            device=device,
+            lr=learning_rate,
+            weight_decay=weight_decay,
+        )
+        resolved_device = str(trainer.device)
+    elif backend == "torch":
+        trainer = _TorchAdamMLP(
             OBS_DIM,
             hidden_dims,
             ACTION_DIM,
@@ -1008,6 +1140,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--eval-episodes", type=int, default=2)
     parser.add_argument("--eval-steps", type=int, default=200)
     parser.add_argument("--net-arch", type=_parse_net_arch, default=[128, 128])
+    parser.add_argument("--arch", choices=("mlp", "decoupled"), default="mlp")
     parser.add_argument("--epochs-per-round", type=int, default=25)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
@@ -1050,6 +1183,7 @@ def main(argv: list[str] | None = None) -> int:
         eval_episodes=args.eval_episodes,
         eval_steps=args.eval_steps,
         net_arch=args.net_arch,
+        arch=args.arch,
         epochs_per_round=args.epochs_per_round,
         batch_size=args.batch_size,
         learning_rate=args.learning_rate,

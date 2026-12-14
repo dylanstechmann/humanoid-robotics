@@ -37,13 +37,14 @@ jobs:
       - name: Lint with Ruff
         run: uv run --no-project --with ruff==0.17.6 ruff check .
 
-      - name: Run standalone stdlib unit tests (25 modules)
+      - name: Run standalone stdlib unit tests (26 modules)
         run: |
           PYTHONPATH=src python3 -B -m unittest \
             tests.test_anthro_assets \
             tests.test_anthro_m20 \
             tests.test_anthro_m21 \
             tests.test_anthro_m22 \
+            tests.test_anthro_m23 \
             tests.test_anthro_model \
             tests.test_anthro_rl \
             tests.test_anthro_rl_tools \
@@ -90,7 +91,8 @@ jobs:
             tests.test_anthro_rl_tools \
             tests.test_anthro_m20 \
             tests.test_anthro_m21 \
-            tests.test_anthro_m22 -v
+            tests.test_anthro_m22 \
+            tests.test_anthro_m23 -v
 
       - name: Run reproducible 4-benchmark harness suite
         run: uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m benchmarks.run_all --seed 42 --steps 100

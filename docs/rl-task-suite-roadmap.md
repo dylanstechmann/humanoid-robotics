@@ -131,7 +131,37 @@ force-sensitive kitchen preparation and deformable fabric handling.
 
 ---
 
-## Milestone 23: Printable-Material Modular Assembly & Optional Sapling Planting
+## Milestone 23: Printable-Material Modular Assembly & Optional Sapling Planting -- Completed (Simulation Only)
+
+> **Status (2026-12-14, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` and `mujoco_warp`
+> `4.1.0` (`8/8 + MJWarp` floating-base `modular_plastic_assembly` QP across
+> Earth `1.000 g` nominal/heavy `1.80 kg`/perturbed+`30 N` nudge/4-step
+> zero-reset `walk_to_jig`, Mars `0.378 g` `printed_polymer`, Moon `0.165 g`
+> `elastomer_rubber`, `2/2` fail-closed, and `mujoco_warp` `max_nacon=48 < 256`,
+> `max_nefc=193 < 1200`, `overflow_bits=0`, strictly `WOOD_USED=False`; `6/6`
+> floating-base non-destructive `sapling_planting` QP across Earth
+> nominal/perturbed+wet/mid-tamp `+30 N` nudge, Mars `0.378 g`, and `2/2`
+> fail-closed with `WOOD_CUTTING_USED=False`, knee-flexion crouch `12.3-13.5 mm`,
+> and bilateral soil-collar tamping; `22` MuJoCo Studio presets with `<= 1e-12`
+> `SimHistory` scrub/resume parity; `26` CI test modules; and 4-CPU
+> `OPENBLAS_CORETYPE` SHA-256 bit-identical determinism for both tracks).
+> Colab **NVIDIA L4** GPU campaigns (`rl/decoupled_actor.py`, `rl/assembly_env.py`,
+> `rl/distill_assembly_policy.py`, `7.89 CU` total spend across Campaigns 5A-5D,
+> `0` active sessions) validated the block-diagonal `DecoupledAnthroMLP`
+> (`290` Leg+Trunk / `126` Arm+Hand, `max_offdiag=0.0`, `9.24e-7-6.31e-6`
+> parity at `192+192`), doubling `pancake_cooking` to `2/3` full local float64
+> passes (`3/3` upright `0.0 N` tether across Rounds 4-12, `2.56e-6` parity),
+> achieving `3/3` upright `0.0 N` tether across Rounds 4-11 and `+30 N` nudge
+> (`3.28 mm` XY, `1.76e-6` parity) / nominal (`3.12 mm` XY) zero-QP passes on
+> `modular_plastic_assembly`, `1/2` pass on `laundry_handling` (`2.78e-6`
+> parity), and `401k`-step `mujoco_warp` GPU PPO (`12,312 phys/s`,
+> `overflow_bits=0`) on `bipedal_step`. Honest boundaries: none reached our
+> strict `100%` multi-trial float64 + `< 1e-5` parity promotion bar, so **zero**
+> candidates were promoted into `robots/anthro-01/policies/` (recurrent or
+> history-window decoupled actors remain follow-up work for `10-18 s` stateful
+> manipulation); all safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
 
 **Goal:** Train whole-body loco-manipulation for modular habitat construction
 using printable/reusable materials (plastic/polymer panels, elastomer gaskets,

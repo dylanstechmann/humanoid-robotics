@@ -6035,6 +6035,10 @@ def main(argv: list[str] | None = None) -> int:
             "unwelded_loco_manip",
             "unwelded_loco_manip_suite",
             "unwelded_env_covering_suite",
+            "unwelded_modular_assembly",
+            "unwelded_modular_assembly_suite",
+            "unwelded_sapling_planting",
+            "unwelded_sapling_planting_suite",
             "both",
         ),
         default="both",
@@ -6124,6 +6128,26 @@ def main(argv: list[str] | None = None) -> int:
         from tools.anthro import env_covering_suite
 
         payload = env_covering_suite.run_env_covering_suite()
+    elif args.mode == "unwelded_modular_assembly":
+        from tools.anthro import modular_plastic_assembly_qp
+
+        payload = modular_plastic_assembly_qp.run_modular_assembly_trial(
+            modular_plastic_assembly_qp.default_modular_assembly_suite_trials()[0]
+        )
+    elif args.mode == "unwelded_modular_assembly_suite":
+        from tools.anthro import modular_plastic_assembly_qp
+
+        payload = modular_plastic_assembly_qp.run_modular_assembly_suite()
+    elif args.mode == "unwelded_sapling_planting":
+        from tools.anthro import sapling_planting_qp
+
+        payload = sapling_planting_qp.run_sapling_planting_trial(
+            sapling_planting_qp.default_sapling_planting_suite_trials()[0]
+        )
+    elif args.mode == "unwelded_sapling_planting_suite":
+        from tools.anthro import sapling_planting_qp
+
+        payload = sapling_planting_qp.run_sapling_planting_suite()
     else:
         payload = {
             "reach_benchmark": run_workbench_reach_benchmark(steps=args.steps),

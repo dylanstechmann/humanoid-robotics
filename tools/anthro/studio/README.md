@@ -15,14 +15,15 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, twenty one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, twenty-two one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
   `unwelded_bimanual_tote`, `unwelded_chained_workflow`, `unwelded_bipedal_step`,
   `unwelded_yaw_turn`, `unwelded_walk_and_pick`, `unwelded_lunar_step`,
   `unwelded_soccer_goalie`, `unwelded_tennis_rally`, `unwelded_fruit_juicing`,
-  `unwelded_pancake_cooking`, `unwelded_laundry_handling`),
+  `unwelded_pancake_cooking`, `unwelded_laundry_handling`,
+  `unwelded_modular_assembly`, `unwelded_sapling_planting`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -244,5 +245,33 @@ policy discovery order invariant:
 `domestic_primary_metric`, `domestic_secondary_metric`, `domestic_hazard_count`,
 `domestic_tether_tension_n`, `domestic_non_rubber_contacts`, and
 `domestic_status` telemetry plus a live `Domestic Metric & Tether` ImPlot
+trace, synchronized across exact `t = 0` harness parity and `<= 1e-12`
+`SimHistory` backward-scrub and resume parity (`SIMULATION ONLY / smoke_untrained`).
+
+## Milestone 23 Presets, Play Modes & Modular Assembly / Sapling Planting Telemetry
+
+Two one-click Milestone 23 floating-base (`pelvis_weld_stand=False`) printable-material
+assembly and non-destructive stewardship presets extend the studio workspace to `22`
+presets while preserving all `20` M14-M22 presets, `OBS_DIM=1515`, and
+`smoke_untrained.json` index-0 policy discovery order invariant:
+
+- `unwelded_modular_assembly` -> `physics_unwelded_modular_assembly_qp`:
+  floating-base `416`-muscle printable-material modular habitat assembly
+  (`tools/anthro/modular_plastic_assembly_qp.py`, zero wood) with the shared
+  `SafetyHarnessRig`, Stage 1 tactile 5-finger insertion of the low-CoM
+  steel-base `metal_alignment_pin` into the `polymer_wall_panel` central locking
+  bore, and zero-reset Stage 2 bimanual carry and compliant elastomer-gasket
+  receiver dock seating (`<= 8.0 mm` XY tolerance).
+- `unwelded_sapling_planting` -> `physics_unwelded_sapling_planting_qp`:
+  floating-base `416`-muscle non-destructive sapling planting
+  (`tools/anthro/sapling_planting_qp.py`, zero tree cutting/sawing) with
+  Stage 1 tactile pickup and upright seating of the potted nursery sapling plug
+  into the compliant soil planter box, followed by zero-reset Stage 2 controlled
+  knee-flexion crouch, gentle bilateral soil-collar tamping, and upright recovery.
+
+`PlaybackStateSnapshot` exposes live `assembly_scene`, `assembly_phase`,
+`assembly_primary_metric`, `assembly_secondary_metric`,
+`assembly_tether_tension_n`, `assembly_non_rubber_contacts`, and
+`assembly_status` telemetry plus a live `Assembly XY Error & Tether` ImPlot
 trace, synchronized across exact `t = 0` harness parity and `<= 1e-12`
 `SimHistory` backward-scrub and resume parity (`SIMULATION ONLY / smoke_untrained`).

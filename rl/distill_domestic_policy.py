@@ -40,6 +40,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from rl import decoupled_actor as da  # noqa: E402
 from rl.distill_qp_policy import (  # noqa: E402
     _NumpyAdamMLP,
     compute_f0_loss_weights,
@@ -890,9 +891,111 @@ class _DomesticTorchMLP:
         return layers
 
 
+class _DecoupledDomesticTorchMLP:
+    """Isolated two-branch (290 Leg+Trunk / 126 Arm+Hand) PyTorch trainer for domestic tasks."""
+
+    def __init__(
+        self,
+        in_dim: int,
+        bal_hidden: tuple[int, int],
+        man_hidden: tuple[int, int],
+        *,
+        seed: int,
+        device: str,
+        lr: float,
+        weight_decay: float = 1e-5,
+    ) -> None:
+        import torch
+
+        torch.manual_seed(seed)
+        if device == "cuda" and torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+        self._torch = torch
+        self.device = torch.device(
+            "cuda"
+            if (device == "cuda" or (device == "auto" and torch.cuda.is_available()))
+            else "cpu"
+        )
+        self.model = da.build_torch_decoupled_actor(
+            in_dim, bal_hidden=bal_hidden, man_hidden=man_hidden
+        ).to(self.device)
+        self._weight_decay = float(weight_decay)
+
+    def train_epochs(
+        self,
+        x_norm: np.ndarray,
+        y: np.ndarray,
+        f0_weights: np.ndarray,
+        *,
+        epochs: int,
+        batch_size: int,
+        lr: float,
+        weight_decay: float,
+        rng: np.random.Generator,
+    ) -> float:
+        del weight_decay
+        torch = self._torch
+        opt_bal = torch.optim.AdamW(
+            self.model.bal_net.parameters(), lr=float(lr), weight_decay=self._weight_decay
+        )
+        opt_man = torch.optim.AdamW(
+            self.model.man_net.parameters(), lr=float(lr) * 1.15, weight_decay=self._weight_decay
+        )
+        sched_bal = torch.optim.lr_scheduler.CosineAnnealingLR(
+            opt_bal, T_max=max(1, int(epochs)), eta_min=max(2e-5, float(lr) * 0.02)
+        )
+        sched_man = torch.optim.lr_scheduler.CosineAnnealingLR(
+            opt_man, T_max=max(1, int(epochs)), eta_min=max(2e-5, float(lr) * 0.02)
+        )
+        bal_idx = self.model.bal_idx_t
+        man_idx = self.model.man_idx_t
+        x_t = torch.from_numpy(x_norm).to(self.device)
+        y_t = torch.from_numpy(y).to(self.device)
+        y_bal = y_t.index_select(1, bal_idx)
+        y_man = y_t.index_select(1, man_idx)
+        w_all = torch.from_numpy(f0_weights.astype(np.float32)).to(self.device)
+        w_bal = torch.clamp(w_all.index_select(0, bal_idx), 0.6, 2.5).reshape(1, -1)
+        w_bal = w_bal / torch.mean(w_bal)
+        w_man = torch.clamp(w_all.index_select(0, man_idx), 0.8, 1.8).reshape(1, -1)
+        w_man = w_man / torch.mean(w_man)
+
+        n = int(x_t.shape[0])
+        self.model.train()
+        last_loss = 0.0
+        for _ in range(int(epochs)):
+            perm = torch.from_numpy(rng.permutation(n)).to(self.device)
+            ep_loss = 0.0
+            n_batches = 0
+            for start in range(0, n, int(batch_size)):
+                idx = perm[start : start + int(batch_size)]
+                pb, pm = self.model.forward_branches(x_t[idx])
+                lb = torch.mean(w_bal * (pb - y_bal[idx]) ** 2)
+                lm = torch.mean(w_man * (pm - y_man[idx]) ** 2)
+                opt_bal.zero_grad(set_to_none=True)
+                opt_man.zero_grad(set_to_none=True)
+                lb.backward()
+                lm.backward()
+                torch.nn.utils.clip_grad_norm_(self.model.bal_net.parameters(), 2.0)
+                torch.nn.utils.clip_grad_norm_(self.model.man_net.parameters(), 2.0)
+                opt_bal.step()
+                opt_man.step()
+                ep_loss += 0.5 * (
+                    float(lb.detach().cpu().item()) + float(lm.detach().cpu().item())
+                )
+                n_batches += 1
+            sched_bal.step()
+            sched_man.step()
+            last_loss = ep_loss / max(1, n_batches)
+        return float(last_loss)
+
+    def to_policy_layers(self) -> list[dict[str, Any]]:
+        return self.model.to_policy_layers()
+
+
 def distill_domestic_policy(
     *,
     task: str,
+    arch: str = "mlp",
     rounds: int = 8,
     episodes_per_round: int = 6,
     hidden_dims: tuple[int, ...] = (256, 256),
@@ -956,10 +1059,21 @@ def distill_domestic_policy(
     ctx = multiprocessing.get_context("spawn")
     train_rng = np.random.default_rng(int(seed) + 1000)
 
-    # Warm-start a single MLP across DAgger rounds with frozen Round-0 DART normalization
+    # Warm-start a single actor across DAgger rounds with frozen Round-0 DART normalization
     # (std floor 1e-2 prevents 0.6-deg pelvis-tilt clipping!) and cosine LR decay per round.
-    if use_torch:
-        mlp: Any = _DomesticTorchMLP(
+    if use_torch and arch == "decoupled":
+        bh = (int(hidden_dims[0]), int(hidden_dims[1] if len(hidden_dims) > 1 else hidden_dims[0]))
+        mlp: Any = _DecoupledDomesticTorchMLP(
+            in_dim=DOMESTIC_OBS_DIM,
+            bal_hidden=bh,
+            man_hidden=bh,
+            seed=seed,
+            device=torch_dev,
+            lr=float(lr),
+            weight_decay=1e-5,
+        )
+    elif use_torch:
+        mlp = _DomesticTorchMLP(
             in_dim=DOMESTIC_OBS_DIM,
             hidden_dims=list(hidden_dims),
             out_dim=ACTION_DIM,
@@ -1132,6 +1246,7 @@ def distill_domestic_policy(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Milestone 22 Track D domestic DAgger distiller.")
     parser.add_argument("--task", choices=SUPPORTED_DOMESTIC_TASKS, required=True)
+    parser.add_argument("--arch", choices=("mlp", "decoupled"), default="mlp")
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--episodes-per-round", type=int, default=6)
     parser.add_argument("--hidden", type=str, default="256,256")
@@ -1148,6 +1263,7 @@ def main(argv: list[str] | None = None) -> int:
     hidden_dims = tuple(int(x.strip()) for x in args.hidden.split(",") if x.strip())
     rep = distill_domestic_policy(
         task=args.task,
+        arch=args.arch,
         rounds=args.rounds,
         episodes_per_round=args.episodes_per_round,
         hidden_dims=hidden_dims,
