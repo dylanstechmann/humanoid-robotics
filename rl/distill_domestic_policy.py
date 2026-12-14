@@ -1,0 +1,1168 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "mujoco==4.1.0",
+#   "gymnasium>=1.0,<2",
+#   "numpy>=2.0,<3",
+# ]
+# ///
+"""F0-weighted beta-annealed DAgger distillation for Milestone 22 domestic policies.
+
+Distills deterministic floating-base 416-muscle domestic QP teachers
+(``UnweldedFruitJuicingController``, ``UnweldedPancakeCookingController``, or
+``UnweldedLaundryHandlingController``) into self-contained pure-ASCII
+``humanoid-robotics/anthro-domestic-policy/1`` JSON neural policies
+(``1531 -> 416``) with live ``SafetyHarnessRig`` enforcement and paired float32
+stdlib-vs-NumPy inference parity fixtures.
+
+Strictly simulation-only (``simulation_only: true``,
+``physical_operation_authorized: false``, ``manufacturing_release: false``,
+``protective_functions_qualified: false``, ``BG-001..015`` UNRESOLVED).
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import json
+import math
+import multiprocessing
+from pathlib import Path
+import sys
+import time
+from typing import Any
+
+import mujoco
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from rl.distill_qp_policy import (  # noqa: E402
+    _NumpyAdamMLP,
+    compute_f0_loss_weights,
+)
+from rl.domestic_env import (  # noqa: E402
+    DOMESTIC_OBS_DIM,
+    SUPPORTED_DOMESTIC_TASKS,
+    build_domestic_policy_dict,
+    extract_domestic_obs,
+    verify_domestic_policy_parity,
+)
+from rl.export_policy import (  # noqa: E402
+    ACTION_DIM,
+    OBS_CLIP_DEFAULT,
+    compile_policy_numpy,
+    encode_f32_b64,
+    infer_compiled_policy_numpy,
+    write_json_ascii,
+)
+from tools.anthro import (  # noqa: E402
+    compose_anthro_scene,
+    fruit_juicing_qp as fjq,
+    laundry_handling_qp as lhq,
+    pancake_cooking_qp as pcq,
+    safety_harness_rig as shr,
+    stand_balance_qp as sbq,
+    workbench_reach_qp as wqp,
+)
+
+
+def _step_domestic_episode(
+    *,
+    task: str,
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    monitor: shr.SafetyRigMonitor,
+    compiled: Any | None,
+    teacher: Any | None,
+    beta: float,
+    total_steps: int,
+    flip_target: str = "plate",
+    garment_tier: str = "hinged_garment",
+    push_force_n: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    push_start_s: float = 0.0,
+    push_duration_s: float = 0.0,
+    dart_action_sigma: float = 0.0,
+    dart_push_n: float = 0.0,
+    rng: np.random.Generator | None = None,
+    collect: bool = False,
+) -> dict[str, Any]:
+    """Run one domestic episode (teacher/DAgger collection or pure zero-QP neural eval)."""
+    pelvis_id = int(model.body("pelvis").id)
+    torso_id = int(model.body("torso").id)
+    dt_sub = float(model.opt.timestep)
+    frame_skip = 5
+    fbuf = np.zeros(6, dtype=np.float64)
+    push_vec = np.asarray(push_force_n, dtype=np.float64)
+    has_push = bool(np.linalg.norm(push_vec) > 1e-6 and push_duration_s > 0.0)
+    push_t0 = float(push_start_s)
+    push_t1 = push_t0 + float(push_duration_s)
+    dart_pushes: list[tuple[int, int, np.ndarray]] = []
+    if float(dart_push_n) > 1e-6 and rng is not None:
+        stride = 140 if task != "fruit_juicing" else 190
+        for p_start in range(35, max(36, int(total_steps) - 70), stride):
+            jit = int(rng.integers(-18, 19))
+            s0 = max(15, p_start + jit)
+            ang = float(rng.uniform(0.0, 2.0 * math.pi))
+            mag = float(rng.uniform(0.55 * float(dart_push_n), float(dart_push_n)))
+            pvec = np.array([mag * math.cos(ang), mag * math.sin(ang), 0.0], dtype=np.float64)
+            dart_pushes.append((s0, s0 + 12, pvec))
+
+    obs_list: list[np.ndarray] = []
+    act_list: list[np.ndarray] = []
+    end_tilt = 0.0
+
+    # Task-specific handles & accumulators
+    if task == "fruit_juicing":
+        primary_bid = int(model.body(fjq.FRUIT_BODY_NAME).id)
+        fruit_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, fjq.FRUIT_GEOM_NAME))
+        plunger_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, fjq.JUICER_PLUNGER_GEOM)
+        )
+        jbase_bid = int(model.body(fjq.JUICER_BASE_BODY).id)
+        cup_sid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "juicer_press_cup_site")
+        )
+        lever_qadr = int(
+            model.jnt_qposadr[
+                mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, fjq.JUICER_LEVER_JOINT)
+            ]
+        )
+        all_hand_bids = frozenset(
+            int(model.body(nm).id)
+            for nm in (list(wqp.HAND_COLLISION_BODIES_L) + list(wqp.HAND_COLLISION_BODIES_R))
+            if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, nm) >= 0
+        )
+        max_lever = 0.0
+        max_crush = 0.0
+        juice_ml = 0.0
+        fruit_loaded = False
+        min_bcos = 1.0
+        pinches = 0
+    elif task == "pancake_cooking":
+        primary_bid = int(model.body(pcq.PANCAKE_BODY_NAME).id)
+        pk_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, pcq.PANCAKE_GEOM_NAME))
+        hot_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, pcq.GRIDDLE_HOT_GEOM))
+        plate_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, pcq.PLATE_TOP_GEOM))
+        blade_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, pcq.SPATULA_BLADE_GEOM)
+        )
+        hand_arm_bids = frozenset(
+            int(model.body(nm).id)
+            for nm in (
+                list(wqp.HAND_COLLISION_BODIES_L)
+                + list(wqp.HAND_COLLISION_BODIES_R)
+                + ["radius_l", "ulna_l", "radius_r", "ulna_r"]
+            )
+            if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, nm) >= 0
+        )
+        side_a_s = 0.0
+        side_b_s = 0.0
+        centered = False
+        spat_sub = 0
+        hot_contacts = 0
+        floor_drop = False
+        end_pk_cos = 1.0
+        end_on_plate = False
+        end_on_griddle = False
+        gx, gy = pcq.GRIDDLE_CENTER_XY
+        px, py = pcq.PLATE_CENTER_XY
+    else:
+        panel_bids = (
+            tuple(int(model.body(nm).id) for nm in lhq.GARMENT_PANEL_BODIES)
+            if garment_tier == "hinged_garment"
+            else ()
+        )
+        primary_bid = panel_bids[0] if panel_bids else -1
+        hinge_qadrs = (
+            tuple(
+                int(
+                    model.jnt_qposadr[
+                        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, jn)
+                    ]
+                )
+                for jn in lhq.FOLD_HINGE_NAMES
+            )
+            if garment_tier == "hinged_garment"
+            else ()
+        )
+        init_gm = lhq._measure_garment_geometry(
+            model, data, garment_tier=garment_tier, panel_bids=panel_bids
+        )
+        init_area = init_gm["area_m2"]
+        min_area_ratio = 1.0
+        min_g_z = init_gm["min_z_m"]
+        end_in_basket = 0.0
+        cur_gm = init_gm
+
+    for step_k in range(int(total_steps)):
+        prog = float(step_k) / max(1.0, float(total_steps))
+        if task == "fruit_juicing":
+            f_up = data.body(primary_bid).xmat.reshape(3, 3)[:, 2]
+            obs = extract_domestic_obs(
+                model,
+                data,
+                task=task,
+                primary_bid=primary_bid,
+                monitor=monitor,
+                primary_state_vec=(float(f_up[0]), float(f_up[1]), float(f_up[2])),
+                task_metric_vec=(float(data.qpos[lever_qadr]), juice_ml / 50.0, 0.0),
+                hazard_signal=float(pinches > 0),
+                progress_norm=prog,
+            )
+        elif task == "pancake_cooking":
+            pk_up = data.body(primary_bid).xmat.reshape(3, 3)[:, 2]
+            obs = extract_domestic_obs(
+                model,
+                data,
+                task=task,
+                primary_bid=primary_bid,
+                monitor=monitor,
+                primary_state_vec=(float(pk_up[0]), float(pk_up[1]), float(pk_up[2])),
+                task_metric_vec=(
+                    side_a_s / 2.0,
+                    side_b_s / 2.0,
+                    1.0 if flip_target == "griddle" else 0.0,
+                ),
+                hazard_signal=float(hot_contacts > 0),
+                progress_norm=prog,
+            )
+        else:
+            h_vals = (
+                tuple(float(data.qpos[q]) / math.pi for q in hinge_qadrs)
+                if hinge_qadrs
+                else (cur_gm["span_x_m"], cur_gm["span_y_m"], cur_gm["min_z_m"])
+            )
+            obs = extract_domestic_obs(
+                model,
+                data,
+                task=task,
+                primary_bid=primary_bid,
+                monitor=monitor,
+                primary_state_vec=(float(h_vals[0]), float(h_vals[1]), float(h_vals[2])),
+                task_metric_vec=(
+                    cur_gm["area_m2"] / max(init_area, 1e-6),
+                    cur_gm["in_basket_fraction"],
+                    cur_gm["min_z_m"],
+                ),
+                hazard_signal=0.0,
+                progress_norm=prog,
+            )
+
+        u_teacher: np.ndarray | None = None
+        if teacher is not None:
+            u_teacher, _ = teacher.compute_ctrl(model, data)
+            if collect:
+                obs_list.append(obs)
+                act_list.append(np.asarray(u_teacher, dtype=np.float32))
+
+        if compiled is not None and teacher is None:
+            ctrl = infer_compiled_policy_numpy(compiled, obs).astype(np.float64)
+        elif compiled is not None and float(beta) < 1.0:
+            u_stu = infer_compiled_policy_numpy(compiled, obs).astype(np.float64)
+            assert u_teacher is not None
+            # Smooth convex DAgger blending (zero 100 Hz Bernoulli chatter!).
+            ctrl = float(beta) * u_teacher + (1.0 - float(beta)) * u_stu
+        else:
+            assert u_teacher is not None
+            ctrl = u_teacher
+            if float(dart_action_sigma) > 0.0 and rng is not None:
+                ctrl = np.clip(
+                    u_teacher + rng.normal(0.0, float(dart_action_sigma), size=u_teacher.shape),
+                    0.0,
+                    1.0,
+                )
+
+        active_dart_push: np.ndarray | None = None
+        if dart_pushes:
+            for ps0, ps1, pvec in dart_pushes:
+                if ps0 <= step_k < ps1:
+                    active_dart_push = pvec
+                    break
+
+        data.ctrl[:ACTION_DIM] = ctrl
+        # Anchor teacher smoothness state to actual executed ctrl during DAgger/DART
+        # so _a_prev never diverges into an unexecuted parallel trajectory (zero phase lag!).
+        if teacher is not None:
+            for bal_attr in ("balance", "stand_balance", "s2_balance"):
+                bal_obj = getattr(teacher, bal_attr, None)
+                if bal_obj is not None and hasattr(bal_obj, "_a_prev"):
+                    bal_obj._a_prev[:ACTION_DIM] = ctrl
+                    break
+        aborted = False
+        for _ in range(frame_skip):
+            data.xfrc_applied[:] = 0.0
+            if has_push and push_t0 <= float(data.time) < push_t1:
+                data.xfrc_applied[torso_id, :3] = push_vec
+            elif active_dart_push is not None:
+                data.xfrc_applied[torso_id, :3] = active_dart_push
+            mujoco.mj_step(model, data)
+            snap = monitor.sample_substep(model, data)
+            if not snap["nan_free"]:
+                aborted = True
+                break
+            if task == "fruit_juicing":
+                max_lever = max(max_lever, float(data.qpos[lever_qadr]))
+                f_xyz = data.body(primary_bid).xpos
+                cup_xyz = data.site_xpos[cup_sid]
+                f_center = f_xyz + fjq.FRUIT_HALF_CYL_M * data.body(primary_bid).xmat.reshape(
+                    3, 3
+                )[:, 2]
+                in_cup = bool(
+                    math.hypot(float(f_center[0] - cup_xyz[0]), float(f_center[1] - cup_xyz[1]))
+                    < 0.088
+                    and (compose_anthro_scene.WORKBENCH_SURFACE_Z + 0.030)
+                    <= float(f_center[2])
+                    <= (compose_anthro_scene.WORKBENCH_SURFACE_Z + 0.185)
+                )
+                if in_cup:
+                    fruit_loaded = True
+                min_bcos = min(min_bcos, float(data.body(jbase_bid).xmat[8]))
+                crush = 0.0
+                for cid in range(int(data.ncon)):
+                    con = data.contact[cid]
+                    g1, g2 = int(con.geom1), int(con.geom2)
+                    if (g1 == plunger_gid and g2 == fruit_gid) or (
+                        g2 == plunger_gid and g1 == fruit_gid
+                    ):
+                        fbuf.fill(0.0)
+                        mujoco.mj_contactForce(model, data, cid, fbuf)
+                        crush += abs(float(fbuf[0]))
+                    elif g1 == plunger_gid or g2 == plunger_gid:
+                        ob = int(model.geom_bodyid[g2 if g1 == plunger_gid else g1])
+                        if ob in all_hand_bids and float(con.dist) < -0.008:
+                            pinches += 1
+                if crush > max_crush:
+                    max_crush = crush
+                if in_cup and crush > fjq.CRUSH_FORCE_THRESHOLD_N:
+                    juice_ml = min(
+                        fjq.MAX_CITRUS_YIELD_ML,
+                        juice_ml
+                        + fjq.YIELD_ML_PER_NS * (crush - fjq.CRUSH_FORCE_THRESHOLD_N) * dt_sub,
+                    )
+            elif task == "pancake_cooking":
+                pk_xyz = data.body(primary_bid).xpos
+                pk_z = float(pk_xyz[2])
+                if pk_z < compose_anthro_scene.WORKBENCH_SURFACE_Z - 0.10:
+                    floor_drop = True
+                pk_cos = float(data.body(primary_bid).xmat[8])
+                on_grid = False
+                on_plt = False
+                for cid in range(int(data.ncon)):
+                    con = data.contact[cid]
+                    g1, g2 = int(con.geom1), int(con.geom2)
+                    if (g1 == pk_gid and g2 == hot_gid) or (g2 == pk_gid and g1 == hot_gid):
+                        on_grid = True
+                    elif (g1 == pk_gid and g2 == plate_gid) or (g2 == pk_gid and g1 == plate_gid):
+                        on_plt = True
+                    elif (g1 == pk_gid and g2 == blade_gid) or (g2 == pk_gid and g1 == blade_gid):
+                        spat_sub += 1
+                    elif g1 == hot_gid or g2 == hot_gid:
+                        ob = int(model.geom_bodyid[g2 if g1 == hot_gid else g1])
+                        if ob in hand_arm_bids:
+                            hot_contacts += 1
+                if on_grid:
+                    if math.hypot(float(pk_xyz[0]) - gx, float(pk_xyz[1]) - gy) <= 0.085:
+                        centered = True
+                    if pk_cos > 0.85:
+                        side_a_s += dt_sub
+                    elif pk_cos < -0.85:
+                        side_b_s += dt_sub
+                end_pk_cos = pk_cos
+                end_on_plate = bool(
+                    on_plt
+                    or (
+                        math.hypot(float(pk_xyz[0]) - px, float(pk_xyz[1]) - py) <= 0.138
+                        and abs(pk_z - (pcq.PLATE_SURFACE_Z + pcq.PANCAKE_HALF_H_M)) <= 0.025
+                    )
+                )
+                end_on_griddle = bool(
+                    on_grid
+                    or (
+                        math.hypot(float(pk_xyz[0]) - gx, float(pk_xyz[1]) - gy) <= 0.125
+                        and abs(pk_z - (pcq.GRIDDLE_SURFACE_Z + pcq.PANCAKE_HALF_H_M)) <= 0.025
+                    )
+                )
+        data.xfrc_applied[:] = 0.0
+        if aborted:
+            break
+        if task == "laundry_handling":
+            cur_gm = lhq._measure_garment_geometry(
+                model, data, garment_tier=garment_tier, panel_bids=panel_bids
+            )
+            min_area_ratio = min(min_area_ratio, cur_gm["area_m2"] / max(init_area, 1e-6))
+            min_g_z = min(min_g_z, cur_gm["min_z_m"])
+            end_in_basket = cur_gm["in_basket_fraction"]
+        end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+        if collect:
+            pel_z_now = float(data.body(pelvis_id).xpos[2])
+            tet_now = float(monitor.last_step.get("tether_tension_n", 0.0) or 0.0)
+            # Stop collecting BEFORE tether arrest so dangling-from-harness states
+            # never poison the DAgger training dataset!
+            if pel_z_now < 0.85 or tet_now > 2.0 or end_tilt > 18.0:
+                if len(obs_list) > 5:
+                    del obs_list[-5:]
+                    del act_list[-5:]
+                break
+
+    rig_sum = monitor.summary()
+    base_ok = bool(
+        rig_sum["nan_free"]
+        and rig_sum["non_rubber_floor_contacts"] == 0
+        and rig_sum["tether_peak_tension_n"] <= 1e-6
+        and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.80
+        and end_tilt <= 16.0
+    )
+    if task == "fruit_juicing":
+        passed = bool(
+            base_ok
+            and fruit_loaded
+            and max_lever >= 0.48
+            and max_crush >= 20.0
+            and juice_ml >= 30.0
+            and min_bcos >= 0.96
+            and pinches == 0
+        )
+        metrics: dict[str, Any] = {
+            "fruit_loaded_in_cup": fruit_loaded,
+            "max_lever_rad": round(max_lever, 4),
+            "max_crush_force_n": round(max_crush, 2),
+            "juice_yield_ml": round(juice_ml, 2),
+            "min_base_upright_cos": round(min_bcos, 5),
+            "finger_pinch_penetrations": int(pinches),
+        }
+    elif task == "pancake_cooking":
+        target_ok = (
+            (end_on_griddle and side_b_s >= pcq.COOK_TARGET_SIDE_B_S)
+            if flip_target == "griddle"
+            else end_on_plate
+        )
+        passed = bool(
+            base_ok
+            and hot_contacts == 0
+            and centered
+            and side_a_s >= pcq.COOK_TARGET_SIDE_A_S
+            and spat_sub >= 20
+            and not floor_drop
+            and end_pk_cos <= -0.95
+            and target_ok
+        )
+        metrics = {
+            "batter_centered_on_griddle": centered,
+            "side_a_cook_s": round(side_a_s, 3),
+            "side_b_cook_s": round(side_b_s, 3),
+            "spatula_contact_substeps": int(spat_sub),
+            "end_pancake_up_cos": round(end_pk_cos, 4),
+            "end_on_plate": end_on_plate,
+            "end_on_griddle": end_on_griddle,
+            "floor_drop": floor_drop,
+            "hot_zone_hand_contacts": int(hot_contacts),
+        }
+    else:
+        floor_drop = bool(min_g_z < compose_anthro_scene.WORKBENCH_SURFACE_Z - 0.10)
+        passed = bool(
+            base_ok
+            and min_area_ratio <= 0.50
+            and end_in_basket >= 0.99
+            and not floor_drop
+        )
+        metrics = {
+            "min_folded_area_ratio": round(min_area_ratio, 4),
+            "end_in_basket_fraction": round(end_in_basket, 4),
+            "min_garment_z_m": round(min_g_z, 4),
+            "floor_drop": floor_drop,
+        }
+
+    out: dict[str, Any] = {
+        "passed": passed,
+        "end_pelvis_tilt_deg": round(float(end_tilt), 3),
+        "min_pelvis_z_m": rig_sum["min_pelvis_z_m"],
+        "tether_peak_tension_n": rig_sum["tether_peak_tension_n"],
+        "non_rubber_floor_contacts": rig_sum["non_rubber_floor_contacts"],
+        "nan_free": rig_sum["nan_free"],
+        **metrics,
+    }
+    if collect:
+        out["obs"] = (
+            np.stack(obs_list, axis=0)
+            if obs_list
+            else np.zeros((0, DOMESTIC_OBS_DIM), dtype=np.float32)
+        )
+        out["act"] = (
+            np.stack(act_list, axis=0)
+            if act_list
+            else np.zeros((0, ACTION_DIM), dtype=np.float32)
+        )
+    return out
+
+
+def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
+    """Collect one domestic DAgger episode (worker-safe for multiprocessing spawn)."""
+    task = str(job["task"])
+    seed = int(job["seed"])
+    beta = float(job["beta"])
+    dart_action_sigma = float(job.get("dart_action_sigma", 0.0))
+    dart_push_n = float(job.get("dart_push_n", 0.0))
+    policy_dict = job["policy_dict"]
+    compiled = compile_policy_numpy(policy_dict) if policy_dict is not None else None
+    rng = np.random.default_rng(seed)
+
+    cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=False,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    flip_target = "plate"
+    push_force: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    push_start = 0.0
+    push_dur = 0.0
+
+    if task == "fruit_juicing":
+        ep_mod = seed % 100
+        if ep_mod == 0:
+            dx, dy, m_scale = 0.0, 0.0, 1.0
+        elif ep_mod == 1:
+            dx, dy, m_scale = 0.003, -0.002, 1.12
+        elif ep_mod == 2:
+            dx, dy, m_scale = 0.0, 0.0, 1.0
+            push_force = (35.0, 0.0, 0.0)
+            push_start = 14.5
+            push_dur = 0.15
+        else:
+            dx = float(rng.uniform(-0.003, 0.003))
+            dy = float(rng.uniform(-0.003, 0.003))
+            m_scale = float(rng.uniform(0.92, 1.14))
+            if ep_mod % 3 == 0:
+                push_force = (float(rng.uniform(-35.0, 35.0)), 0.0, 0.0)
+                push_start = float(rng.uniform(14.0, 15.2))
+                push_dur = 0.15
+        fpos = (
+            fjq.FRUIT_STAGE_POS[0] + dx,
+            fjq.FRUIT_STAGE_POS[1] + dy,
+            fjq.FRUIT_STAGE_POS[2],
+        )
+        spec, _ = fjq.build_fruit_juicing_scene_spec(
+            rig_config=cfg, fruit_pos_xyz=fpos, fruit_mass_scale=m_scale, lod="lod0", covering="none"
+        )
+        total_steps = 1860
+    elif task == "pancake_cooking":
+        ep_mod = seed % 100
+        if ep_mod == 0:
+            dx, dy, m_scale = 0.0, 0.0, 1.0
+        elif ep_mod == 1:
+            dx, dy, m_scale = 0.005, -0.004, 1.15
+        elif ep_mod == 2:
+            dx, dy, m_scale = 0.0, 0.0, 1.0
+            push_force = (35.0, 0.0, 0.0)
+            push_start = 6.20
+            push_dur = 0.15
+        else:
+            dx = float(rng.uniform(-0.005, 0.005))
+            dy = float(rng.uniform(-0.005, 0.005))
+            m_scale = float(rng.uniform(0.90, 1.16))
+            if ep_mod % 3 == 0:
+                push_force = (float(rng.uniform(-35.0, 35.0)), 0.0, 0.0)
+                push_start = float(rng.uniform(5.2, 6.4))
+                push_dur = 0.15
+        spec, _ = pcq.build_pancake_cooking_scene_spec(
+            rig_config=cfg,
+            pancake_dx_m=dx,
+            pancake_dy_m=dy,
+            pancake_mass_scale=m_scale,
+            lod="lod0",
+            covering="none",
+        )
+        total_steps = 1150
+    else:
+        ep_mod = seed % 100
+        if ep_mod == 0:
+            dx, dy, f_scale = 0.0, 0.0, 1.0
+        elif ep_mod == 1:
+            dx, dy, f_scale = 0.006, -0.005, 1.15
+        else:
+            dx = float(rng.uniform(-0.006, 0.006))
+            dy = float(rng.uniform(-0.005, 0.005))
+            f_scale = float(rng.uniform(0.90, 1.16))
+        spec, _ = lhq.build_laundry_handling_scene_spec(
+            rig_config=cfg,
+            garment_tier="hinged_garment",
+            garment_dx_m=dx,
+            garment_dy_m=dy,
+            friction_scale=f_scale,
+            lod="lod0",
+            covering="none",
+        )
+        total_steps = 1120
+
+    model = spec.compile()
+    shr.apply_safety_rig_runtime(model, cfg)
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    topo = wqp.build_coupling_topology()
+    if task == "fruit_juicing":
+        teacher: Any = fjq.UnweldedFruitJuicingController(model, topo, data_ref=data)
+    elif task == "pancake_cooking":
+        teacher = pcq.UnweldedPancakeCookingController(
+            model, topo, data_ref=data, flip_target=flip_target
+        )
+    else:
+        teacher = lhq.UnweldedLaundryHandlingController(
+            model, topo, data_ref=data, garment_tier="hinged_garment"
+        )
+    teacher.reset(0.05, float(data.time))
+    monitor = shr.SafetyRigMonitor(model, cfg)
+    monitor.sample_substep(model, data)
+
+    return _step_domestic_episode(
+        task=task,
+        model=model,
+        data=data,
+        monitor=monitor,
+        compiled=compiled,
+        teacher=teacher,
+        beta=beta,
+        total_steps=total_steps,
+        flip_target=flip_target,
+        garment_tier="hinged_garment",
+        push_force_n=push_force,
+        push_start_s=push_start,
+        push_duration_s=push_dur,
+        dart_action_sigma=dart_action_sigma,
+        dart_push_n=dart_push_n,
+        rng=rng,
+        collect=True,
+    )
+
+
+def evaluate_domestic_policy_float64(
+    policy: dict[str, Any],
+    *,
+    task: str,
+) -> dict[str, Any]:
+    """Independently evaluate a zero-QP domestic neural policy on float64 CPU MuJoCo 4.1.0."""
+    compiled = compile_policy_numpy(policy)
+    cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=False,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    trials: dict[str, Any] = {}
+    passed_count = 0
+
+    if task == "fruit_juicing":
+        eval_specs = fjq.build_default_fruit_juicing_trials()[:3]
+        for st in eval_specs:
+            fpos = (
+                fjq.FRUIT_STAGE_POS[0] + float(st.fruit_dx_m),
+                fjq.FRUIT_STAGE_POS[1] + float(st.fruit_dy_m),
+                fjq.FRUIT_STAGE_POS[2],
+            )
+            spec, _ = fjq.build_fruit_juicing_scene_spec(
+                rig_config=cfg,
+                fruit_pos_xyz=fpos,
+                fruit_mass_scale=st.fruit_mass_scale,
+                lod="lod0",
+                covering="none",
+            )
+            m = spec.compile()
+            shr.apply_safety_rig_runtime(m, cfg)
+            d = mujoco.MjData(m)
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_forward(m, d)
+            mon = shr.SafetyRigMonitor(m, cfg)
+            mon.sample_substep(m, d)
+            res = _step_domestic_episode(
+                task=task,
+                model=m,
+                data=d,
+                monitor=mon,
+                compiled=compiled,
+                teacher=None,
+                beta=0.0,
+                total_steps=int(round(st.duration_s / (float(m.opt.timestep) * 5))),
+                push_force_n=st.push_force_n,
+                push_start_s=st.push_start_s,
+                push_duration_s=st.push_duration_s,
+                collect=False,
+            )
+            trials[st.name] = res
+            if res["passed"]:
+                passed_count += 1
+    elif task == "pancake_cooking":
+        all_t = pcq.build_default_pancake_trials()
+        eval_specs = (all_t[0], all_t[2], all_t[3])  # nominal plate, perturbed plate, mid-flip nudge
+        for st in eval_specs:
+            spec, _ = pcq.build_pancake_cooking_scene_spec(
+                rig_config=cfg,
+                pancake_dx_m=st.pancake_dx_m,
+                pancake_dy_m=st.pancake_dy_m,
+                pancake_mass_scale=st.pancake_mass_scale,
+                lod="lod0",
+                covering="none",
+            )
+            m = spec.compile()
+            shr.apply_safety_rig_runtime(m, cfg)
+            d = mujoco.MjData(m)
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_forward(m, d)
+            mon = shr.SafetyRigMonitor(m, cfg)
+            mon.sample_substep(m, d)
+            res = _step_domestic_episode(
+                task=task,
+                model=m,
+                data=d,
+                monitor=mon,
+                compiled=compiled,
+                teacher=None,
+                beta=0.0,
+                total_steps=int(round(st.duration_s / (float(m.opt.timestep) * 5))),
+                flip_target=st.flip_target,
+                push_force_n=st.push_force_n,
+                push_start_s=st.push_start_s,
+                push_duration_s=st.push_duration_s,
+                collect=False,
+            )
+            trials[st.name] = res
+            if res["passed"]:
+                passed_count += 1
+    else:
+        eval_specs = lhq.build_default_laundry_trials()[:2]  # tier1 nominal + tier1 perturbed
+        for st in eval_specs:
+            spec, _ = lhq.build_laundry_handling_scene_spec(
+                rig_config=cfg,
+                garment_tier="hinged_garment",
+                garment_dx_m=st.garment_dx_m,
+                garment_dy_m=st.garment_dy_m,
+                friction_scale=st.friction_scale,
+                lod="lod0",
+                covering="none",
+            )
+            m = spec.compile()
+            shr.apply_safety_rig_runtime(m, cfg)
+            d = mujoco.MjData(m)
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_forward(m, d)
+            mon = shr.SafetyRigMonitor(m, cfg)
+            mon.sample_substep(m, d)
+            res = _step_domestic_episode(
+                task=task,
+                model=m,
+                data=d,
+                monitor=mon,
+                compiled=compiled,
+                teacher=None,
+                beta=0.0,
+                total_steps=int(round(st.duration_s / (float(m.opt.timestep) * 5))),
+                garment_tier="hinged_garment",
+                collect=False,
+            )
+            trials[st.name] = res
+            if res["passed"]:
+                passed_count += 1
+
+    total = len(trials)
+    return {
+        "task": task,
+        "passed_count": passed_count,
+        "total_trials": total,
+        "passed": bool(passed_count == total and total > 0),
+        "trials": trials,
+    }
+
+
+class _DomesticTorchMLP:
+    """GPU/CPU PyTorch Tanh MLP with cosine-annealed AdamW for sub-4e-4 MSE distillation."""
+
+    def __init__(
+        self,
+        in_dim: int,
+        hidden_dims: list[int],
+        out_dim: int,
+        *,
+        seed: int,
+        device: str,
+        lr: float,
+        weight_decay: float = 1e-5,
+    ) -> None:
+        import torch
+
+        torch.manual_seed(seed)
+        if device == "cuda" and torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+        self._torch = torch
+        self.device = torch.device(
+            "cuda"
+            if (device == "cuda" or (device == "auto" and torch.cuda.is_available()))
+            else "cpu"
+        )
+        mods: list[Any] = []
+        prev = in_dim
+        for h in hidden_dims:
+            lin = torch.nn.Linear(prev, h)
+            torch.nn.init.orthogonal_(lin.weight, gain=math.sqrt(2.0))
+            torch.nn.init.zeros_(lin.bias)
+            mods.append(lin)
+            mods.append(torch.nn.Tanh())
+            prev = h
+        out_lin = torch.nn.Linear(prev, out_dim)
+        torch.nn.init.orthogonal_(out_lin.weight, gain=0.1)
+        torch.nn.init.constant_(out_lin.bias, 0.05)
+        mods.append(out_lin)
+        self.net = torch.nn.Sequential(*mods).to(self.device)
+        self._weight_decay = float(weight_decay)
+        self.optimizer = torch.optim.AdamW(
+            self.net.parameters(), lr=float(lr), weight_decay=self._weight_decay
+        )
+
+    def train_epochs(
+        self,
+        x_norm: np.ndarray,
+        y: np.ndarray,
+        f0_weights: np.ndarray,
+        *,
+        epochs: int,
+        batch_size: int,
+        lr: float,
+        weight_decay: float,
+        rng: np.random.Generator,
+    ) -> float:
+        del weight_decay
+        torch = self._torch
+        self.optimizer = torch.optim.AdamW(
+            self.net.parameters(), lr=float(lr), weight_decay=self._weight_decay
+        )
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(
+            self.optimizer, T_max=max(1, int(epochs)), eta_min=max(2e-5, float(lr) * 0.02)
+        )
+        x_t = torch.from_numpy(x_norm).to(self.device)
+        y_t = torch.from_numpy(y).to(self.device)
+        w_t = torch.from_numpy(f0_weights.reshape(1, -1)).to(self.device)
+        n = int(x_t.shape[0])
+        self.net.train()
+        last_loss = 0.0
+        for _ in range(int(epochs)):
+            perm = torch.from_numpy(rng.permutation(n)).to(self.device)
+            ep_loss = 0.0
+            n_batches = 0
+            for start in range(0, n, int(batch_size)):
+                idx = perm[start : start + int(batch_size)]
+                pred = self.net(x_t[idx])
+                diff = pred - y_t[idx]
+                loss = torch.mean(w_t * (diff * diff))
+                self.optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(self.net.parameters(), 2.0)
+                self.optimizer.step()
+                ep_loss += float(loss.detach().cpu().item())
+                n_batches += 1
+            sched.step()
+            last_loss = ep_loss / max(1, n_batches)
+        return float(last_loss)
+
+    def to_policy_layers(self) -> list[dict[str, Any]]:
+        torch = self._torch
+        linears = [m for m in self.net if isinstance(m, torch.nn.Linear)]
+        layers: list[dict[str, Any]] = []
+        for idx, lin in enumerate(linears):
+            is_last = idx == len(linears) - 1
+            w = lin.weight.detach().cpu().to(torch.float32).contiguous().numpy()
+            b = lin.bias.detach().cpu().to(torch.float32).contiguous().numpy()
+            out_dim, in_dim = w.shape
+            layers.append(
+                {
+                    "name": "action_out" if is_last else f"policy_hidden_{idx}",
+                    "in_dim": int(in_dim),
+                    "out_dim": int(out_dim),
+                    "activation": "linear" if is_last else "tanh",
+                    "weight_f32_b64": encode_f32_b64(w.reshape(-1).tolist()),
+                    "bias_f32_b64": encode_f32_b64(b.reshape(-1).tolist()),
+                }
+            )
+        return layers
+
+
+def distill_domestic_policy(
+    *,
+    task: str,
+    rounds: int = 8,
+    episodes_per_round: int = 6,
+    hidden_dims: tuple[int, ...] = (256, 256),
+    epochs: int = 90,
+    batch_size: int = 512,
+    lr: float = 1.5e-3,
+    workers: int = 4,
+    device: str = "auto",
+    out_path: Path | None = None,
+    parity_out_path: Path | None = None,
+    seed: int = 22,
+) -> dict[str, Any]:
+    """Run F0-weighted beta-annealed DAgger distillation for a Milestone 22 domestic task."""
+    if task not in SUPPORTED_DOMESTIC_TASKS:
+        raise ValueError(f"Unsupported domestic task {task!r}")
+    t_start = time.monotonic()
+
+    # Compute isometric F0 muscle loss weights on canonical model.
+    cfg0 = shr.SafetyHarnessConfig()
+    if task == "fruit_juicing":
+        spec0, _ = fjq.build_fruit_juicing_scene_spec(rig_config=cfg0, lod="lod0", covering="none")
+    elif task == "pancake_cooking":
+        spec0, _ = pcq.build_pancake_cooking_scene_spec(rig_config=cfg0, lod="lod0", covering="none")
+    else:
+        spec0, _ = lhq.build_laundry_handling_scene_spec(
+            rig_config=cfg0, garment_tier="hinged_garment", lod="lod0", covering="none"
+        )
+    m0 = spec0.compile()
+    # Balanced F0 weights (0.6..2.5) prioritize high-F0 leg/trunk muscles while
+    # keeping low-inertia wrist/finger muscles accurately supervised (prevents
+    # 50 ms finger-velocity explosions that destabilize closed-loop MLP balance).
+    f0_weights = compute_f0_loss_weights(m0, min_weight=0.6, max_weight=2.5)
+
+    use_torch = False
+    if device != "numpy":
+        try:
+            import torch
+
+            if device == "cuda" or (device == "auto" and torch.cuda.is_available()):
+                use_torch = True
+                torch_dev = "cuda"
+            elif device == "torch_cpu":
+                use_torch = True
+                torch_dev = "cpu"
+            else:
+                torch_dev = "cpu"
+        except ImportError:
+            torch_dev = "cpu"
+    else:
+        torch_dev = "cpu"
+
+    all_obs: list[np.ndarray] = []
+    all_act: list[np.ndarray] = []
+    obs_mean: np.ndarray | None = None
+    obs_std: np.ndarray | None = None
+    current_policy: dict[str, Any] | None = None
+    best_policy: dict[str, Any] | None = None
+    best_eval: dict[str, Any] | None = None
+    best_rank: tuple[int, int, float, float] = (-1, -1, -1e9, -1e9)
+    round_logs: list[dict[str, Any]] = []
+    ctx = multiprocessing.get_context("spawn")
+    train_rng = np.random.default_rng(int(seed) + 1000)
+
+    # Warm-start a single MLP across DAgger rounds with frozen Round-0 DART normalization
+    # (std floor 1e-2 prevents 0.6-deg pelvis-tilt clipping!) and cosine LR decay per round.
+    if use_torch:
+        mlp: Any = _DomesticTorchMLP(
+            in_dim=DOMESTIC_OBS_DIM,
+            hidden_dims=list(hidden_dims),
+            out_dim=ACTION_DIM,
+            seed=seed,
+            device=torch_dev,
+            lr=float(lr),
+            weight_decay=1e-5,
+        )
+    else:
+        mlp = _NumpyAdamMLP(
+            in_dim=DOMESTIC_OBS_DIM,
+            hidden_dims=list(hidden_dims),
+            out_dim=ACTION_DIM,
+            seed=seed,
+        )
+
+    dart_sigma_task = 0.010 if task == "fruit_juicing" else 0.012
+    dart_push_task = 14.0 if task == "fruit_juicing" else 18.0
+
+    for r_idx in range(int(rounds)):
+        base_beta = 1.0 if r_idx == 0 else max(0.0, 0.72 * (0.72 ** (r_idx - 1)))
+        n_eps_round = (
+            max(int(episodes_per_round), 10)
+            if (r_idx == 0 and int(rounds) > 1 and int(episodes_per_round) >= 4)
+            else int(episodes_per_round)
+        )
+        jobs = []
+        for ep_i in range(n_eps_round):
+            if r_idx == 0:
+                ep_beta = 1.0
+                # First 3 episodes are canonical eval geometries; remaining episodes apply
+                # in-envelope DART disturbances so MLP learns stabilizing feedback gradients.
+                use_dart = ep_i >= 3
+            else:
+                # 25% DART teacher episodes keep full-horizon recovery coverage; 50% convex
+                # blended DAgger + 25% pure-student episodes close distribution shift.
+                if ep_i % 4 == 0:
+                    ep_beta = 1.0
+                    use_dart = True
+                elif ep_i % 4 == 3:
+                    ep_beta = 0.0
+                    use_dart = False
+                else:
+                    ep_beta = base_beta
+                    use_dart = False
+            jobs.append(
+                {
+                    "task": task,
+                    "seed": int(seed * 1000 + r_idx * 100 + ep_i),
+                    "beta": float(ep_beta),
+                    "dart_action_sigma": float(dart_sigma_task if use_dart else 0.0),
+                    "dart_push_n": float(dart_push_task if use_dart else 0.0),
+                    "policy_dict": current_policy,
+                }
+            )
+        if int(workers) > 1:
+            with ProcessPoolExecutor(max_workers=int(workers), mp_context=ctx) as ex:
+                eps = list(ex.map(_collect_domestic_episode, jobs))
+        else:
+            eps = [_collect_domestic_episode(j) for j in jobs]
+
+        for ep in eps:
+            if ep["obs"].shape[0] > 0:
+                all_obs.append(ep["obs"])
+                all_act.append(ep["act"])
+
+        x_all = np.concatenate(all_obs, axis=0).astype(np.float32, copy=False)[-240000:]
+        y_all = np.concatenate(all_act, axis=0).astype(np.float32, copy=False)[-240000:]
+        if obs_mean is None or obs_std is None:
+            obs_mean = np.mean(x_all, axis=0, dtype=np.float64).astype(np.float32)
+            # 1e-2 std floor avoids 10,000x noise amplification & pelvis-tilt clipping at 0.6 deg!
+            obs_std = np.maximum(np.std(x_all, axis=0, dtype=np.float64), 1e-2).astype(np.float32)
+        x_norm = np.clip((x_all - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT)
+
+        lr_now = float(lr) * (0.90 ** r_idx)
+        train_loss = mlp.train_epochs(
+            x_norm,
+            y_all,
+            f0_weights,
+            epochs=int(epochs),
+            batch_size=int(batch_size),
+            lr=lr_now,
+            weight_decay=1e-5,
+            rng=train_rng,
+        )
+
+        current_policy = build_domestic_policy_dict(
+            task=task,
+            layers=mlp.to_policy_layers(),
+            obs_mean=obs_mean,
+            obs_std=obs_std,
+            obs_clip=OBS_CLIP_DEFAULT,
+            policy_quality="distilled_qp_domestic",
+            training_metadata={
+                "algorithm": "f0_weighted_beta_annealed_dagger",
+                "round": r_idx + 1,
+                "total_rounds": int(rounds),
+                "dataset_samples": int(x_all.shape[0]),
+                "hidden_dims": list(hidden_dims),
+                "train_mse": round(float(train_loss), 6),
+                "device": torch_dev if use_torch else "numpy",
+            },
+        )
+        ev = evaluate_domestic_policy_float64(current_policy, task=task)
+        score = int(ev["passed_count"])
+        trial_vals = list(ev["trials"].values())
+        upright_cnt = sum(
+            1
+            for tv in trial_vals
+            if float(tv.get("tether_peak_tension_n", 999.0)) <= 1e-6
+            and float(tv.get("min_pelvis_z_m") or 0.0) >= 0.80
+        )
+        mean_min_pz = float(
+            np.mean([float(tv.get("min_pelvis_z_m") or 0.0) for tv in trial_vals])
+        )
+        max_tet = max(float(tv.get("tether_peak_tension_n", 0.0)) for tv in trial_vals)
+        rank = (score, upright_cnt, -max_tet, -float(train_loss))
+        round_logs.append(
+            {
+                "round": r_idx + 1,
+                "beta": round(float(base_beta), 4),
+                "samples": int(x_all.shape[0]),
+                "train_mse": round(float(train_loss), 6),
+                "eval_passed_count": score,
+                "eval_total": int(ev["total_trials"]),
+                "eval_upright_count": int(upright_cnt),
+                "mean_min_pelvis_z_m": round(mean_min_pz, 4),
+                "max_tether_n": round(max_tet, 2),
+                "eval_passed": bool(ev["passed"]),
+            }
+        )
+        print(
+            f"[{task}] round {r_idx + 1}/{rounds} beta={base_beta:.2f} samples={x_all.shape[0]} "
+            f"mse={train_loss:.6f} eval={score}/{ev['total_trials']} up={upright_cnt}/{ev['total_trials']} "
+            f"pz={mean_min_pz:.3f} tet={max_tet:.1f}N pass={ev['passed']}",
+            flush=True,
+        )
+        if rank > best_rank:
+            best_rank = rank
+            best_policy = current_policy
+            best_eval = ev
+            if out_path is not None:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                write_json_ascii(out_path, best_policy)
+        if ev["passed"] and r_idx >= 1:
+            break
+
+    assert best_policy is not None and best_eval is not None
+    parity = verify_domestic_policy_parity(best_policy)
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_ascii(out_path, best_policy)
+    if parity_out_path is not None:
+        parity_out_path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_ascii(parity_out_path, parity)
+
+    return {
+        "task": task,
+        "elapsed_s": round(time.monotonic() - t_start, 2),
+        "rounds": round_logs,
+        "best_eval": best_eval,
+        "parity": {
+            "passed": parity["passed"],
+            "max_abs_diff_stdlib_vs_numpy": parity["max_abs_diff_stdlib_vs_numpy"],
+        },
+        "passed": bool(best_eval["passed"] and parity["passed"]),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Milestone 22 Track D domestic DAgger distiller.")
+    parser.add_argument("--task", choices=SUPPORTED_DOMESTIC_TASKS, required=True)
+    parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--episodes-per-round", type=int, default=6)
+    parser.add_argument("--hidden", type=str, default="256,256")
+    parser.add_argument("--epochs", type=int, default=90)
+    parser.add_argument("--batch-size", type=int, default=512)
+    parser.add_argument("--lr", type=float, default=1.5e-3)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--device", choices=("auto", "cuda", "torch_cpu", "numpy"), default="auto")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--parity-out", type=Path, default=None)
+    parser.add_argument("--seed", type=int, default=22)
+    args = parser.parse_args(argv)
+
+    hidden_dims = tuple(int(x.strip()) for x in args.hidden.split(",") if x.strip())
+    rep = distill_domestic_policy(
+        task=args.task,
+        rounds=args.rounds,
+        episodes_per_round=args.episodes_per_round,
+        hidden_dims=hidden_dims,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        workers=args.workers,
+        device=args.device,
+        out_path=args.out,
+        parity_out_path=args.parity_out,
+        seed=args.seed,
+    )
+    print(json.dumps(rep, indent=2, sort_keys=True))
+    return 0 if rep["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

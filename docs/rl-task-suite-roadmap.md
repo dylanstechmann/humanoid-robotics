@@ -94,7 +94,31 @@ and telemetry from day one.
 
 ---
 
-## Milestone 22: Kitchen & Laundry Domestic Suite
+## Milestone 22: Kitchen & Laundry Domestic Suite -- Completed (Simulation Only)
+
+> **Status (2026-12-14, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` and `mujoco_warp`
+> `4.1.0` (`6/6` floating-base `fruit_juicing` QP, `6/6` floating-base
+> `pancake_cooking` QP including plate flip and two-sided griddle cook with `0`
+> hot-zone contacts, `6/6` floating-base `laundry_handling` QP across Tier 1
+> hinged garment AND Tier 2 genuine `6x6 <flexcomp>` deformable cloth with
+> `36/36` vertices deposited into `laundry_basket` and `mujoco_warp`
+> `max_nacon = 108 < 450`, `max_nefc = 284 < 2200`, `overflow_bits = 0`, `20`
+> MuJoCo Studio presets with `<= 1e-12` `SimHistory` scrub/resume parity, `25`
+> CI test modules, and 4-CPU `OPENBLAS_CORETYPE` SHA-256 bit-identical
+> determinism across all four tracks/tiers). Colab GPU RL campaigns
+> (`rl/domestic_env.py`, `rl/distill_domestic_policy.py`, `7.88 CU` total spend
+> across A100/L4, `0` active sessions) unlocked the first zero-QP floating-base
+> domestic manipulation passes (`pancake_cooking`: `3/3` upright with `0.0 N`
+> tether and `0` hot contacts across Rounds 6-12, `1/3` full pass on `+35 N`
+> nudge flip-to-plate at `-1.0000`; `laundry_handling`: `1/2` full pass on Tier
+> 1 nominal with `100%` basket deposit and `0.0 N` tether; `fruit_juicing`:
+> `0/3` pass, fruit loaded on perturbed trial). Honest boundaries: none reached
+> our strict `100%` multi-trial float64 + `< 1e-5` parity promotion bar, so
+> zero domestic neural policies were promoted into `robots/anthro-01/policies/`
+> (decoupled lower/upper-body or recurrent/PPO architectures remain follow-up
+> work); all safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
 
 **Goal:** Expand dexterous whole-body manipulation from rigid vials/totes into
 force-sensitive kitchen preparation and deformable fabric handling.

@@ -63,6 +63,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
     _trace_stance_w: list[float] | None = None
     _trace_tether_n: list[float] | None = None
     _trace_court_shear_n: list[float] | None = None
+    _trace_domestic_primary: list[float] | None = None
     _trace_mode: str = ""
     _trace_sample_idx: int = 0
 
@@ -87,6 +88,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             or self._trace_stance_w is None
             or self._trace_tether_n is None
             or self._trace_court_shear_n is None
+            or self._trace_domestic_primary is None
         ):
             self._trace_x = []
             self._trace_com_z = []
@@ -98,6 +100,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             self._trace_stance_w = []
             self._trace_tether_n = []
             self._trace_court_shear_n = []
+            self._trace_domestic_primary = []
         return (
             self._trace_x,
             self._trace_com_z,
@@ -123,16 +126,20 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             self._trace_tether_n.clear()
         if self._trace_court_shear_n is not None:
             self._trace_court_shear_n.clear()
+        if self._trace_domestic_primary is not None:
+            self._trace_domestic_primary.clear()
         self._trace_sample_idx = 0
 
     def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
         xs, coms, tilts, rfs, lfs, sws = self._ensure_trace_buffers()
         assert self._trace_yaw_deg is not None and self._trace_stance_w is not None
         assert self._trace_tether_n is not None and self._trace_court_shear_n is not None
+        assert self._trace_domestic_primary is not None
         yaws = self._trace_yaw_deg
         widths = self._trace_stance_w
         tethers = self._trace_tether_n
         shears = self._trace_court_shear_n
+        dom_prim = self._trace_domestic_primary
         mode = snapshot.play_mode
         is_physics = mode in (
             "physics_tonic",
@@ -154,6 +161,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_lunar_step_qp",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_laundry_handling_qp",
         )
         if mode != self._trace_mode:
             self._clear_traces()
@@ -165,8 +175,18 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         yaw_val = float(getattr(snapshot, "pelvis_yaw_deg", 0.0))
         w_raw = getattr(snapshot, "stance_width_mm", None)
         w_val = 0.0 if w_raw is None else float(w_raw)
-        tet_val = float(getattr(snapshot, "sports_tether_tension_n", 0.0))
+        is_dom_mode = mode in (
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_laundry_handling_qp",
+        )
+        tet_val = float(
+            getattr(snapshot, "domestic_tether_tension_n", 0.0)
+            if is_dom_mode
+            else getattr(snapshot, "sports_tether_tension_n", 0.0)
+        )
         shr_val = float(getattr(snapshot, "sports_court_shear_n", 0.0))
+        dom_p_val = float(getattr(snapshot, "domestic_primary_metric", 0.0))
         if is_physics:
             x_val = float(snapshot.sim_time)
             if xs and x_val < xs[-1]:
@@ -181,6 +201,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 widths[-1] = w_val
                 tethers[-1] = tet_val
                 shears[-1] = shr_val
+                dom_prim[-1] = dom_p_val
                 return
         else:
             x_val = float(self._trace_sample_idx)
@@ -196,6 +217,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         widths.append(w_val)
         tethers.append(tet_val)
         shears.append(shr_val)
+        dom_prim.append(dom_p_val)
 
         limit = max(16, int(self.max_trace_samples))
         if len(xs) > limit:
@@ -210,6 +232,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             del widths[:overflow]
             del tethers[:overflow]
             del shears[:overflow]
+            del dom_prim[:overflow]
 
     @messages.handler
     def on_state_snapshot(
@@ -376,6 +399,31 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_lunar_step",
                 "Unwelded Lunar Step (0.165 g)###PresetUnweldedLunarStepBtn",
                 "One-click Moon gravity (0.165 g)\nelastomer-rubber 4-step bipedal walk.",
+            ),
+            (
+                "unwelded_soccer_goalie",
+                "Unwelded Soccer Goalie###PresetUnweldedSoccerGoalieBtn",
+                "One-click floating-base soccer goalie\nwith SafetyHarnessRig & elastomer soles.",
+            ),
+            (
+                "unwelded_tennis_rally",
+                "Unwelded Tennis Rally###PresetUnweldedTennisRallyBtn",
+                "One-click floating-base tennis rally\nwith anchored racket & court protection.",
+            ),
+            (
+                "unwelded_fruit_juicing",
+                "Unwelded Fruit Juicing###PresetUnweldedFruitJuicingBtn",
+                "One-click floating-base whole-citrus\npick-to-press & bimanual juicing QP.",
+            ),
+            (
+                "unwelded_pancake_cooking",
+                "Unwelded Pancake Cooking###PresetUnweldedPancakeCookingBtn",
+                "One-click floating-base ladle pour &\nbeveled-spatula pancake flip QP.",
+            ),
+            (
+                "unwelded_laundry_handling",
+                "Unwelded Laundry Handling###PresetUnweldedLaundryHandlingBtn",
+                "One-click floating-base bare-hand 3-wing\nlaundry folding & basket transfer QP.",
             ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
@@ -1133,6 +1181,40 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{str(getattr(s, 'sports_shot_outcome', '') or '-')}",
                         )
                     )
+                if s.play_mode in (
+                    "physics_unwelded_fruit_juicing_qp",
+                    "physics_unwelded_pancake_cooking_qp",
+                    "physics_unwelded_laundry_handling_qp",
+                ):
+                    telemetry_rows.append(
+                        ("Domestic Phase", str(getattr(s, "domestic_phase", "") or "-"))
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Primary / Secondary",
+                            f"{float(getattr(s, 'domestic_primary_metric', 0.0)):.3f} / "
+                            f"{float(getattr(s, 'domestic_secondary_metric', 0.0)):.3f}",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Domestic Status",
+                            str(getattr(s, "domestic_status", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tether Tension",
+                            f"{float(getattr(s, 'domestic_tether_tension_n', 0.0)):.2f} N",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Hazards / Non-Rubber",
+                            f"{int(getattr(s, 'domestic_hazard_count', 0))} / "
+                            f"{int(getattr(s, 'domestic_non_rubber_contacts', 0))}",
+                        )
+                    )
                 grav_g = float(getattr(s, "gravity_g", 1.0))
                 phys_cov = str(getattr(s, "physical_covering", "none"))
                 if abs(grav_g - 1.0) > 1e-4 or phys_cov != "none":
@@ -1150,6 +1232,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_unwelded_lunar_step_qp",
                     "physics_unwelded_soccer_goalie_qp",
                     "physics_unwelded_tennis_rally_qp",
+                    "physics_unwelded_fruit_juicing_qp",
+                    "physics_unwelded_pancake_cooking_qp",
+                    "physics_unwelded_laundry_handling_qp",
                 ):
                     telemetry_rows.append(
                         (
@@ -1209,6 +1294,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_lunar_step_qp",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_laundry_handling_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
@@ -1235,6 +1323,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_lunar_step_qp",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_laundry_handling_qp",
         ):
             if implot.BeginPlot(
                 "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
@@ -1243,6 +1334,24 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     implot.SetupAxes(x_label, "deg", axis_flags, axis_flags)
                     if xs:
                         implot.PlotLine("Pelvis tilt (deg)", xs, tilts)
+                finally:
+                    implot.EndPlot()
+
+        if self.state.play_mode in (
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_laundry_handling_qp",
+        ):
+            assert self._trace_domestic_primary is not None and self._trace_tether_n is not None
+            if implot.BeginPlot(
+                "Domestic Metric & Tether##AnthroDomesticPlot",
+                imgui.Vec2(-1.0, 110.0),
+            ):
+                try:
+                    implot.SetupAxes(x_label, "metric / N", axis_flags, axis_flags)
+                    if xs:
+                        implot.PlotLine("Primary metric", xs, self._trace_domestic_primary)
+                        implot.PlotLine("Tether (N)", xs, self._trace_tether_n)
                 finally:
                     implot.EndPlot()
 

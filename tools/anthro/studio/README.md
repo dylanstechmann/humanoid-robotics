@@ -15,13 +15,14 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, seventeen one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, twenty one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
   `unwelded_bimanual_tote`, `unwelded_chained_workflow`, `unwelded_bipedal_step`,
   `unwelded_yaw_turn`, `unwelded_walk_and_pick`, `unwelded_lunar_step`,
-  `unwelded_soccer_goalie`, `unwelded_tennis_rally`),
+  `unwelded_soccer_goalie`, `unwelded_tennis_rally`, `unwelded_fruit_juicing`,
+  `unwelded_pancake_cooking`, `unwelded_laundry_handling`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -214,4 +215,34 @@ policy discovery order invariant:
 `sports_racket_clearance_mm`, `sports_racket_released`, `sports_ball_contacted`,
 and `sports_shot_outcome` telemetry plus a live `Safety Harness & Court Shear (N)`
 ImPlot trace, synchronized across exact `t = 0` harness parity and `<= 1e-12`
+`SimHistory` backward-scrub and resume parity (`SIMULATION ONLY / smoke_untrained`).
+
+## Milestone 22 Presets, Play Modes & Domestic Kitchen / Laundry Telemetry
+
+Three one-click Milestone 22 floating-base (`pelvis_weld_stand=False`) domestic
+task presets extend the studio workspace to `20` presets while preserving all
+`17` M14-M21 presets, `OBS_DIM=1515`, and `smoke_untrained.json` index-0
+policy discovery order invariant:
+
+- `unwelded_fruit_juicing` -> `physics_unwelded_fruit_juicing_qp`: floating-base
+  `416`-muscle whole-citrus fruit juicing (`tools/anthro/fruit_juicing_qp.py`)
+  with the shared `SafetyHarnessRig`, Stage-1 zero-oracle tactile citrus pick
+  into the press cup, and zero-reset Stage-2 bimanual base stabilization +
+  toggle-cam rack-and-pinion press stroke.
+- `unwelded_pancake_cooking` -> `physics_unwelded_pancake_cooking_qp`:
+  floating-base `416`-muscle pancake cooking (`tools/anthro/pancake_cooking_qp.py`)
+  with the pivoted benchtop batter ladle, elevated `z = 0.885 m` electric
+  griddle with hot-zone hand-contact monitoring, `0.12 kg` forearm/palm-cuff
+  beveled nylon spatula, and adjacent ceramic `serving_plate`.
+- `unwelded_laundry_handling` -> `physics_unwelded_laundry_handling_qp`:
+  floating-base `416`-muscle bare-hand laundry folding and basket transfer
+  (`tools/anthro/laundry_handling_qp.py`) driving a 3D-printable passive 3-wing
+  geared hinged folding board (zero motors, zero wrist welds, zero garment welds)
+  beside a recessed open `laundry_basket`.
+
+`PlaybackStateSnapshot` exposes live `domestic_scene`, `domestic_phase`,
+`domestic_primary_metric`, `domestic_secondary_metric`, `domestic_hazard_count`,
+`domestic_tether_tension_n`, `domestic_non_rubber_contacts`, and
+`domestic_status` telemetry plus a live `Domestic Metric & Tether` ImPlot
+trace, synchronized across exact `t = 0` harness parity and `<= 1e-12`
 `SimHistory` backward-scrub and resume parity (`SIMULATION ONLY / smoke_untrained`).

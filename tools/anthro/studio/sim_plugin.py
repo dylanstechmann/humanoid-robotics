@@ -70,6 +70,15 @@ _SOCCER_GEN: int = 0
 _TENNIS_MOD: Any = None
 _TENNIS_MTIME: float = 0.0
 _TENNIS_GEN: int = 0
+_JUICING_MOD: Any = None
+_JUICING_MTIME: float = 0.0
+_JUICING_GEN: int = 0
+_PANCAKE_MOD: Any = None
+_PANCAKE_MTIME: float = 0.0
+_PANCAKE_GEN: int = 0
+_LAUNDRY_MOD: Any = None
+_LAUNDRY_MTIME: float = 0.0
+_LAUNDRY_GEN: int = 0
 
 ANTHRO_NQ = 129
 ANTHRO_NV = 128
@@ -396,6 +405,91 @@ def _get_fresh_tennis() -> tuple[Any, int]:
         _TENNIS_GEN += 1
     return _TENNIS_MOD, _TENNIS_GEN
 
+
+def _get_fresh_fruit_juicing() -> tuple[Any, int]:
+    global _JUICING_MOD, _JUICING_MTIME, _JUICING_GEN
+    _get_fresh_safety_rig()
+    _get_fresh_unwelded()
+    if _JUICING_MOD is None:
+        from tools.anthro import fruit_juicing_qp as mod
+
+        _JUICING_MOD = mod
+        _JUICING_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _JUICING_MTIME = path.stat().st_mtime
+        except OSError:
+            _JUICING_MTIME = 0.0
+        return _JUICING_MOD, _JUICING_GEN
+    path = Path(_JUICING_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _JUICING_MOD, _JUICING_GEN
+    if cur_mtime != _JUICING_MTIME or not hasattr(
+        _JUICING_MOD, "UnweldedFruitJuicingController"
+    ):
+        _JUICING_MOD = importlib.reload(_JUICING_MOD)
+        _JUICING_MTIME = cur_mtime
+        _JUICING_GEN += 1
+    return _JUICING_MOD, _JUICING_GEN
+
+
+def _get_fresh_pancake() -> tuple[Any, int]:
+    global _PANCAKE_MOD, _PANCAKE_MTIME, _PANCAKE_GEN
+    _get_fresh_safety_rig()
+    if _PANCAKE_MOD is None:
+        from tools.anthro import pancake_cooking_qp as mod
+
+        _PANCAKE_MOD = mod
+        _PANCAKE_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _PANCAKE_MTIME = path.stat().st_mtime
+        except OSError:
+            _PANCAKE_MTIME = 0.0
+        return _PANCAKE_MOD, _PANCAKE_GEN
+    path = Path(_PANCAKE_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _PANCAKE_MOD, _PANCAKE_GEN
+    if cur_mtime != _PANCAKE_MTIME or not hasattr(
+        _PANCAKE_MOD, "UnweldedPancakeCookingController"
+    ):
+        _PANCAKE_MOD = importlib.reload(_PANCAKE_MOD)
+        _PANCAKE_MTIME = cur_mtime
+        _PANCAKE_GEN += 1
+    return _PANCAKE_MOD, _PANCAKE_GEN
+
+
+def _get_fresh_laundry() -> tuple[Any, int]:
+    global _LAUNDRY_MOD, _LAUNDRY_MTIME, _LAUNDRY_GEN
+    _get_fresh_safety_rig()
+    if _LAUNDRY_MOD is None:
+        from tools.anthro import laundry_handling_qp as mod
+
+        _LAUNDRY_MOD = mod
+        _LAUNDRY_GEN += 1
+        path = Path(mod.__file__).resolve()
+        try:
+            _LAUNDRY_MTIME = path.stat().st_mtime
+        except OSError:
+            _LAUNDRY_MTIME = 0.0
+        return _LAUNDRY_MOD, _LAUNDRY_GEN
+    path = Path(_LAUNDRY_MOD.__file__).resolve()
+    try:
+        cur_mtime = path.stat().st_mtime
+    except OSError:
+        return _LAUNDRY_MOD, _LAUNDRY_GEN
+    if cur_mtime != _LAUNDRY_MTIME or not hasattr(
+        _LAUNDRY_MOD, "UnweldedLaundryHandlingController"
+    ):
+        _LAUNDRY_MOD = importlib.reload(_LAUNDRY_MOD)
+        _LAUNDRY_MTIME = cur_mtime
+        _LAUNDRY_GEN += 1
+    return _LAUNDRY_MOD, _LAUNDRY_GEN
+
 DEFAULT_SMOKE_POLICY_PATH = (
     REPO_ROOT / "robots" / "anthro-01" / "policies" / "smoke_untrained.json"
 )
@@ -493,6 +587,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     gravity_g: float = 1.0
     physical_covering: str = "none"
     sports_scene: str = ""
+    domestic_scene: str = ""
     pelvis_weld_stand: bool = False
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
@@ -639,6 +734,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _sp_ball_contacted: bool = False
     _sp_shot_outcome: str = ""
     _sp_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any], bool, bool]] | None = None
+    _dom_controller: Any = None
+    _dom_monitor: Any = None
+    _dom_rig_cfg: Any = None
+    _dom_mod_gen: int = -1
+    _dom_start_time: float | None = None
+    _dom_mode: str = ""
+    _dom_phase: str = ""
+    _dom_primary_metric: float = 0.0
+    _dom_secondary_metric: float = 0.0
+    _dom_hazard_count: int = 0
+    _dom_tether_tension_n: float = 0.0
+    _dom_non_rubber_contacts: int = 0
+    _dom_status: str = ""
+    _dom_init_area: float = 0.05
+    _dom_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
     _overlay_applied_model_id: int = -1
     _active_preset: str = ""
 
@@ -702,6 +812,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
 
     @staticmethod
+    def _is_domestic_mode(mode: str) -> bool:
+        return mode in (
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_laundry_handling_qp",
+        )
+
+    @staticmethod
     def _is_balance_mode(mode: str) -> bool:
         return mode in (
             "physics_stand_balance_qp",
@@ -715,6 +833,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_lunar_step_qp",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_laundry_handling_qp",
         )
 
     @staticmethod
@@ -739,6 +860,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_lunar_step_qp",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_laundry_handling_qp",
         )
 
     @staticmethod
@@ -761,6 +885,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             and abs(float(spec.get("gravity_g", 1.0)) - float(self.gravity_g)) < 1e-6
             and str(spec.get("physical_covering", "none")) == str(self.physical_covering)
             and str(spec.get("sports_scene", "")) == str(self.sports_scene)
+            and str(spec.get("domestic_scene", "")) == str(self.domestic_scene)
             and str(spec["play_mode"]) == str(self.play_mode)
         )
 
@@ -861,6 +986,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
             gravity_g=float(self.gravity_g),
         )
 
+    def _build_domestic_rig_config(self) -> Any:
+        safety_mod, _ = _get_fresh_safety_rig()
+        return safety_mod.SafetyHarnessConfig(
+            enable_tether=True,
+            tether_slack_m=0.28,
+            enable_racket_anchor=False,
+            court_protection=True,
+            court_covering=(
+                self.physical_covering
+                if self.physical_covering not in ("", "none")
+                else "elastomer_rubber"
+            ),
+            gravity_g=float(self.gravity_g),
+        )
+
     def _build_spec(self) -> mujoco.MjSpec:
         if self.sports_scene == "soccer_goalie":
             soccer_mod, _ = _get_fresh_soccer()
@@ -882,6 +1022,37 @@ class AnthroSimPlugin(plugin.SimPlugin):
             spec, _ = tennis_mod.build_tennis_rally_scene_spec(
                 rig_config=cfg,
                 ball_spawn_xyz=feed0.start_pos_m,
+                lod=self.lod,
+                covering=self.covering,
+            )
+            return spec
+        if self.domestic_scene == "fruit_juicing":
+            fj_mod, _ = _get_fresh_fruit_juicing()
+            cfg = self._build_domestic_rig_config()
+            self._dom_rig_cfg = cfg
+            spec, _ = fj_mod.build_fruit_juicing_scene_spec(
+                rig_config=cfg,
+                lod=self.lod,
+                covering=self.covering,
+            )
+            return spec
+        if self.domestic_scene == "pancake_cooking":
+            pc_mod, _ = _get_fresh_pancake()
+            cfg = self._build_domestic_rig_config()
+            self._dom_rig_cfg = cfg
+            spec, _ = pc_mod.build_pancake_cooking_scene_spec(
+                rig_config=cfg,
+                lod=self.lod,
+                covering=self.covering,
+            )
+            return spec
+        if self.domestic_scene == "laundry_handling":
+            lh_mod, _ = _get_fresh_laundry()
+            cfg = self._build_domestic_rig_config()
+            self._dom_rig_cfg = cfg
+            spec, _ = lh_mod.build_laundry_handling_scene_spec(
+                rig_config=cfg,
+                garment_tier="hinged_garment",
                 lod=self.lod,
                 covering=self.covering,
             )
@@ -1015,6 +1186,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._sp_shot_outcome = ""
         self._sp_ctrl_history = None
 
+    def _reset_domestic_state(self) -> None:
+        self._dom_controller = None
+        self._dom_monitor = None
+        self._dom_start_time = None
+        self._dom_mode = ""
+        self._dom_phase = ""
+        self._dom_primary_metric = 0.0
+        self._dom_secondary_metric = 0.0
+        self._dom_hazard_count = 0
+        self._dom_tether_tension_n = 0.0
+        self._dom_non_rubber_contacts = 0
+        self._dom_status = ""
+        self._dom_init_area = 0.05
+        self._dom_ctrl_history = None
+
     def _reset_qp_state(self) -> None:
         self._qp_q_stand = None
         self._qp_q_via = None
@@ -1038,6 +1224,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._reset_step_state()
         self._reset_loco_manip_state()
         self._reset_sports_state()
+        self._reset_domestic_state()
         if self._qp_controller is not None:
             self._qp_controller.reset(self.tonic_level)
 
@@ -2459,6 +2646,171 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._update_sports_telemetry(info, rig_snap)
         return ctrl
 
+    def _ensure_domestic_qp(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> tuple[Any, Any, Any]:
+        qp_mod, qp_gen = _get_fresh_qp()
+        safety_mod, _ = _get_fresh_safety_rig()
+        if self.play_mode == "physics_unwelded_fruit_juicing_qp":
+            dom_mod, dom_gen = _get_fresh_fruit_juicing()
+        elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
+            dom_mod, dom_gen = _get_fresh_pancake()
+        else:
+            dom_mod, dom_gen = _get_fresh_laundry()
+        if (
+            self._qp_mod_gen != qp_gen
+            or self._dom_mod_gen != dom_gen
+            or self._dom_mode != self.play_mode
+        ):
+            self._qp_topology = None
+            self._dom_controller = None
+            self._dom_monitor = None
+            self._qp_mod_gen = qp_gen
+            self._dom_mod_gen = dom_gen
+            self._dom_mode = self.play_mode
+        if self._qp_topology is None:
+            self._qp_topology = qp_mod.build_coupling_topology(
+                self._ensure_rig_manifest()
+            )
+        if (
+            self._dom_start_time is not None
+            and float(data.time) < float(self._dom_start_time) - 1e-9
+        ):
+            self._reset_domestic_state()
+            self._dom_mode = self.play_mode
+        if self._dom_controller is None:
+            cfg = (
+                self._dom_rig_cfg
+                if self._dom_rig_cfg is not None
+                else self._build_domestic_rig_config()
+            )
+            self._dom_rig_cfg = cfg
+            d_ref = mujoco.MjData(model)
+            if model.nkey > 0:
+                mujoco.mj_resetDataKeyframe(model, d_ref, 0)
+            mujoco.mj_forward(model, d_ref)
+            if self.play_mode == "physics_unwelded_fruit_juicing_qp":
+                self._dom_controller = dom_mod.UnweldedFruitJuicingController(
+                    model, self._qp_topology, data_ref=d_ref
+                )
+            elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
+                self._dom_controller = dom_mod.UnweldedPancakeCookingController(
+                    model, self._qp_topology, data_ref=d_ref, flip_target="plate"
+                )
+            else:
+                self._dom_controller = dom_mod.UnweldedLaundryHandlingController(
+                    model, self._qp_topology, data_ref=d_ref, garment_tier="hinged_garment"
+                )
+                pbids = tuple(
+                    int(model.body(nm).id) for nm in dom_mod.GARMENT_PANEL_BODIES
+                )
+                gm0 = dom_mod._measure_garment_geometry(
+                    model, d_ref, garment_tier="hinged_garment", panel_bids=pbids
+                )
+                self._dom_init_area = float(gm0["area_m2"])
+            self._dom_start_time = float(data.time)
+            self._dom_controller.reset(self.tonic_level, float(data.time))
+            self._dom_monitor = safety_mod.SafetyRigMonitor(model, cfg)
+            self._dom_monitor.sample_substep(model, data)
+            self._dom_ctrl_history = []
+            self._qp_resync_controller = float(data.time) > 1e-9
+        if self._qp_resync_controller:
+            self._resync_domestic_from_history_or_data(model, data)
+            self._qp_resync_controller = False
+        return dom_mod, self._dom_controller, self._dom_monitor
+
+    def _resync_domestic_from_history_or_data(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        if self._dom_controller is None:
+            return
+        sim_t = float(data.time)
+        dt_ctrl = float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
+        if self._dom_ctrl_history:
+            self._dom_ctrl_history = [
+                entry for entry in self._dom_ctrl_history if entry[0] <= sim_t + 1e-9
+            ]
+        if self._dom_ctrl_history:
+            grid_t, ctrl_h, _st_b, st_a = self._dom_ctrl_history[-1]
+            if sim_t < grid_t + dt_ctrl - 1e-9:
+                self._dom_controller.restore_state(st_a)
+                self._last_policy_ctrl = ctrl_h.copy()
+                self._last_policy_ctrl_time = float(grid_t)
+                self._sync_scrubbed_telemetry(model, data, restore_state=False)
+                return
+            if sim_t <= grid_t + dt_ctrl + 1e-9:
+                self._dom_controller.restore_state(st_a)
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                return
+
+    def _update_domestic_telemetry(
+        self,
+        dom_mod: Any,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        info: dict[str, Any],
+        rig_snap: dict[str, Any],
+    ) -> None:
+        self._dom_phase = str(info.get("phase", "") or "")
+        self._dom_tether_tension_n = float(rig_snap.get("tether_tension_n", 0.0) or 0.0)
+        self._dom_non_rubber_contacts = int(
+            rig_snap.get("non_rubber_floor_contacts", 0) or 0
+        )
+        if self.play_mode == "physics_unwelded_fruit_juicing_qp":
+            lj = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, dom_mod.JUICER_LEVER_JOINT)
+            lev_rad = float(data.qpos[int(model.jnt_qposadr[lj])]) if lj >= 0 else 0.0
+            fbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, dom_mod.FRUIT_BODY_NAME)
+            fz = float(data.body(fbid).xpos[2]) if fbid >= 0 else 0.0
+            self._dom_primary_metric = lev_rad
+            self._dom_secondary_metric = fz
+            self._dom_hazard_count = 0
+            self._dom_status = f"stage_{int(info.get('stage', 1))}"
+        elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
+            pbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, dom_mod.PANCAKE_BODY_NAME)
+            pk_cos = float(data.body(pbid).xmat[8]) if pbid >= 0 else 1.0
+            pk_z = float(data.body(pbid).xpos[2]) if pbid >= 0 else 0.0
+            self._dom_primary_metric = pk_cos
+            self._dom_secondary_metric = pk_z
+            self._dom_hazard_count = 0
+            self._dom_status = "inverted" if pk_cos < -0.90 else "cooking"
+        else:
+            pbids = tuple(int(model.body(nm).id) for nm in dom_mod.GARMENT_PANEL_BODIES)
+            gm = dom_mod._measure_garment_geometry(
+                model, data, garment_tier="hinged_garment", panel_bids=pbids
+            )
+            self._dom_primary_metric = float(gm["area_m2"]) / max(self._dom_init_area, 1e-6)
+            self._dom_secondary_metric = float(gm["in_basket_fraction"])
+            self._dom_hazard_count = 0
+            self._dom_status = "in_basket" if gm["in_basket_fraction"] >= 0.99 else "folding"
+
+    def _compute_domestic_qp_ctrl(
+        self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
+    ) -> np.ndarray:
+        dom_mod, controller, monitor = self._ensure_domestic_qp(model, data)
+        t0 = 0.0 if self._dom_start_time is None else float(self._dom_start_time)
+        elapsed = max(0.0, float(data.time) - t0)
+        ctrl_step = max(0, int(math.floor(elapsed / dt_ctrl + 1e-9)))
+        grid_t = t0 + float(ctrl_step) * dt_ctrl
+
+        state_before = controller.capture_state()
+        ctrl, info = controller.compute_ctrl(model, data)
+        state_after = controller.capture_state()
+        if self._dom_ctrl_history is None:
+            self._dom_ctrl_history = []
+        self._dom_ctrl_history = [
+            entry for entry in self._dom_ctrl_history if entry[0] < grid_t - 1e-9
+        ]
+        self._dom_ctrl_history.append(
+            (float(grid_t), ctrl.copy(), state_before, state_after)
+        )
+        if len(self._dom_ctrl_history) > 2500:
+            del self._dom_ctrl_history[: len(self._dom_ctrl_history) - 2500]
+
+        rig_snap = monitor.sample_substep(model, data)
+        self._update_domestic_telemetry(dom_mod, model, data, info, rig_snap)
+        return ctrl
+
     def _compute_bipedal_step_qp_ctrl(
         self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
     ) -> np.ndarray:
@@ -2659,6 +3011,32 @@ class AnthroSimPlugin(plugin.SimPlugin):
                         self._sp_launched = bool(la)
             rig_snap = self._sp_monitor.sample_substep(model, data)
             self._update_sports_telemetry(self._sp_controller.last_info, rig_snap)
+        elif self._is_domestic_mode(self.play_mode):
+            if self._dom_controller is None or self._dom_monitor is None:
+                return
+            t0 = 0.0 if self._dom_start_time is None else float(self._dom_start_time)
+            sim_t = float(data.time)
+            if sim_t < t0 - 1e-9:
+                self._reset_domestic_state()
+                return
+            if restore_state and self._dom_ctrl_history:
+                matching = [
+                    entry for entry in self._dom_ctrl_history if entry[0] <= sim_t + 1e-9
+                ]
+                if matching:
+                    grid_t, _, st_b, st_a = matching[-1]
+                    use_state = st_b if sim_t <= grid_t + 1e-9 else st_a
+                    self._dom_controller.restore_state(use_state)
+            if self.play_mode == "physics_unwelded_fruit_juicing_qp":
+                dom_mod, _ = _get_fresh_fruit_juicing()
+            elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
+                dom_mod, _ = _get_fresh_pancake()
+            else:
+                dom_mod, _ = _get_fresh_laundry()
+            rig_snap = self._dom_monitor.sample_substep(model, data)
+            self._update_domestic_telemetry(
+                dom_mod, model, data, self._dom_controller.last_info, rig_snap
+            )
         elif (
             self.play_mode == "physics_workbench_qp"
             and self._qp_target_pos is not None
@@ -2836,6 +3214,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         is_st = self._is_bipedal_step_mode(self.play_mode)
         is_lm = self._is_loco_manip_mode(self.play_mode)
         is_sp = self._is_sports_mode(self.play_mode)
+        is_dom = self._is_domestic_mode(self.play_mode)
         pelvis_up = float(data.body("pelvis").xmat.reshape(3, 3)[2, 1])
         pelvis_tilt_deg = (
             math.degrees(math.acos(min(1.0, max(-1.0, pelvis_up))))
@@ -3121,6 +3500,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
             sports_racket_released=(bool(self._sp_racket_released) if is_sp else False),
             sports_ball_contacted=(bool(self._sp_ball_contacted) if is_sp else False),
             sports_shot_outcome=(self._sp_shot_outcome if is_sp else ""),
+            domestic_scene=str(self.domestic_scene),
+            domestic_phase=(self._dom_phase if is_dom else ""),
+            domestic_primary_metric=(
+                round(float(self._dom_primary_metric), 4) if is_dom else 0.0
+            ),
+            domestic_secondary_metric=(
+                round(float(self._dom_secondary_metric), 4) if is_dom else 0.0
+            ),
+            domestic_hazard_count=(int(self._dom_hazard_count) if is_dom else 0),
+            domestic_tether_tension_n=(
+                round(float(self._dom_tether_tension_n), 3) if is_dom else 0.0
+            ),
+            domestic_non_rubber_contacts=(
+                int(self._dom_non_rubber_contacts) if is_dom else 0
+            ),
+            domestic_status=(self._dom_status if is_dom else ""),
         )
 
     def _publish_snapshot(
@@ -3152,6 +3547,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 else self._build_sports_rig_config()
             )
             self._sp_rig_cfg = cfg
+            safety_mod.apply_safety_rig_runtime(event.model, cfg)
+            self._overlay_applied_model_id = id(event.model)
+        elif (
+            self.domestic_scene in ("fruit_juicing", "pancake_cooking", "laundry_handling")
+            and id(event.model) != self._overlay_applied_model_id
+        ):
+            safety_mod, _ = _get_fresh_safety_rig()
+            cfg = (
+                self._dom_rig_cfg
+                if self._dom_rig_cfg is not None
+                else self._build_domestic_rig_config()
+            )
+            self._dom_rig_cfg = cfg
             safety_mod.apply_safety_rig_runtime(event.model, cfg)
             self._overlay_applied_model_id = id(event.model)
         elif (
@@ -3211,6 +3619,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._st_mod_gen = -1
             self._lm_mod_gen = -1
             self._sp_mod_gen = -1
+            self._dom_mod_gen = -1
             self._reset_qp_state()
             self.handle.reload()
 
@@ -3355,6 +3764,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.gravity_g = new_grav
             self.physical_covering = new_pcov
             self.sports_scene = ""
+            self.domestic_scene = ""
             self._overlay_applied_model_id = -1
             self._active_preset = self._resolve_active_preset()
             self.handle.reload()
@@ -3501,6 +3911,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_grav = float(spec.get("gravity_g", 1.0))
         new_pcov = str(spec.get("physical_covering", "none"))
         new_sports = str(spec.get("sports_scene", ""))
+        new_domestic = str(spec.get("domestic_scene", ""))
         new_cov = str(spec.get("covering", self.covering))
         if new_cov not in user_messages.COVERING_MODES:
             new_cov = self.covering
@@ -3519,6 +3930,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or abs(new_grav - float(self.gravity_g)) > 1e-6
             or new_pcov != self.physical_covering
             or new_sports != self.sports_scene
+            or new_domestic != self.domestic_scene
             or new_cov != self.covering
             or new_weld != self.pelvis_weld_stand
             or new_dyn != self.dynamic_props
@@ -3531,6 +3943,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self.gravity_g = new_grav
         self.physical_covering = new_pcov
         self.sports_scene = new_sports
+        self.domestic_scene = new_domestic
         self.covering = new_cov
         self.pelvis_weld_stand = new_weld
         self.dynamic_props = new_dyn
@@ -3600,6 +4013,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_soccer_goalie"
         elif self.play_mode == "physics_unwelded_tennis_rally_qp":
             target_preset = "unwelded_tennis_rally"
+        elif self.play_mode == "physics_unwelded_fruit_juicing_qp":
+            target_preset = "unwelded_fruit_juicing"
+        elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
+            target_preset = "unwelded_pancake_cooking"
+        elif self.play_mode == "physics_unwelded_laundry_handling_qp":
+            target_preset = "unwelded_laundry_handling"
         else:
             target_preset = "pick_place_tabletop"
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
@@ -3724,6 +4143,13 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ):
                 self._resync_sports_from_history_or_data(event.model, event.data)
                 self._qp_resync_controller = False
+            elif (
+                self._is_domestic_mode(self.play_mode)
+                and self._qp_resync_controller
+                and self._dom_controller is not None
+            ):
+                self._resync_domestic_from_history_or_data(event.model, event.data)
+                self._qp_resync_controller = False
             need_ctrl = (
                 self._last_policy_ctrl is None
                 or self._last_policy_ctrl_time is None
@@ -3767,6 +4193,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
                         event.model, event.data, dt_ctrl
                     )
                     grid_t0 = self._sp_start_time
+                elif self._is_domestic_mode(self.play_mode):
+                    ctrl = self._compute_domestic_qp_ctrl(
+                        event.model, event.data, dt_ctrl
+                    )
+                    grid_t0 = self._dom_start_time
                 elif self._is_balance_mode(self.play_mode):
                     ctrl = self._compute_balance_qp_ctrl(event.model, event.data)
                     grid_t0 = self._bal_start_time

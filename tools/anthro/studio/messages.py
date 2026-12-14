@@ -68,6 +68,9 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_lunar_step_qp",
     "physics_unwelded_soccer_goalie_qp",
     "physics_unwelded_tennis_rally_qp",
+    "physics_unwelded_fruit_juicing_qp",
+    "physics_unwelded_pancake_cooking_qp",
+    "physics_unwelded_laundry_handling_qp",
 )
 
 WORKBENCH_PRESETS: tuple[str, ...] = (
@@ -88,6 +91,9 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_lunar_step",
     "unwelded_soccer_goalie",
     "unwelded_tennis_rally",
+    "unwelded_fruit_juicing",
+    "unwelded_pancake_cooking",
+    "unwelded_laundry_handling",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -288,6 +294,48 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "gravity_g": 1.0,
         "sports_scene": "tennis_rally",
         "play_mode": "physics_unwelded_tennis_rally_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_fruit_juicing": {
+        "label": "Unwelded Fruit Juicing",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "fruit_juicing",
+        "play_mode": "physics_unwelded_fruit_juicing_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_pancake_cooking": {
+        "label": "Unwelded Pancake Cooking",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "pancake_cooking",
+        "play_mode": "physics_unwelded_pancake_cooking_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_laundry_handling": {
+        "label": "Unwelded Laundry Handling",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "laundry_handling",
+        "play_mode": "physics_unwelded_laundry_handling_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
@@ -540,6 +588,14 @@ class PlaybackStateSnapshot(messages.Snapshot):
     sports_racket_released: bool = False
     sports_ball_contacted: bool = False
     sports_shot_outcome: str = ""
+    domestic_scene: str = ""
+    domestic_phase: str = ""
+    domestic_primary_metric: float = 0.0
+    domestic_secondary_metric: float = 0.0
+    domestic_hazard_count: int = 0
+    domestic_tether_tension_n: float = 0.0
+    domestic_non_rubber_contacts: int = 0
+    domestic_status: str = ""
 
 
 @dataclasses.dataclass(frozen=True)

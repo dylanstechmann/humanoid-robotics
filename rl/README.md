@@ -34,6 +34,8 @@ via `uv run --no-project`:
 | `rl/distill_qp_policy.py` | PEP 723 (`mujoco==4.1.0`, `numpy`; optional `torch`) | Multi-process DAgger behavioral distillation from M17-M20 QP teachers (`stand_balance` and `bipedal_step`) into framework-free `humanoid-robotics/anthro-policy/1` JSON policies (`F0`-weighted MSE, 12-cell Earth/Mars/Moon x non-biological covering evaluation checkpointing, push domain randomization, `obs_std >= 1e-3`, PyTorch CUDA or pure-NumPy backend). |
 | `rl/sports_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | Floating-base `AnthroSportsEnv(gymnasium.Env)` for Milestone 21 `soccer_goalie` and `tennis_rally` with live `SafetyHarnessRig` telemetry (`SPORTS_OBS_DIM=1531`, schema `humanoid-robotics/anthro-sports-policy/1`, keeping canonical `OBS_DIM=1515` untouched). |
 | `rl/distill_sports_policy.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`; optional `torch`) | Multi-process `F0`-weighted beta-annealed DAgger distillation from M21 floating-base QP sports teachers (`UnweldedSoccerGoalieController`, `UnweldedTennisRallyController`) into `humanoid-robotics/anthro-sports-policy/1` JSON policies with float64 evaluators and stdlib-vs-NumPy parity verification. |
+| `rl/domestic_env.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`) | Floating-base `AnthroDomesticEnv(gymnasium.Env)` for Milestone 22 `fruit_juicing`, `pancake_cooking`, and `laundry_handling` (Tier 1 hinged + Tier 2 `6x6 <flexcomp>`) with live `SafetyHarnessRig` telemetry (`DOMESTIC_OBS_DIM=1531`, schema `humanoid-robotics/anthro-domestic-policy/1`, keeping canonical `OBS_DIM=1515` untouched). |
+| `rl/distill_domestic_policy.py` | PEP 723 (`mujoco==4.1.0`, `gymnasium`, `numpy`; optional `torch`) | Multi-process balanced-`F0` (`0.6..2.5`) DART + beta-annealed DAgger distillation from M22 floating-base domestic QP teachers with `_a_prev = ctrl` sync, `1e-2` `obs_std` floor, cosine-annealed PyTorch MLP, float64 CPU evaluators, and stdlib-vs-NumPy parity verification. |
 | `rl/mjwarp_vec_env.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `torch`, `numpy`) | Zero-copy GPU vectorized environment (`AnthroMJWarpVecEnv`) matching `OBS_DIM=1515` (`1.788e-7` max `t=0` diff vs CPU `AnthroEnv`) with CUDA-graph capture, auto-reset, horizontal torso pushes, `gravity_g`, and non-biological `covering` support. |
 | `rl/train_mjwarp_ppo.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `torch`, `numpy`) | Zero-copy GPU PPO trainer on `AnthroMJWarpVecEnv` supporting `--init-from-policy` warm-start, `--anchor-coef` behavioral anchor, `--target-kl` early stopping, critic warmup, wall-clock guard, and direct JSON + parity-fixture export. |
 | `rl/parity_mjwarp.py` | PEP 723 (`mujoco==4.1.0`, `mujoco-warp>=4.1.0`, `warp-lang>=1.20.0`, `numpy`) | Stage-by-stage Level 1 (`mj_forward` vs `mjw.forward`) and Level 2 (`mj_step` vs `mjw.step`) float64-vs-float32 physics parity harness with overflow checks and normalized bounds. |
@@ -277,6 +279,66 @@ local float64 CPU:
      locally in `rl/distill_sports_policy.py`; full Colab neural tennis rally
      distillation deferred to follow-up (deterministic QP teacher passes 7/7
      including 3-ball zero-reset rallies).
+
+## Milestone 22 Colab GPU Domestic RL Campaigns (Exploratory -- 0 Promoted)
+
+Agent-run Colab GPU campaigns (**NVIDIA L4** and **NVIDIA A100-SXM4-40GB**,
+`12` CPUs, `mujoco==4.1.0`, `7.88 CU` total spend across all M22 ablations
+and polish runs from `2,454.19` to `2,446.31 CU`, `0` active sessions
+verified; distinct from owner-reviewed work) evaluated `F0`-weighted DART +
+DAgger distillation (`rl/domestic_env.py`, `rl/distill_domestic_policy.py`,
+`DOMESTIC_OBS_DIM = 1531`, schema `humanoid-robotics/anthro-domestic-policy/1`)
+across all three long-horizon (`11.2-18.6 s`, `1,120-1,860` control steps)
+floating-base `416`-muscle domestic tasks:
+
+- **Key Physics & Distillation Findings:**
+  1. Direct perturbation sweeps on the `416`-muscle floating-base laundry QP
+     teacher measured the exact closed-loop RMS muscle-error stability cliff:
+     `sigma = 0.020` (`MSE = 0.0004`) stayed 100% upright (`min_pz = 0.9415 m`,
+     `max_tilt = 7.61 deg`, `0.0 N` tether), whereas `sigma = 0.040`
+     (`MSE = 0.0016`) tipped over (`1,949.8 N` tether arrest).
+  2. Initial runs with `obs_std >= 1e-4` and `F0` weights `[0.15, 10.0]` (`67x`
+     ratio) clipped pelvis tilt beyond `0.6 deg`, triggered `50 ms` low-inertia
+     finger-velocity spikes (`+/-5 rad/s`), and drifted `teacher._a_prev` onto
+     unexecuted commands during `beta < 1.0` rollouts. Raising `obs_std` floor
+     to `1e-2`, balancing `F0` weights to `[0.6, 2.5]`, injecting DART
+     disturbances (`sigma = 0.010-0.012`, `14-18 N` periodic nudges), and
+     syncing `teacher._a_prev = ctrl` after each executed control eliminated
+     DAgger divergence and unlocked the first zero-QP floating-base domestic
+     manipulation trial passes.
+- **Empirical Campaign Results (12-round L4 polish & 6-round L4 suite, `384x384x256 -> 416` Tanh MLP):**
+  1. **`M22-C2` (`pancake_cooking`, `82,462` samples, `987.5 s` on L4):**
+     Achieved **`3/3` upright survival (`min_pelvis_z = 0.9421-0.9425 m`,
+     `0.0 N` tether, `0` hot-zone hand contacts, `0` non-rubber floor
+     contacts)** across Rounds 6-12 and **`1/3` full pass**
+     (`mid_flip_torso_nudge_recovery` under `+35 N` torso nudge:
+     `batter_centered = True`, `side_a = 5.668 s`, `1,660` spatula substeps,
+     `end_pancake_up_cos = -1.0000`, `end_on_plate = True`, `tilt = 6.825 deg`,
+     `0.0 N` tether). `nominal` landed on plate uninverted (`+1.0`),
+     `perturbed` flipped cleanly (`-0.9999`) onto griddle (`side_b = 4.774 s`),
+     and `stdlib_vs_numpy = 1.204e-5` (slightly over `1e-5` across 4 wide
+     float32 layers; `4.545e-6` at Round 6) -> **NOT promoted**.
+  2. **`M22-C1` (`laundry_handling`, `63,428` samples, `773.4 s` on L4):**
+     Achieved **`1/2` full pass** at Round 9 on
+     `tier1_hinged_unfold_twofold_and_basket` (`min_folded_area_ratio = 0.4211`,
+     `end_in_basket_fraction = 1.0`, `tilt = 3.613 deg`,
+     `min_pelvis_z = 0.94211 m`, `0.0 N` tether, `0` floor drop); perturbed
+     trial arrested on tether (`2,107.1 N`, `0.618 m`), `stdlib_vs_numpy = 1.389e-5`
+     (`2.742e-6` at Round 6) -> **NOT promoted**.
+  3. **`M22-C3` (`fruit_juicing`, `63,143` samples, `687.8 s` on L4):**
+     `0/3` pass (`stdlib_vs_numpy = 2.176e-6 < 1e-5`; `perturbed` achieved
+     `fruit_loaded_in_cup = True`, `max_lever = 1.1699 rad`, `0` pinches, but
+     collapsed to `383.8-801.8 N` tether arrest at `0.624-0.747 m`) -> **NOT
+     promoted**.
+- **Honest Promotion Gate & Next Direction:** Under our strict `100%`
+  multi-trial float64 CPU pass + `< 1e-5` inference parity promotion gate,
+  **zero** domestic neural policies were checked into
+  `robots/anthro-01/policies/domestic/`, and `smoke_untrained.json` plus all
+  M20/M21 promoted policies remain untouched. Consistent with M20/M21
+  `bipedal_step`, closing the final reliability gap on `11-18 s` multi-phase
+  `416`-muscle manipulation points toward decoupled lower-body/upper-body
+  architectures, recurrent/history actors, or online `mujoco_warp` GPU PPO
+  fine-tuning.
 
 ### Offscreen rendering in `AnthroEnv`
 

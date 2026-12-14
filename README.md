@@ -60,8 +60,8 @@ The three manifests pin active inputs and evidence references across Machine CAD
 - **Anatomical inventory & uncovered non-organic material architecture:** `104` bodies (`86` visual bone meshes), `123` joints / DoF (`nq = 129`, `nv = 128`), `416` Hill-type musculotendon actuators, `424` spatial tendons, `51` polynomial joint couplings, and bilateral 5-finger articulated hands (`44` hand and wrist joints). Default covering is `"none"` (exposed endoskeleton) mapped conceptually for simulation bookkeeping onto Ti-6Al-4V primary bones, carbon-fiber composite axial bones, artificial muscle fiber bundles, UHMWPE tendon cables, and PEEK/ceramic joint bearings. See [`robots/anthro-01/README.md`](robots/anthro-01/README.md).
 - **M8/M9 covering specs & fleet archetypes (`coverings.json`, `archetypes.json`):** Documents the five covering layers (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`, and vascularized `bioprinted_skin` with 10 arterial/venous vessels, Anagen hair pigment, and reversible iris pigment options — leaving 5-finger hands unobscured) alongside three starter fleet archetypes (`standard_anthro`, `compact_lab`, `heavy_utility`), matching the **Godot** (MIT) `living-settlement-sim` fleet simulator.
 - **Reproducible MuJoCo benchmark harnesses & settlement exporter (`benchmarks/`):** Runs four deterministic MuJoCo `4.1.0` CPU rollouts (`locomotion_benchmark`, `dexterous_manipulation`, `thermal_wear_stress`, and `vascular_skin_flex`) across single configurations or multi-covering/archetype sweeps (`--coverings all`, `--archetypes all`), with fail-closed `settlement-sim/contribution/1` export (`--export-contribution`, `--sim-sha` / opt-in `--discover-sim-sha`) self-validated via `audit-settlement-run`.
-- **Workbench reach kinematics, 71-DOF FISTA 416-muscle QP, bimanual tote handling, unwelded balance/stepping/loco-manipulation, sports safety rig, & MuJoCo Studio (`tools/anthro/`):** Composes all 5 visual coverings, `workbench_table`, handle-aligned `calibration_tote`, `calibration_vial`, opt-in `dynamic_props`, and `pelvis_weld_stand` in `tools/anthro/compose_anthro_scene.py`, provides coupling-aware Jacobian IK (51 `mjEQ_JOINT` couplings + tabletop clearance barrier), row-preconditioned 71-DOF linearized Hill-muscle FISTA QP tracking, closed-loop contact/slip-reactive dynamic tabletop pick-and-place with Stage-2 pre-grasp wrist damping, single-axis and simultaneous multi-axis (XY + mass + friction) perturbation gauntlets, and dynamic vial-into-tote insertion in `tools/anthro/workbench_reach_qp.py`, symmetric bilateral `calibration_tote` handle lift/shift/settle in `tools/anthro/bimanual_tote_qp.py`, floating-base unwelded `pelvis_weld_stand=False` 416-muscle standing balance, yaw-invariant stepping, zero-reset walk-to-workbench manipulation, Earth/Mars/Moon non-biological covering suites, and the reusable `SafetyHarnessRig` + floating-base soccer goalie and tennis rally controllers (`tools/anthro/stand_balance_qp.py`, `tools/anthro/bipedal_step_qp.py`, `tools/anthro/loco_manipulation_qp.py`, `tools/anthro/env_covering_suite.py`, `tools/anthro/safety_harness_rig.py`, `tools/anthro/soccer_goalie_qp.py`, `tools/anthro/tennis_rally_qp.py`), and drives the live Dear ImGui + ImPlot workspace under `tools/anthro/studio/` with 17 one-click Workbench Presets (M14-M21, including `Unwelded Soccer Goalie` and `Unwelded Tennis Rally`), `Replay Pick/Place`, live/peak wrist-local slip, tactile contact/reactive, bimanual force/lift/shift, unwelded balance/yaw/stance-width/gravity, and sports safety-harness telemetry, and muscle-group/search filtering.
-- **Settlement run intake (`experiments/settlement_runs/`), Stage 2 evidence, & CI (`.github/workflows/ci.yml`):** Defines `settlement-sim/contribution/1` (`schema.contribution-v1.json`) for opt-in simulation-only run promotion from `living-settlement-sim` without mixing raw save state into `main`. GitHub Actions CI runs pinned Ruff lint checks, the 24 standalone unit test modules, deterministic model check, `audit-anthro-specs`, `audit-settlement-run`, `audit-subsystem-evidence`, MuJoCo/Studio/Gymnasium/offscreen-render/QP/M20/M21 tests, the 4-benchmark suite, a multi-covering export + intake audit check, a parallel `mujoco_warp` CPU parity job, and the course fixture check.
+- **Workbench reach kinematics, 71-DOF FISTA 416-muscle QP, bimanual tote handling, unwelded balance/stepping/loco-manipulation, sports safety rig, kitchen/laundry domestic suite, & MuJoCo Studio (`tools/anthro/`):** Composes all 5 visual coverings, `workbench_table`, handle-aligned `calibration_tote`, `calibration_vial`, opt-in `dynamic_props`, and `pelvis_weld_stand` in `tools/anthro/compose_anthro_scene.py`, provides coupling-aware Jacobian IK (51 `mjEQ_JOINT` couplings + tabletop clearance barrier), row-preconditioned 71-DOF linearized Hill-muscle FISTA QP tracking, closed-loop contact/slip-reactive dynamic tabletop pick-and-place with Stage-2 pre-grasp wrist damping, single-axis and simultaneous multi-axis (XY + mass + friction) perturbation gauntlets, and dynamic vial-into-tote insertion in `tools/anthro/workbench_reach_qp.py`, symmetric bilateral `calibration_tote` handle lift/shift/settle in `tools/anthro/bimanual_tote_qp.py`, floating-base unwelded `pelvis_weld_stand=False` 416-muscle standing balance, yaw-invariant stepping, zero-reset walk-to-workbench manipulation, Earth/Mars/Moon non-biological covering suites, the reusable `SafetyHarnessRig`, floating-base soccer goalie and tennis rally controllers, and the floating-base kitchen and laundry domestic suite (`tools/anthro/stand_balance_qp.py`, `tools/anthro/bipedal_step_qp.py`, `tools/anthro/loco_manipulation_qp.py`, `tools/anthro/env_covering_suite.py`, `tools/anthro/safety_harness_rig.py`, `tools/anthro/soccer_goalie_qp.py`, `tools/anthro/tennis_rally_qp.py`, `tools/anthro/fruit_juicing_qp.py`, `tools/anthro/pancake_cooking_qp.py`, `tools/anthro/laundry_handling_qp.py`), and drives the live Dear ImGui + ImPlot workspace under `tools/anthro/studio/` with 20 one-click Workbench Presets (M14-M22, including `Unwelded Fruit Juicing`, `Unwelded Pancake Cooking`, and `Unwelded Laundry Handling`), `Replay Pick/Place`, live/peak wrist-local slip, tactile contact/reactive, bimanual force/lift/shift, unwelded balance/yaw/stance-width/gravity, sports safety-harness, and domestic juicing/cooking/laundry telemetry, and muscle-group/search filtering.
+- **Settlement run intake (`experiments/settlement_runs/`), Stage 2 evidence, & CI (`.github/workflows/ci.yml`):** Defines `settlement-sim/contribution/1` (`schema.contribution-v1.json`) for opt-in simulation-only run promotion from `living-settlement-sim` without mixing raw save state into `main`. GitHub Actions CI runs pinned Ruff lint checks, the 25 standalone unit test modules, deterministic model check, `audit-anthro-specs`, `audit-settlement-run`, `audit-subsystem-evidence`, MuJoCo/Studio/Gymnasium/offscreen-render/QP/M20/M21/M22 tests, the 4-benchmark suite, a multi-covering export + intake audit check, a parallel `mujoco_warp` CPU parity job, and the course fixture check.
 - **Deterministic canonical model builder:** The core `humanoid_robotics` package remains stdlib-only (`dependencies = []` in `pyproject.toml`). Model assets under `robots/anthro-01/model/` (`anthro01_physics.xml`, `rig-manifest.json`, `build-manifest.json`, and 3-tier LOD body-local `.obj` bone meshes) are generated and byte-checked via the isolated PEP 723 script `tools/anthro/build_anthro_model.py`:
 
 ```sh
@@ -117,7 +117,7 @@ The legacy default `--mode both` remains unchanged and does not run M14-M17. In 
 - **Combined multi-axis perturbation gauntlets (`--mode multi_axis_gauntlet` & `--mode vial_to_tote_multi_axis_gauntlet`, `16/16` PASS, schema `humanoid-robotics/workbench-multi-axis-gauntlet/1`):** Across `8` simultaneous XY + mass + friction trials (including M16's previously failing `mass_light_0p95_friction_low_0p90` and `mass_heavy_1p15_friction_low_0p90` corners, now under genuine `0.90x` hand-vial sliding friction), both tabletop (**8/8**, `0.864` min retention, `26.8682` mm worst slip, `16.1059` mm worst hold drift, `22.1857` mm worst place XY, `0` penetrations) and vial-into-tote (**8/8**, `0.9075` min retention, `29.4684` mm worst slip, `27.5841` mm min transport rim clearance, `99.3988` mm min cavity wall margin, `0` hand/table penetrations, `0` hand/tote contacts/penetrations) pass all M14/M15 gates, while out-of-envelope perturbations (`0.08x` ice friction, `3.0x` mass, `2.5x` mass + `0.10x` friction) and `reactive_grasp=False` ablations fail closed.
 - **Dynamic bimanual `calibration_tote` handling (`--mode bimanual_tote`, schema `humanoid-robotics/bimanual-tote-harness/1`, `990` steps / `4,950` substeps = `9.9` s):** Under `pelvis_weld_stand=True` and `dynamic_props=True` (`1.2` kg tote, `0.248` m handle span, zero welding or pose oracle), symmetric bilateral arm/hand coupling-aware IK + 71-DOF FISTA QP hooks both hands through the opposing cutout handles (`tote_left_handle_site` / `tote_right_handle_site`), acquires `384` consecutive bilateral rim-contact dwell substeps, lifts the tote clear of the workbench (`92.6530` mm peak / `87.9471` mm lift-end center clearance), holds 100% airborne (`45.5246` mm min center clearance, `+1.6950` mm min base-corner clearance, `1.0` airborne ratio), shifts laterally `+52.4552` mm in X while remaining 100% airborne (`+3.9619` mm min base-corner clearance, `1.0` airborne ratio), lowers back onto the tabletop, releases both hands (`settle_both_hands_released: true`), and settles upright (`+57.6802` mm lateral X, `+0.0437` mm Y drift, `0.0009` mm base-height error, `1.0` upright cosine, `242` settled dwell substeps, `159.1404` N / `179.5532` N peak R/L hand-tote forces, `0` hand/table penetrations). Pure vertical lift (`lateral_shift_m=0.0`) passes cleanly, while truncated grasp acquisition (`grasp_close: 1`) fails closed (`bilateral_grasp_not_acquired`).
 - **Floating-base unwelded 416-muscle standing balance & push-recovery suite (`--mode stand_balance`, schema `humanoid-robotics/unwelded-stand-balance-suite/1`):** Under `pelvis_weld_stand=False` (verified zero pelvis weld equality, zero external stabilizing wrenches, `84.265` kg Anthro-01 under `-9.81` m/s^2 gravity driven solely by `416` Hill muscles), an 8-point heel/toe friction-cone GRF FISTA QP projected through the `51`-coupling inverse dynamics into the 71-DOF 416-muscle FISTA QP passes **7/7** suite expectations: `6.0` s quiet standing (`min_com_z=0.93334` m, `max_tilt=8.2408` deg, `end_tilt=7.1647` deg, `bilateral_support_ratio=1.0`, `end_com_speed=0.00687` m/s) and `4/4` horizontal torso push recoveries (`+/-80` N x `0.15` s = `75` exact substeps / `12.0` N*s forward/backward/lateral, `min_com_z >= 0.93168` m, `max_tilt <= 9.0600` deg, `bilateral_support_ratio >= 0.9815`), while `tonic_baseline_collapse` (`0.05` constant activation -> collapses to `0.12434` m / `126.24` deg tilt), `extreme_push_fail_closed_87p5ns` (`+350` N x `0.25` s = `125` exact substeps / `87.5` N*s -> collapses to `0.12359` m / `100.98` deg tilt), and sub-threshold durations (`duration_s=1.0 < 5.0`) fail closed honestly. This demonstrates bounded static standing and `12` N*s torso push recovery only -- it does **not** demonstrate stepping, walking, or whole-body manipulation without a pelvis weld.
-- **MuJoCo Studio presets & live telemetry (`tools/anthro/studio/`):** Exposes `17` single-reload Workbench Presets (`6` M14-M17 baseline presets plus M18-M21 unwelded manipulation, chained workflow, bipedal stepping, yaw turn, walk-to-workbench manipulation, lunar stepping, soccer goalie, and tennis rally via `ApplyPresetEvent`), `Replay Pick/Place` (`ReplayPickPlaceEvent`), live/peak wrist-local slip, tactile contact/reactive grasp telemetry, bimanual phase / bilateral force / tote lift / shift telemetry (`physics_bimanual_tote_qp`) with exact control-grid/history resync across unaligned `SimHistory` backward scrub + resume, unwelded pelvis tilt / swing clearance / yaw / stance-width / gravity telemetry (`physics_stand_balance_qp` through `physics_unwelded_lunar_step_qp`), and live safety-harness tether / court-shear / racket-clearance / sports-outcome telemetry (`physics_unwelded_soccer_goalie_qp`, `physics_unwelded_tennis_rally_qp`), while preserving `physics_workbench_qp` and `OBS_DIM=1515`.
+- **MuJoCo Studio presets & live telemetry (`tools/anthro/studio/`):** Exposes `20` single-reload Workbench Presets (`6` M14-M17 baseline presets plus M18-M22 unwelded manipulation, chained workflow, bipedal stepping, yaw turn, walk-to-workbench manipulation, lunar stepping, soccer goalie, tennis rally, fruit juicing, pancake cooking, and laundry handling via `ApplyPresetEvent`), `Replay Pick/Place` (`ReplayPickPlaceEvent`), live/peak wrist-local slip, tactile contact/reactive grasp telemetry, bimanual phase / bilateral force / tote lift / shift telemetry (`physics_bimanual_tote_qp`) with exact control-grid/history resync across unaligned `SimHistory` backward scrub + resume, unwelded pelvis tilt / swing clearance / yaw / stance-width / gravity telemetry (`physics_stand_balance_qp` through `physics_unwelded_lunar_step_qp`), live safety-harness tether / court-shear / racket-clearance / sports-outcome telemetry (`physics_unwelded_soccer_goalie_qp`, `physics_unwelded_tennis_rally_qp`), and domestic juicing/cooking/laundry telemetry (`physics_unwelded_fruit_juicing_qp`, `physics_unwelded_pancake_cooking_qp`, `physics_unwelded_laundry_handling_qp`), while preserving `physics_workbench_qp` and `OBS_DIM=1515`.
 
 The `1e-5` N pinch presence threshold means positive contact presence only, not a payload-qualified grip force; all runs remain exploratory agent-run simulation-only hobby work (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`, `BG-001..015` UNRESOLVED) with no physical-operation authorization, manufacturing release, owner-review claim, or walking claim.
 
@@ -391,5 +391,85 @@ safety pilot across five tracks while preserving canonical assets
   `OPENBLAS_CORETYPE` SHA-256 outputs across `PRESCOTT`, `Haswell`, `SkylakeX`,
   and `Zen`. See [`docs/anthro-01-model-audit.md`](docs/anthro-01-model-audit.md)
   and [`rl/README.md`](rl/README.md) for full metrics and hashes.
+
+## Milestone 22 Kitchen & Laundry Domestic Suite & Colab GPU Domestic RL (MuJoCo 4.1.0 Simulation Only)
+
+In this personal hobby and learning repository, agent-run MuJoCo `4.1.0`
+(`Apache-2.0`) and `mujoco_warp` `4.1.0` simulations (built on
+`MyoHub/myo_sim` `0.2.5`, `Apache-2.0`, and distinct from owner-reviewed
+checks) implement the Milestone 22 kitchen and laundry domestic suite across
+five tracks while preserving canonical assets (`robots/anthro-01/model/*`),
+`robots/anthro-01/coverings.json`, `robots/anthro-01/policies/smoke_untrained.json`,
+`OBS_DIM=1515`, `ACTION_DIM=416`, `simulation_only: true`,
+`physical_operation_authorized: false`, `manufacturing_release: false`,
+`protective_functions_qualified: false`, and `BG-001..BG-015` `UNRESOLVED`
+(printable/modular materials only, zero wood, `bioprinted_skin` deferred):
+
+- **Track A -- Floating-Base 416-Muscle Whole-Citrus Fruit Juicing (`tools/anthro/fruit_juicing_qp.py`, `6/6` PASS):**
+  Under `pelvis_weld_stand=False` and `SafetyHarnessRig`, performs a zero-reset
+  two-stage task: Stage 1 tactile whole-citrus pick from workbench staging into
+  the press cup, transitioning without reset into Stage 2 bimanual base
+  stabilization + toggle-cam rack-and-pinion press stroke. Passes nominal
+  (`85.0 mL`, `45.74 N` crush, `0.99441` base upright, `4.586 deg` tilt,
+  `0.0 N` tether, `0` finger pinches, `0` non-rubber floor contacts), perturbed
+  offset/mass (`85.0 mL`, `53.60 N`, `5.242 deg` tilt), mid-press `+35 N` torso
+  nudge (`85.0 mL`, `41.06 N`, `4.929 deg` tilt), `printed_polymer` covering
+  (`44.48 mL`, `31.30 N`, `2.406 deg` tilt), and `2/2` fail-closed checks
+  (missing fruit `0.0 mL` and tonic limp tether arrest at `0.65722 m`,
+  `2098.28 N`).
+- **Track B -- Floating-Base 416-Muscle Pancake Cooking (`tools/anthro/pancake_cooking_qp.py`, `6/6` PASS):**
+  Under `pelvis_weld_stand=False` and `SafetyHarnessRig` with a pivoted batter
+  ladle, elevated `z = 0.885 m` electric griddle + hot-zone hand-contact
+  monitor, `0.12 kg` forearm-cuff beveled nylon spatula (zero weld to pancake),
+  and adjacent ceramic `serving_plate`, passes nominal ladle pour + cook +
+  flip-to-plate (`end_pancake_up_cos = -1.0000`, `end_on_plate = True`,
+  `side_a = 6.462 s`, `tilt = 4.976 deg`, `0.0 N` tether, `0` hot contacts),
+  two-sided griddle flip-and-cook (`end_pancake_up_cos = -0.9787`,
+  `side_b = 2.882 s`, `0` hot contacts), perturbed offset/mass (`-1.0000`,
+  `end_on_plate = True`), mid-flip `+35 N` torso nudge (`-1.0000`,
+  `end_on_plate = True`, `0` hot contacts), and `2/2` fail-closed checks
+  (`489` detected hot-zone contacts on intentional probe; tonic limp tether
+  arrest at `0.65918 m`, `2030.95 N`).
+- **Track C -- Two-Tier Floating-Base 416-Muscle Laundry Handling (`tools/anthro/laundry_handling_qp.py`, `6/6` PASS):**
+  Under `pelvis_weld_stand=False`, `SafetyHarnessRig`, and a 3D-printable
+  passive 3-wing geared folding board (zero motors, zero wrist/garment welds --
+  100% bare-hand contact physics) beside `laundry_basket`, passes Tier 1
+  4-panel hinged garment folding (`min_folded_area_ratio = 0.0637`,
+  `end_in_basket_fraction = 1.0`, `tilt = 6.765 deg`, `0.0 N` tether,
+  `floor_drop = False`), Tier 1 perturbed offset/friction (`0.0581`, `1.0` in
+  basket), **Tier 2 genuine MuJoCo `4.1.0` `6x6 <flexcomp>` deformable cloth
+  (`36` vertices)** (`min_folded_area_ratio = 0.3010`,
+  `end_in_basket_fraction = 1.0` (`36/36` vertices!), `tilt = 5.642 deg`,
+  `0.0 N` tether), **explicit `mujoco_warp 4.1.0` `<flexcomp>` capacity gate**
+  (`nworld = 2`, `nflex = 1`, `nflexvert = 36`, `max_nacon = 108 < 450`,
+  `max_nefc = 284 < 2200`, `overflow_bits = 0`, `nan_free = True`), and `2/2`
+  fail-closed checks.
+- **Track D -- Domestic Gymnasium Env & Colab GPU DAgger Exploration (`rl/domestic_env.py`, `rl/distill_domestic_policy.py`, `7.88 CU` total spend, `0` promoted):**
+  Adds `AnthroDomesticEnv` (`DOMESTIC_OBS_DIM = 1531`,
+  `humanoid-robotics/anthro-domestic-policy/1`, keeping canonical
+  `OBS_DIM = 1515` untouched) and balanced-`F0` DART + DAgger distillation with
+  `_a_prev = ctrl` sync and `1e-2` `obs_std` floor. On Colab **NVIDIA L4** /
+  **A100**, zero-QP `384x384x256 -> 416` neural policies achieved the first
+  closed-loop floating-base domestic manipulation passes -- `pancake_cooking`
+  (`82,462` samples, `3/3` upright with `0.0 N` tether and `0` hot contacts
+  across Rounds 6-12; `1/3` full pass on `mid_flip_torso_nudge_recovery` with
+  `+35 N` nudge, `end_pancake_up_cos = -1.0000`, `end_on_plate = True`) and
+  `laundry_handling` (`63,428` samples; `1/2` full pass on Tier 1 nominal with
+  `end_in_basket_fraction = 1.0`, `min_folded_area_ratio = 0.4211`,
+  `tilt = 3.613 deg`, `0.0 N` tether) -- while `fruit_juicing` (`63,143`
+  samples, `2.18e-6` parity) loaded fruit into the press cup on perturbed eval
+  but hit tether arrest (`0/3`). Because none reached our strict `100%`
+  multi-trial float64 + `< 1e-5` parity promotion bar, **zero** domestic neural
+  policies were promoted into `robots/anthro-01/policies/domestic/`.
+- **Track E -- Studio (`20` Presets), CI (`25` Modules), & 4-CPU Determinism:**
+  Adds `unwelded_fruit_juicing`, `unwelded_pancake_cooking`, and
+  `unwelded_laundry_handling` Studio presets with live domestic telemetry,
+  exact `t = 0` harness parity, and `<= 1e-12` `SimHistory` scrub/resume
+  parity, registers `tests/test_anthro_m22.py` in CI (`25` unit test modules),
+  and verifies bit-for-bit identical 4-CPU `OPENBLAS_CORETYPE` SHA-256 outputs
+  across `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen` for Track A, Track B,
+  Track C Tier 1, and Track C Tier 2 `<flexcomp>`. See
+  [`docs/anthro-01-model-audit.md`](docs/anthro-01-model-audit.md) and
+  [`rl/README.md`](rl/README.md) for full metrics and hashes.
 
 See [architecture and ownership](docs/architecture.md) for repository boundaries, the [roadmap](docs/roadmap.md) for the path from symbolic simulation through whole-body modeling, subsystem evidence and fabrication readiness, the [RL task suite roadmap](docs/rl-task-suite-roadmap.md) for M21-M23 multi-task RL planning, and the [Antigravity workflow playbook](docs/antigravity-workflow-playbook.md) for repo-local agent rules and MuJoCo skill workflows.

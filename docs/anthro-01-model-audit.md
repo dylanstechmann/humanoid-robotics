@@ -828,3 +828,114 @@ safety pilot across five tracks while preserving canonical assets
      - Track A tether arrest (`track_a_tether_arrest`): `84601a877a2c7cbbdea2bfe07075fd9212c747bfbaf9740d527dddae0a9777b3`
      - Track B soccer goalie left save (`track_b_soccer_left`): `8a71799382696e87d4a535f60b77283c7847bcdb64b1e2d1895cd9c51d87c494`
      - Track C tennis backhand return (`track_c_tennis_backhand`): `7fccc909cbadc311532decc1913455c5b3d118afe39c9acfdf45dc9e19810039`
+
+## 13. Milestone 22 Kitchen & Laundry Domestic Suite & Colab GPU Domestic RL (Simulation Only)
+
+In this personal hobby and learning repository, agent-run MuJoCo `4.1.0`
+(`Apache-2.0`) and `mujoco_warp` `4.1.0` simulations (built on
+`MyoHub/myo_sim` `0.2.5`, `Apache-2.0`, and distinct from owner-reviewed
+checks) implement the Milestone 22 kitchen and laundry domestic suite across
+five tracks while preserving canonical assets (`robots/anthro-01/model/*`),
+`robots/anthro-01/coverings.json`, `robots/anthro-01/policies/smoke_untrained.json`,
+`OBS_DIM=1515`, `ACTION_DIM=416`, `simulation_only: true`,
+`physical_operation_authorized: false`, `manufacturing_release: false`,
+`protective_functions_qualified: false`, and `BG-001..BG-015` `UNRESOLVED`
+(printable/modular materials only, zero wood, `bioprinted_skin` deferred):
+
+1. **Track A -- Floating-Base 416-Muscle Fruit Juicing (`tools/anthro/fruit_juicing_qp.py`, `6/6` PASS):**
+   - `pelvis_weld_stand=False`, `SafetyHarnessRig`, Stage 1 tactile whole-citrus
+     pick into press cup transitioning without simulation reset into Stage 2
+     bimanual base stabilization + toggle-cam rack-and-pinion press stroke:
+     - `nominal_citrus_juice_press`: `passed=True`, `juice_yield_ml=85.0`,
+       `max_crush_force_n=45.74`, `min_base_upright_cos=0.99441`,
+       `end_tilt=4.586 deg`, `tether=0.0 N`, `pinches=0`, `non_rubber=0`.
+     - `perturbed_fruit_offset_and_mass`: `passed=True`, `85.0 mL`, `53.60 N`,
+       `0.99249` base upright, `5.242 deg` tilt, `0.0 N` tether.
+     - `mid_press_torso_nudge_recovery`: `passed=True`, `85.0 mL`, `41.06 N`,
+       `0.99441` base upright, `4.929 deg` tilt, `0.0 N` tether.
+     - `polymer_covering_juicing`: `passed=True`, `44.48 mL`, `31.30 N`,
+       `0.98731` base upright, `2.406 deg` tilt, `0.0 N` tether.
+     - `fail_closed_missing_fruit_zero_yield`: `passed=True` (`0.0 mL`,
+       `0.0 N` crush, `0.0 N` tether).
+     - `fail_closed_tonic_limp_collapse`: `passed=True` (`2098.276 N` tether
+       arrest, `min_pelvis_z=0.65722 m >= 0.60 m`).
+2. **Track B -- Floating-Base 416-Muscle Pancake Cooking (`tools/anthro/pancake_cooking_qp.py`, `6/6` PASS):**
+   - `pelvis_weld_stand=False`, `SafetyHarnessRig`, pivoted batter ladle,
+     elevated `z = 0.885 m` electric griddle + hot-zone hand-contact monitor,
+     `0.12 kg` cuff-welded beveled nylon spatula (zero weld to pancake), and
+     `serving_plate` (`condim=6`, `priority=3` anti-precession rolling damping):
+     - `nominal_ladle_pour_and_flip_to_plate`: `passed=True`,
+       `end_pancake_up_cos=-1.0000`, `end_on_plate=True`, `side_a=6.462 s`,
+       `tilt=4.976 deg`, `tether=0.0 N`, `hot_contacts=0`.
+     - `two_sided_griddle_flip_and_cook`: `passed=True`,
+       `end_pancake_up_cos=-0.9787`, `end_on_griddle=True`, `side_a=6.452 s`,
+       `side_b=2.882 s`, `tilt=5.081 deg`, `tether=0.0 N`, `hot_contacts=0`.
+     - `perturbed_pancake_offset_and_mass`: `passed=True`, `-1.0000`,
+       `end_on_plate=True`, `side_a=6.448 s`, `tilt=5.272 deg`, `0.0 N` tether,
+       `0` hot contacts.
+     - `mid_flip_torso_nudge_recovery`: `passed=True`, `-1.0000`,
+       `end_on_plate=True`, `side_a=6.450 s`, `tilt=5.093 deg`, `0.0 N` tether,
+       `0` hot contacts.
+     - `fail_closed_hot_zone_hand_contact` (`489` detected contacts, `0.0 N`
+       tether, `6.853 deg`) & `fail_closed_tonic_limp_collapse` (`2030.95 N`
+       tether arrest, `min_pelvis_z=0.65918 m`): both PASS.
+3. **Track C -- Two-Tier Floating-Base 416-Muscle Laundry Handling (`tools/anthro/laundry_handling_qp.py`, `6/6` PASS):**
+   - `pelvis_weld_stand=False`, `SafetyHarnessRig`, 3D-printable passive 3-wing
+     geared hinged folding board (zero motors, zero wrist/garment welds -- 100%
+     bare-hand contact physics) beside `laundry_basket`:
+     - `tier1_hinged_unfold_twofold_and_basket`: `passed=True`,
+       `min_folded_area_ratio=0.0637`, `end_area_ratio=0.1489`,
+       `end_in_basket_fraction=1.0`, `tilt=6.765 deg`, `tether=0.0 N`,
+       `floor_drop=False`.
+     - `tier1_perturbed_offset_and_friction`: `passed=True`, `0.0581`,
+       `end_area_ratio=0.1702`, `end_in_basket_fraction=1.0`, `tilt=6.308 deg`,
+       `tether=0.0 N`.
+     - `tier2_flexcomp_6x6_fold_and_basket`: `passed=True`, `nflexvert=36`,
+       `min_folded_area_ratio=0.3010`, `end_area_ratio=0.3011`,
+       `end_in_basket_fraction=1.0` (`36/36` vertices), `max_board_left=2.907 rad`,
+       `max_board_front=2.911 rad`, `max_board_tilt=1.111 rad`,
+       `tilt=5.642 deg`, `tether=0.0 N`.
+     - `tier2_flexcomp_mjwarp_zero_overflow`: `passed=True`, `nworld=2`,
+       `nflex=1`, `nflexvert=36`, `max_nacon=108 < 450`, `max_nefc=284 < 2200`,
+       `overflow_bits=0`, `nan_free=True`.
+     - `fail_closed_tonic_limp_garment` (`2098.276 N`, `0.65722 m`) &
+       `fail_closed_unfolded_no_basket` (`0.0` in basket): both PASS.
+4. **Track D -- Domestic Gymnasium Env & Colab GPU Domestic RL (`rl/domestic_env.py`, `rl/distill_domestic_policy.py`):**
+   - `AnthroDomesticEnv` (`DOMESTIC_OBS_DIM=1531`,
+     `humanoid-robotics/anthro-domestic-policy/1`, `OBS_DIM=1515` untouched)
+     and balanced-`F0` (`0.6..2.5`) DART + DAgger distillation (`_a_prev=ctrl`
+     sync, `1e-2` `obs_std` floor, `384x384x256` cosine MLP) executed on Google
+     Colab **NVIDIA L4** and **A100** (`7.88 CU` total spend from `2,454.19` to
+     `2,446.31 CU`, `0` active sessions verified post-run):
+     - `M22-C2` (`pancake_cooking`, `82,462` samples, `987.5 s` on L4): `3/3`
+       upright (`min_pelvis_z=0.9421-0.9425 m`, `0.0 N` tether, `0` hot
+       contacts) across Rounds 6-12; `1/3` full pass
+       (`mid_flip_torso_nudge_recovery` with `+35 N` nudge: `-1.0000`
+       inversion, `end_on_plate=True`, `side_a=5.668 s`, `1,660` spatula
+       substeps, `tilt=6.825 deg`, `0.0 N` tether); `parity=1.204e-5` -> NOT
+       promoted.
+     - `M22-C1` (`laundry_handling`, `63,428` samples, `773.4 s` on L4): `1/2`
+       full pass at Round 9 (`tier1_hinged_unfold_twofold_and_basket`:
+       `min_folded_area_ratio=0.4211`, `end_in_basket_fraction=1.0`,
+       `tilt=3.613 deg`, `min_pelvis_z=0.94211 m`, `0.0 N` tether); perturbed
+       trial arrested (`2,107.1 N`, `0.618 m`); `parity=1.389e-5` -> NOT
+       promoted.
+     - `M22-C3` (`fruit_juicing`, `63,143` samples, `687.8 s` on L4): `0/3`
+       pass (`parity=2.176e-6 < 1e-5`; `perturbed` achieved
+       `fruit_loaded_in_cup=True`, `max_lever=1.1699 rad`, `0` pinches, tether
+       arrest `383.8-801.8 N` at `0.624-0.747 m`) -> NOT promoted.
+   - Zero domestic policies promoted under the strict `100%` float64 +
+     `< 1e-5` parity gate; `robots/anthro-01/policies/` remains untouched.
+5. **Track E -- MuJoCo Studio (`20` Presets), CI (`25` Modules), & 4-CPU `OPENBLAS_CORETYPE` Determinism:**
+   - Adds `unwelded_fruit_juicing`, `unwelded_pancake_cooking`, and
+     `unwelded_laundry_handling` Studio presets with live domestic telemetry,
+     exact `t = 0` harness parity, and `<= 1e-12` `SimHistory` scrub/resume
+     parity; registers `tests/test_anthro_m22.py` in `.github/workflows/ci.yml`
+     (`25` unit test modules).
+   - Verified bit-for-bit identical canonical JSON SHA-256 hashes across
+     `OPENBLAS_CORETYPE` variants `PRESCOTT`, `Haswell`, `SkylakeX`, and `Zen`
+     (`OPENBLAS_NUM_THREADS=1`):
+     - Track A fruit juicing (`fruit_juicing_qp` nominal): `ae6e61d3084b3fd9f0f32f3180644f057f6025652bf2c49c7c9be73f01ca0ccd`
+     - Track B pancake cooking (`pancake_cooking_qp` nominal): `567718b28d9486587c966e89aa76fff5209e036313f67ac334d086e0208fdba6`
+     - Track C laundry Tier 1 (`laundry_handling_qp` hinged garment): `386f3a397eeef96555b4decda0eecdec307bb0a354c3a137feb75392cc098997`
+     - Track C laundry Tier 2 (`laundry_handling_qp` `6x6 <flexcomp>` cloth): `f3b0fb653d72c853c9d471ebafff31d797fc8de473c5a714c76d69e26d0d7d2e`
