@@ -200,12 +200,43 @@ verification:
 
 1. Export compact `(qpos + prop_pose)` showcase motion clips preserving the
    downstream `living-settlement-sim` `motion-clips.json <= 250 KiB` bundle
-   budget.
+   budget -- **Completed in Milestone 24** (`robots/anthro-01/showcase/motion-clips.json`,
+   `167,633` bytes / `163.70 KiB <= 250 KiB`, `9/9` verified floating-base
+   clips including `3` promoted zero-QP neural policies: `soccer_goalie_save`,
+   `laundry_handling_gru`, and `modular_plastic_assembly_gru`, plus `6` QP
+   reference clips; max quantization error `3.47e-5` rad/m, pure-stdlib
+   validated via `tools/anthro/export_showcase_clips.py validate`).
 2. Run a dedicated Integration Pulse against `living-settlement-sim` to preview
    the verified `soccer_goalie` and `tennis_rally` clips on the existing Sports
    Court (`project/scripts/world_builder.gd`) and the domestic / printable
    assembly clips inside the Earth, Mars, and Moon habitat scenes, keeping
    `simulation_only: true` badges visible in all UI overlays.
+
+---
+
+## Milestone 24: Recurrent Decoupled GRU RL & Compact Showcase Motion Clips -- Completed (Simulation Only)
+
+> **Status (2026-12-15, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` (`rl/recurrent_actor.py`
+> `DecoupledAnthroGRU`, schema `humanoid-robotics/anthro-recurrent-policy/1`,
+> `tools/anthro/export_showcase_clips.py`, `robots/anthro-01/showcase/motion-clips.json`
+> `163.70 KiB <= 250 KiB` with `9/9` passing floating-base clips, and `27` CI
+> unit test modules). Colab **NVIDIA L4** GPU campaigns (`6.21 CU` total spend
+> across Campaigns 6A and 6B from `2,438.40` to `2,432.19 CU`, `0` active
+> sessions verified) validated the Residual-Skip `DecoupledAnthroGRU` (`192+192`,
+> `y = head(e_t + g_t)`) and promoted the repository's **first two `100%`-passing
+> zero-QP floating-base 416-muscle manipulation policies** verified locally on
+> float64 CPU:
+> `robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json`
+> (`3/3` pass: `5.093 mm` nominal, `4.619 mm` `+30 N` nudge, `4.085 mm` `1.8 kg`
+> heavy, `0.0 N` tether, `2.712e-6` 16-step parity) and
+> `robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json`
+> (`2/2` pass: `100%` basket deposit on both nominal and perturbed, `0.0296` /
+> `0.3216` fold ratio, `0.0 N` tether, `2.146e-6` 16-step parity). Honest
+> boundaries: `pancake_cooking` (`3/3` upright, `1/3` pass) and `bipedal_step`
+> (`4.953 s` Colab / `4.817 s` local, `3/3` collapsed before `7.2 s`) were NOT
+> promoted; all safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
 
 ---
 

@@ -222,22 +222,34 @@ class AnthroM23StdlibTests(unittest.TestCase):
                 self.assertIsNone(FORBIDDEN_PATH_RE.search(raw))
             pol = json.loads(pol_path.read_text(encoding="ascii"))
             fix = json.loads(fix_path.read_text(encoding="ascii"))
-            self.assertEqual(pol["schema"], "humanoid-robotics/anthro-assembly-policy/1")
+            self.assertIn(
+                pol["schema"],
+                (
+                    "humanoid-robotics/anthro-assembly-policy/1",
+                    "humanoid-robotics/anthro-recurrent-policy/1",
+                ),
+            )
             self.assertTrue(pol["simulation_only"])
             self.assertFalse(pol["physical_operation_authorized"])
             self.assertEqual(pol["obs_dim"], OBS_DIM + 16)
             self.assertEqual(pol["action_dim"], ACTION_DIM)
             self.assertTrue(fix["passed"])
-            max_err = 0.0
-            for sample in fix["samples"]:
-                obs = decode_f32_b64(sample["obs_f32_b64"], OBS_DIM + 16)
-                expected = decode_f32_b64(sample["action_f32_b64"], ACTION_DIM)
-                out = infer_policy_stdlib(pol, obs)
-                self.assertEqual(len(out), ACTION_DIM)
-                for a, b in zip(out, expected, strict=True):
-                    self.assertTrue(math.isfinite(a) and 0.0 <= a <= 1.0)
-                    max_err = max(max_err, abs(a - float(b)))
-            self.assertLess(max_err, 1e-5)
+            if pol["schema"] == "humanoid-robotics/anthro-recurrent-policy/1":
+                from rl.recurrent_actor import verify_recurrent_parity_fixture_stdlib
+
+                max_err = verify_recurrent_parity_fixture_stdlib(pol, fix)
+                self.assertLess(max_err, 1e-5)
+            else:
+                max_err = 0.0
+                for sample in fix["samples"]:
+                    obs = decode_f32_b64(sample["obs_f32_b64"], OBS_DIM + 16)
+                    expected = decode_f32_b64(sample["action_f32_b64"], ACTION_DIM)
+                    out = infer_policy_stdlib(pol, obs)
+                    self.assertEqual(len(out), ACTION_DIM)
+                    for a, b in zip(out, expected, strict=True):
+                        self.assertTrue(math.isfinite(a) and 0.0 <= a <= 1.0)
+                        max_err = max(max_err, abs(a - float(b)))
+                self.assertLess(max_err, 1e-5)
 
 
 @unittest.skipUnless(HAS_MUJOCO, "MuJoCo 4.1.0 required")

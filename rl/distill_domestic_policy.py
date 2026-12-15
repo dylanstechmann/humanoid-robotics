@@ -41,6 +41,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rl import decoupled_actor as da  # noqa: E402
+from rl import recurrent_actor as ra  # noqa: E402
 from rl.distill_qp_policy import (  # noqa: E402
     _NumpyAdamMLP,
     compute_f0_loss_weights,
@@ -55,9 +56,7 @@ from rl.domestic_env import (  # noqa: E402
 from rl.export_policy import (  # noqa: E402
     ACTION_DIM,
     OBS_CLIP_DEFAULT,
-    compile_policy_numpy,
     encode_f32_b64,
-    infer_compiled_policy_numpy,
     write_json_ascii,
 )
 from tools.anthro import (  # noqa: E402
@@ -114,6 +113,7 @@ def _step_domestic_episode(
 
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
+    ra.reset_any_policy_numpy(compiled)
     end_tilt = 0.0
 
     # Task-specific handles & accumulators
@@ -261,9 +261,9 @@ def _step_domestic_episode(
                 act_list.append(np.asarray(u_teacher, dtype=np.float32))
 
         if compiled is not None and teacher is None:
-            ctrl = infer_compiled_policy_numpy(compiled, obs).astype(np.float64)
+            ctrl = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64)
         elif compiled is not None and float(beta) < 1.0:
-            u_stu = infer_compiled_policy_numpy(compiled, obs).astype(np.float64)
+            u_stu = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64)
             assert u_teacher is not None
             # Smooth convex DAgger blending (zero 100 Hz Bernoulli chatter!).
             ctrl = float(beta) * u_teacher + (1.0 - float(beta)) * u_stu
@@ -508,7 +508,7 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
     dart_action_sigma = float(job.get("dart_action_sigma", 0.0))
     dart_push_n = float(job.get("dart_push_n", 0.0))
     policy_dict = job["policy_dict"]
-    compiled = compile_policy_numpy(policy_dict) if policy_dict is not None else None
+    compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
     rng = np.random.default_rng(seed)
 
     cfg = shr.SafetyHarnessConfig(
@@ -556,19 +556,19 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         if ep_mod == 0:
             dx, dy, m_scale = 0.0, 0.0, 1.0
         elif ep_mod == 1:
-            dx, dy, m_scale = 0.005, -0.004, 1.15
+            dx, dy, m_scale = 0.005, -0.005, 1.15
         elif ep_mod == 2:
             dx, dy, m_scale = 0.0, 0.0, 1.0
             push_force = (35.0, 0.0, 0.0)
-            push_start = 6.20
+            push_start = 5.80
             push_dur = 0.15
         else:
-            dx = float(rng.uniform(-0.005, 0.005))
-            dy = float(rng.uniform(-0.005, 0.005))
-            m_scale = float(rng.uniform(0.90, 1.16))
+            dx = float(rng.uniform(-0.006, 0.006))
+            dy = float(rng.uniform(-0.006, 0.006))
+            m_scale = float(rng.uniform(0.90, 1.20))
             if ep_mod % 3 == 0:
                 push_force = (float(rng.uniform(-35.0, 35.0)), 0.0, 0.0)
-                push_start = float(rng.uniform(5.2, 6.4))
+                push_start = float(rng.uniform(5.2, 6.2))
                 push_dur = 0.15
         spec, _ = pcq.build_pancake_cooking_scene_spec(
             rig_config=cfg,
@@ -583,12 +583,12 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         ep_mod = seed % 100
         if ep_mod == 0:
             dx, dy, f_scale = 0.0, 0.0, 1.0
-        elif ep_mod == 1:
+        elif ep_mod in (1, 2):
             dx, dy, f_scale = 0.006, -0.005, 1.15
         else:
-            dx = float(rng.uniform(-0.006, 0.006))
-            dy = float(rng.uniform(-0.005, 0.005))
-            f_scale = float(rng.uniform(0.90, 1.16))
+            dx = float(rng.uniform(-0.007, 0.007))
+            dy = float(rng.uniform(-0.006, 0.006))
+            f_scale = float(rng.uniform(0.90, 1.18))
         spec, _ = lhq.build_laundry_handling_scene_spec(
             rig_config=cfg,
             garment_tier="hinged_garment",
@@ -648,7 +648,7 @@ def evaluate_domestic_policy_float64(
     task: str,
 ) -> dict[str, Any]:
     """Independently evaluate a zero-QP domestic neural policy on float64 CPU MuJoCo 4.1.0."""
-    compiled = compile_policy_numpy(policy)
+    compiled = ra.compile_any_policy_numpy(policy)
     cfg = shr.SafetyHarnessConfig(
         enable_tether=True,
         tether_slack_m=0.28,
@@ -999,6 +999,8 @@ def distill_domestic_policy(
     rounds: int = 8,
     episodes_per_round: int = 6,
     hidden_dims: tuple[int, ...] = (256, 256),
+    gru_dim: int = 128,
+    chunk_len: int = 128,
     epochs: int = 90,
     batch_size: int = 512,
     lr: float = 1.5e-3,
@@ -1061,9 +1063,20 @@ def distill_domestic_policy(
 
     # Warm-start a single actor across DAgger rounds with frozen Round-0 DART normalization
     # (std floor 1e-2 prevents 0.6-deg pelvis-tilt clipping!) and cosine LR decay per round.
-    if use_torch and arch == "decoupled":
+    if arch == "decoupled_gru":
+        if not use_torch:
+            raise RuntimeError("arch='decoupled_gru' requires PyTorch")
+        mlp: Any = ra.DecoupledGRUSequenceTrainer(
+            DOMESTIC_OBS_DIM,
+            bal_dim=int(gru_dim),
+            man_dim=int(gru_dim),
+            seed=seed,
+            device=torch_dev,
+            weight_decay=1e-5,
+        )
+    elif use_torch and arch == "decoupled":
         bh = (int(hidden_dims[0]), int(hidden_dims[1] if len(hidden_dims) > 1 else hidden_dims[0]))
-        mlp: Any = _DecoupledDomesticTorchMLP(
+        mlp = _DecoupledDomesticTorchMLP(
             in_dim=DOMESTIC_OBS_DIM,
             bal_hidden=bh,
             man_hidden=bh,
@@ -1149,34 +1162,77 @@ def distill_domestic_policy(
         x_norm = np.clip((x_all - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT)
 
         lr_now = float(lr) * (0.90 ** r_idx)
-        train_loss = mlp.train_epochs(
-            x_norm,
-            y_all,
-            f0_weights,
-            epochs=int(epochs),
-            batch_size=int(batch_size),
-            lr=lr_now,
-            weight_decay=1e-5,
-            rng=train_rng,
-        )
+        if isinstance(mlp, ra.DecoupledGRUSequenceTrainer):
+            ep_obs_n = [
+                np.clip((o_ep - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(
+                    np.float32, copy=False
+                )
+                for o_ep in all_obs[-180:]
+            ]
+            ep_act_w = all_act[-180:]
+            lb, lm = mlp.train_episodes(
+                ep_obs_n,
+                ep_act_w,
+                f0_weights,
+                epochs=int(epochs),
+                ep_batch_size=max(4, min(32, len(ep_obs_n))),
+                chunk_len=int(chunk_len),
+                lr=lr_now,
+                rng=train_rng,
+            )
+            train_loss = 0.5 * (lb + lm)
+            current_policy = ra.build_recurrent_policy_dict(
+                task=task,
+                task_family="domestic",
+                obs_dim=DOMESTIC_OBS_DIM,
+                branches=mlp.export_branches(),
+                obs_mean=obs_mean,
+                obs_std=obs_std,
+                obs_clip=OBS_CLIP_DEFAULT,
+                policy_quality="distilled_qp_domestic_decoupled_gru",
+                training_metadata={
+                    "algorithm": "f0_weighted_bptt_dagger_decoupled_gru",
+                    "round": r_idx + 1,
+                    "total_rounds": int(rounds),
+                    "dataset_samples": int(x_all.shape[0]),
+                    "num_episodes": len(ep_obs_n),
+                    "gru_dim": int(gru_dim),
+                    "chunk_len": int(chunk_len),
+                    "loss_bal": round(lb, 6),
+                    "loss_man": round(lm, 6),
+                    "train_mse": round(float(train_loss), 6),
+                    "device": torch_dev,
+                },
+            )
+        else:
+            train_loss = mlp.train_epochs(
+                x_norm,
+                y_all,
+                f0_weights,
+                epochs=int(epochs),
+                batch_size=int(batch_size),
+                lr=lr_now,
+                weight_decay=1e-5,
+                rng=train_rng,
+            )
 
-        current_policy = build_domestic_policy_dict(
-            task=task,
-            layers=mlp.to_policy_layers(),
-            obs_mean=obs_mean,
-            obs_std=obs_std,
-            obs_clip=OBS_CLIP_DEFAULT,
-            policy_quality="distilled_qp_domestic",
-            training_metadata={
-                "algorithm": "f0_weighted_beta_annealed_dagger",
-                "round": r_idx + 1,
-                "total_rounds": int(rounds),
-                "dataset_samples": int(x_all.shape[0]),
-                "hidden_dims": list(hidden_dims),
-                "train_mse": round(float(train_loss), 6),
-                "device": torch_dev if use_torch else "numpy",
-            },
-        )
+            current_policy = build_domestic_policy_dict(
+                task=task,
+                layers=mlp.to_policy_layers(),
+                obs_mean=obs_mean,
+                obs_std=obs_std,
+                obs_clip=OBS_CLIP_DEFAULT,
+                policy_quality="distilled_qp_domestic",
+                training_metadata={
+                    "algorithm": "f0_weighted_beta_annealed_dagger",
+                    "round": r_idx + 1,
+                    "total_rounds": int(rounds),
+                    "dataset_samples": int(x_all.shape[0]),
+                    "hidden_dims": list(hidden_dims),
+                    "train_mse": round(float(train_loss), 6),
+                    "device": torch_dev if use_torch else "numpy",
+                },
+            )
         ev = evaluate_domestic_policy_float64(current_policy, task=task)
         score = int(ev["passed_count"])
         trial_vals = list(ev["trials"].values())
@@ -1219,10 +1275,25 @@ def distill_domestic_policy(
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 write_json_ascii(out_path, best_policy)
         if ev["passed"] and r_idx >= 1:
-            break
+            par_chk = (
+                ra.verify_recurrent_policy_parity(current_policy)
+                if ra.is_recurrent_policy(current_policy)
+                else verify_domestic_policy_parity(current_policy)
+            )
+            if par_chk["passed"]:
+                best_policy = current_policy
+                best_eval = ev
+                if out_path is not None:
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    write_json_ascii(out_path, best_policy)
+                break
 
     assert best_policy is not None and best_eval is not None
-    parity = verify_domestic_policy_parity(best_policy)
+    parity = (
+        ra.verify_recurrent_policy_parity(best_policy)
+        if ra.is_recurrent_policy(best_policy)
+        else verify_domestic_policy_parity(best_policy)
+    )
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         write_json_ascii(out_path, best_policy)
@@ -1246,10 +1317,12 @@ def distill_domestic_policy(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Milestone 22 Track D domestic DAgger distiller.")
     parser.add_argument("--task", choices=SUPPORTED_DOMESTIC_TASKS, required=True)
-    parser.add_argument("--arch", choices=("mlp", "decoupled"), default="mlp")
+    parser.add_argument("--arch", choices=("mlp", "decoupled", "decoupled_gru"), default="mlp")
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--episodes-per-round", type=int, default=6)
     parser.add_argument("--hidden", type=str, default="256,256")
+    parser.add_argument("--gru-dim", type=int, default=128)
+    parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1.5e-3)
@@ -1267,6 +1340,8 @@ def main(argv: list[str] | None = None) -> int:
         rounds=args.rounds,
         episodes_per_round=args.episodes_per_round,
         hidden_dims=hidden_dims,
+        gru_dim=args.gru_dim,
+        chunk_len=args.chunk_len,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,

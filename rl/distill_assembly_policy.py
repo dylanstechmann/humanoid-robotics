@@ -45,6 +45,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rl import decoupled_actor as da  # noqa: E402
+from rl import recurrent_actor as ra  # noqa: E402
 from rl.assembly_env import (  # noqa: E402
     ASSEMBLY_OBS_DIM,
     SUPPORTED_ASSEMBLY_TASKS,
@@ -59,9 +60,7 @@ from rl.distill_qp_policy import (  # noqa: E402
 from rl.export_policy import (  # noqa: E402
     ACTION_DIM,
     OBS_CLIP_DEFAULT,
-    compile_policy_numpy,
     encode_f32_b64,
-    infer_compiled_policy_numpy,
     write_json_ascii,
 )
 from tools.anthro import (  # noqa: E402
@@ -164,6 +163,7 @@ def _step_assembly_episode(
 
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
+    ra.reset_any_policy_numpy(compiled)
     max_lift_mm = 0.0
     floor_drop = False
     min_pz = init_pz
@@ -204,7 +204,7 @@ def _step_assembly_episode(
         u_policy: np.ndarray | None = None
         if compiled is not None:
             u_policy = np.clip(
-                np.asarray(infer_compiled_policy_numpy(compiled, obs), dtype=np.float64),
+                np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64),
                 0.0,
                 1.0,
             )
@@ -406,6 +406,9 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
     mass_scale = float(payload["mass_scale"])
     dart_sigma = float(payload["dart_sigma"])
     dart_push_n = float(payload["dart_push_n"])
+    push_force_n = tuple(float(v) for v in payload.get("push_force_n", (0.0, 0.0, 0.0)))
+    push_start_s = float(payload.get("push_start_s", 0.0))
+    push_duration_s = float(payload.get("push_duration_s", 0.0))
     max_steps = int(payload["max_steps"])
 
     rng = np.random.default_rng(ep_seed)
@@ -459,7 +462,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         teacher.reset(0.05, 0.0)
         steps = min(max_steps, int(teacher.total_steps) + 20)
 
-    compiled = compile_policy_numpy(policy_dict) if policy_dict is not None else None
+    compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
     res = _step_assembly_episode(
         task=task,
         model=m,
@@ -471,6 +474,9 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         total_steps=steps,
         gravity_g=gravity_g,
         covering=covering,
+        push_force_n=push_force_n,
+        push_start_s=push_start_s,
+        push_duration_s=push_duration_s,
         dart_action_sigma=dart_sigma,
         dart_push_n=dart_push_n,
         rng=rng,
@@ -486,8 +492,8 @@ def evaluate_assembly_policy(
     *,
     task: str,
 ) -> dict[str, Any]:
-    """Run independent pure zero-QP float64 CPU multi-trial evaluation for an M23 policy."""
-    compiled = compile_policy_numpy(policy)
+    """Run independent pure zero-QP float64 CPU multi-trial evaluation for an M23/M24 policy."""
+    compiled = ra.compile_any_policy_numpy(policy)
     trials: dict[str, dict[str, Any]] = {}
     passed_count = 0
 
@@ -675,6 +681,8 @@ def distill_assembly_policy(
     episodes_per_round: int = 8,
     bal_hidden: tuple[int, int] = (160, 160),
     man_hidden: tuple[int, int] = (160, 160),
+    gru_dim: int = 128,
+    chunk_len: int = 128,
     epochs: int = 90,
     batch_size: int = 512,
     lr: float = 1.5e-3,
@@ -685,10 +693,10 @@ def distill_assembly_policy(
     parity_out_path: Path | None = None,
     seed: int = 23,
 ) -> dict[str, Any]:
-    """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23 task."""
+    """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23/24 task."""
     if task not in SUPPORTED_ASSEMBLY_TASKS:
         raise ValueError(f"Unsupported assembly task {task!r}")
-    if arch not in ("decoupled", "mlp"):
+    if arch not in ("decoupled", "decoupled_gru", "mlp"):
         raise ValueError(f"Unsupported arch {arch!r}")
 
     t_start = time.monotonic()
@@ -706,7 +714,17 @@ def distill_assembly_policy(
 
     rng = np.random.default_rng(int(seed))
     trainer: Any
-    if use_torch and arch == "decoupled":
+    if arch == "decoupled_gru":
+        if not use_torch:
+            raise RuntimeError("arch='decoupled_gru' requires PyTorch")
+        trainer = ra.DecoupledGRUSequenceTrainer(
+            ASSEMBLY_OBS_DIM,
+            bal_dim=int(gru_dim),
+            man_dim=int(gru_dim),
+            seed=seed,
+            device=device,
+        )
+    elif use_torch and arch == "decoupled":
         trainer = _DecoupledTorchTrainer(
             ASSEMBLY_OBS_DIM,
             bal_hidden=bal_hidden,
@@ -739,18 +757,34 @@ def distill_assembly_policy(
 
         jobs: list[dict[str, Any]] = []
         for ep in range(int(episodes_per_round)):
+            ep_push_force: tuple[float, float, float] = (0.0, 0.0, 0.0)
+            ep_push_start = 0.0
+            ep_push_dur = 0.0
+            ep_dart_sig = dart_sig if ep > 0 else 0.0
+            ep_dart_push = dart_push if ep > 0 else 0.0
             if task == "sapling_planting":
                 dx = 0.0 if ep == 0 else float(rng.uniform(-0.0024, 0.0024))
                 dy = 0.0 if ep == 0 else float(rng.uniform(-0.0024, 0.0024))
                 ms = 1.0 if ep == 0 else float(rng.uniform(0.95, 1.18))
             else:
-                dx = 0.0 if ep in (0, 1) else float(rng.uniform(-0.004, 0.004))
-                dy = 0.0 if ep in (0, 1) else float(rng.uniform(-0.003, 0.003))
                 if ep == 0:
-                    ms = 1.0
+                    dx, dy, ms = 0.0, 0.0, 1.0
+                    ep_dart_sig = 0.0
+                    ep_dart_push = 0.0
                 elif ep == 1:
-                    ms = 1.50
+                    dx, dy, ms = 0.0, 0.0, 1.50
+                    if rd % 2 == 0:
+                        ep_dart_sig = 0.0
+                        ep_dart_push = 0.0
+                elif ep == 2:
+                    dx, dy, ms = 0.004, -0.003, 1.0
+                    ep_push_force = (30.0, 0.0, 0.0)
+                    ep_push_start = 5.10
+                    ep_push_dur = 0.15
+                    ep_dart_push = 0.0
                 else:
+                    dx = float(rng.uniform(-0.005, 0.005))
+                    dy = float(rng.uniform(-0.004, 0.004))
                     ms = float(rng.uniform(0.95, 1.55))
             jobs.append(
                 {
@@ -763,8 +797,11 @@ def distill_assembly_policy(
                     "dx_m": dx,
                     "dy_m": dy,
                     "mass_scale": ms,
-                    "dart_sigma": dart_sig if ep > 0 else 0.0,
-                    "dart_push_n": dart_push if ep > 0 else 0.0,
+                    "push_force_n": ep_push_force,
+                    "push_start_s": ep_push_start,
+                    "push_duration_s": ep_push_dur,
+                    "dart_sigma": ep_dart_sig,
+                    "dart_push_n": ep_dart_push,
                     "max_steps": int(max_steps),
                 }
             )
@@ -792,53 +829,90 @@ def distill_assembly_policy(
         )
 
         lr_now = float(lr) * (0.90 ** rd)
-        if isinstance(trainer, _DecoupledTorchTrainer):
-            lb, lm = trainer.train_epochs(
-                x_norm, y_all, f0_w, epochs=epochs, batch_size=batch_size, lr=lr_now, rng=rng
-            )
-            layers = trainer.to_policy_layers()
-            loss_info = {"loss_bal": round(lb, 6), "loss_man": round(lm, 6)}
-        else:
-            loss_v = trainer.train_epochs(
-                x_norm,
-                y_all,
+        if isinstance(trainer, ra.DecoupledGRUSequenceTrainer):
+            ep_obs_n = [
+                np.clip((o_ep - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(
+                    np.float32, copy=False
+                )
+                for o_ep in all_obs
+            ]
+            lb, lm = trainer.train_episodes(
+                ep_obs_n,
+                all_act,
                 f0_w,
-                epochs=max(2, int(epochs)),
-                batch_size=min(int(batch_size), max(16, x_norm.shape[0])),
+                epochs=epochs,
+                ep_batch_size=max(4, min(32, len(ep_obs_n))),
+                chunk_len=int(chunk_len),
                 lr=lr_now,
-                weight_decay=1e-5,
                 rng=rng,
             )
-            layers = []
-            for li, (w_m, b_v) in enumerate(zip(trainer.weights, trainer.biases, strict=True)):
-                is_last = li == len(trainer.weights) - 1
-                layers.append(
-                    {
-                        "name": "action_out" if is_last else f"policy_hidden_{li}",
-                        "in_dim": int(w_m.shape[1]),
-                        "out_dim": int(w_m.shape[0]),
-                        "activation": "linear" if is_last else "tanh",
-                        "weight_f32_b64": encode_f32_b64(w_m.astype("<f4").reshape(-1).tolist()),
-                        "bias_f32_b64": encode_f32_b64(b_v.astype("<f4").reshape(-1).tolist()),
-                    }
+            loss_info = {"loss_bal": round(lb, 6), "loss_man": round(lm, 6)}
+            cur_policy = ra.build_recurrent_policy_dict(
+                task=task,
+                task_family="assembly",
+                obs_dim=ASSEMBLY_OBS_DIM,
+                branches=trainer.export_branches(),
+                obs_mean=obs_mean,
+                obs_std=obs_std,
+                policy_quality="distilled_qp_decoupled_gru",
+                training_metadata={
+                    "arch": arch,
+                    "round": rd,
+                    "total_samples": int(x_all.shape[0]),
+                    "num_episodes": len(all_obs),
+                    "gru_dim": int(gru_dim),
+                    "chunk_len": int(chunk_len),
+                    **loss_info,
+                },
+            )
+        else:
+            if isinstance(trainer, _DecoupledTorchTrainer):
+                lb, lm = trainer.train_epochs(
+                    x_norm, y_all, f0_w, epochs=epochs, batch_size=batch_size, lr=lr_now, rng=rng
                 )
-            loss_info = {"loss": round(float(loss_v), 6)}
+                layers = trainer.to_policy_layers()
+                loss_info = {"loss_bal": round(lb, 6), "loss_man": round(lm, 6)}
+            else:
+                loss_v = trainer.train_epochs(
+                    x_norm,
+                    y_all,
+                    f0_w,
+                    epochs=max(2, int(epochs)),
+                    batch_size=min(int(batch_size), max(16, x_norm.shape[0])),
+                    lr=lr_now,
+                    weight_decay=1e-5,
+                    rng=rng,
+                )
+                layers = []
+                for li, (w_m, b_v) in enumerate(zip(trainer.weights, trainer.biases, strict=True)):
+                    is_last = li == len(trainer.weights) - 1
+                    layers.append(
+                        {
+                            "name": "action_out" if is_last else f"policy_hidden_{li}",
+                            "in_dim": int(w_m.shape[1]),
+                            "out_dim": int(w_m.shape[0]),
+                            "activation": "linear" if is_last else "tanh",
+                            "weight_f32_b64": encode_f32_b64(w_m.astype("<f4").reshape(-1).tolist()),
+                            "bias_f32_b64": encode_f32_b64(b_v.astype("<f4").reshape(-1).tolist()),
+                        }
+                    )
+                loss_info = {"loss": round(float(loss_v), 6)}
 
-        cur_policy = build_assembly_policy_dict(
-            task=task,
-            layers=layers,
-            obs_mean=obs_mean,
-            obs_std=obs_std,
-            policy_quality=f"distilled_qp_{arch}",
-            training_metadata={
-                "arch": arch,
-                "round": rd,
-                "total_samples": int(x_all.shape[0]),
-                "bal_hidden": list(bal_hidden),
-                "man_hidden": list(man_hidden),
-                **loss_info,
-            },
-        )
+            cur_policy = build_assembly_policy_dict(
+                task=task,
+                layers=layers,
+                obs_mean=obs_mean,
+                obs_std=obs_std,
+                policy_quality=f"distilled_qp_{arch}",
+                training_metadata={
+                    "arch": arch,
+                    "round": rd,
+                    "total_samples": int(x_all.shape[0]),
+                    "bal_hidden": list(bal_hidden),
+                    "man_hidden": list(man_hidden),
+                    **loss_info,
+                },
+            )
         ev = evaluate_assembly_policy(cur_policy, task=task)
         upright_cnt = sum(1 for r in ev["trials"].values() if float(r["min_pelvis_z_m"]) >= 0.78)
         score = float(ev["passed_count"]) * 100.0 + float(upright_cnt) * 10.0 - float(
@@ -862,7 +936,11 @@ def distill_assembly_policy(
         history.append(rec)
         print(json.dumps(rec), flush=True)
         if ev["passed"] and rd >= 2:
-            par_chk = verify_assembly_policy_parity(cur_policy)
+            par_chk = (
+                ra.verify_recurrent_policy_parity(cur_policy)
+                if ra.is_recurrent_policy(cur_policy)
+                else verify_assembly_policy_parity(cur_policy)
+            )
             if par_chk["passed"]:
                 best_policy = cur_policy
                 best_eval = ev
@@ -871,7 +949,11 @@ def distill_assembly_policy(
                 break
 
     assert best_policy is not None and best_eval is not None
-    parity = verify_assembly_policy_parity(best_policy)
+    parity = (
+        ra.verify_recurrent_policy_parity(best_policy)
+        if ra.is_recurrent_policy(best_policy)
+        else verify_assembly_policy_parity(best_policy)
+    )
     if out_path is not None:
         write_json_ascii(out_path, best_policy)
     if parity_out_path is not None:
@@ -895,11 +977,13 @@ def main(argv: list[str] | None = None) -> int:
         description="Distill Milestone 23 assembly/planting policies with decoupled actor."
     )
     parser.add_argument("--task", choices=SUPPORTED_ASSEMBLY_TASKS, required=True)
-    parser.add_argument("--arch", choices=("decoupled", "mlp"), default="decoupled")
+    parser.add_argument("--arch", choices=("decoupled", "decoupled_gru", "mlp"), default="decoupled")
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--episodes-per-round", type=int, default=8)
     parser.add_argument("--bal-hidden", type=str, default="160,160")
     parser.add_argument("--man-hidden", type=str, default="160,160")
+    parser.add_argument("--gru-dim", type=int, default=128)
+    parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1.5e-3)
@@ -920,6 +1004,8 @@ def main(argv: list[str] | None = None) -> int:
         episodes_per_round=args.episodes_per_round,
         bal_hidden=(bh[0], bh[1]),
         man_hidden=(mh[0], mh[1]),
+        gru_dim=args.gru_dim,
+        chunk_len=args.chunk_len,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,

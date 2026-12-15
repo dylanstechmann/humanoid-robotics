@@ -49,6 +49,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rl import decoupled_actor as da  # noqa: E402
+from rl import recurrent_actor as ra  # noqa: E402
 from rl.export_policy import (  # noqa: E402
     ACTION_DIM,
     CONTACT_THRESHOLD_N,
@@ -57,10 +58,8 @@ from rl.export_policy import (  # noqa: E402
     OBS_DIM,
     build_parity_fixture,
     build_policy_dict,
-    compile_policy_numpy,
     compute_file_sha256,
     encode_f32_b64,
-    infer_compiled_policy_numpy,
     infer_policy_numpy,
     infer_policy_stdlib,
     write_json_ascii,
@@ -213,8 +212,9 @@ def _collect_single_episode(job: dict[str, Any]) -> dict[str, Any]:
     physics_xml = Path(job["physics_xml"])
     policy_dict = job["policy_dict"]
     compiled_policy = (
-        compile_policy_numpy(policy_dict) if policy_dict is not None else None
+        ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
     )
+    ra.reset_any_policy_numpy(compiled_policy)
 
     rng = np.random.default_rng(ep_seed)
     rig_manifest = load_rig_manifest(DEFAULT_RIG_MANIFEST_PATH)
@@ -328,7 +328,7 @@ def _collect_single_episode(job: dict[str, Any]) -> dict[str, Any]:
             act_list.append(u_t)
 
         if compiled_policy is not None and beta < 1.0:
-            u_student = infer_compiled_policy_numpy(compiled_policy, obs)
+            u_student = ra.step_any_policy_numpy(compiled_policy, obs)
             u_exec = np.clip(beta * u_t + (1.0 - beta) * u_student, 0.0, 1.0)
         else:
             u_exec = u_t
@@ -385,7 +385,7 @@ def _evaluate_student_closed_loop(
     coverings: tuple[str, ...] = ("none",),
 ) -> dict[str, Any]:
     """Closed-loop float64 MuJoCo CPU evaluation of distilled neural policy."""
-    compiled = compile_policy_numpy(policy_dict)
+    compiled = ra.compile_any_policy_numpy(policy_dict)
     rig_manifest = load_rig_manifest(DEFAULT_RIG_MANIFEST_PATH)
     standing_qpos = np.asarray(build_standing_qpos(rig_manifest), dtype=np.float64)
     driven_adrs = {
@@ -426,6 +426,7 @@ def _evaluate_student_closed_loop(
         _init_episode_state(
             model, data, rig_manifest, standing_qpos, indep_adrs, rng, 0.005
         )
+        ra.reset_any_policy_numpy(compiled)
         pel_y0 = float(data.body(pelvis_id).xpos[1])
         ep_len = 0
         ep_max_tilt = 0.0
@@ -439,7 +440,7 @@ def _evaluate_student_closed_loop(
                 else ((step_idx * dt_ctrl) / gait_period_s) % 1.0
             )
             obs = extract_anthro_obs(model, data, phase=phase)
-            u = infer_compiled_policy_numpy(compiled, obs)
+            u = ra.step_any_policy_numpy(compiled, obs)
             data.ctrl[:ACTION_DIM] = u
             aborted = False
             for _ in range(frame_skip):
@@ -830,6 +831,8 @@ def run_dagger_distillation(
     eval_steps: int = 200,
     net_arch: list[int] | None = None,
     arch: str = "mlp",
+    gru_dim: int = 128,
+    chunk_len: int = 128,
     epochs_per_round: int = 25,
     batch_size: int = 256,
     learning_rate: float = 1e-3,
@@ -888,8 +891,20 @@ def run_dagger_distillation(
     physics_sha256 = compute_file_sha256(physics_xml_path)
 
     rng = np.random.default_rng(seed)
-    if backend == "torch" and arch == "decoupled":
-        trainer: Any = _DecoupledTorchAdamMLP(
+    if arch == "decoupled_gru":
+        if backend != "torch":
+            raise ValueError("arch='decoupled_gru' requires --backend torch")
+        trainer: Any = ra.DecoupledGRUSequenceTrainer(
+            OBS_DIM,
+            bal_dim=int(gru_dim),
+            man_dim=int(gru_dim),
+            seed=seed,
+            device=device,
+            weight_decay=weight_decay,
+        )
+        resolved_device = str(trainer.device)
+    elif backend == "torch" and arch == "decoupled":
+        trainer = _DecoupledTorchAdamMLP(
             OBS_DIM,
             hidden_dims,
             ACTION_DIM,
@@ -918,6 +933,8 @@ def run_dagger_distillation(
 
     obs_buf: np.ndarray | None = None
     act_buf: np.ndarray | None = None
+    ep_obs_buf: list[np.ndarray] = []
+    ep_act_buf: list[np.ndarray] = []
     obs_mean: np.ndarray | None = None
     obs_std: np.ndarray | None = None
     cur_policy: dict[str, Any] | None = None
@@ -980,17 +997,23 @@ def run_dagger_distillation(
         new_act = [r["act"] for r in ep_results if r["act"].shape[0] > 0]
         if not new_obs:
             raise RuntimeError(f"DAgger round {r_idx} collected zero in-envelope samples")
+        ep_obs_buf.extend(new_obs)
+        ep_act_buf.extend(new_act)
+        if len(ep_obs_buf) > 200:
+            ep_obs_buf = ep_obs_buf[-200:]
+            ep_act_buf = ep_act_buf[-200:]
         r_obs = np.concatenate(new_obs, axis=0)
         r_act = np.concatenate(new_act, axis=0)
         total_teacher_steps += int(r_obs.shape[0])
 
+        std_floor = 1e-2 if arch == "decoupled_gru" else 1e-3
         if obs_buf is None or act_buf is None:
             obs_buf = r_obs
             act_buf = r_act
             obs_mean = np.mean(obs_buf, axis=0, dtype=np.float64).astype(np.float32)
             obs_std = np.maximum(
                 np.sqrt(np.var(obs_buf, axis=0, dtype=np.float64) + 1e-8),
-                1e-3,
+                std_floor,
             ).astype(np.float32)
         else:
             obs_buf = np.concatenate((obs_buf, r_obs), axis=0)
@@ -1007,30 +1030,72 @@ def run_dagger_distillation(
         ).astype(np.float32)
 
         t_tr0 = time.perf_counter()
-        lr_now = float(learning_rate) * (0.85**r_idx)
-        train_loss = trainer.train_epochs(
-            x_norm,
-            act_buf,
-            f0_weights,
-            epochs=int(epochs_per_round),
-            batch_size=int(batch_size),
-            lr=lr_now,
-            weight_decay=float(weight_decay),
-            rng=rng,
-        )
-        train_s = time.perf_counter() - t_tr0
+        lr_now = float(learning_rate) * (0.90**r_idx if arch == "decoupled_gru" else 0.85**r_idx)
+        if isinstance(trainer, ra.DecoupledGRUSequenceTrainer):
+            ep_x_norm = [
+                np.clip(
+                    (o_ep - obs_mean[None, :]) / obs_std[None, :],
+                    -float(OBS_CLIP_DEFAULT),
+                    float(OBS_CLIP_DEFAULT),
+                ).astype(np.float32)
+                for o_ep in ep_obs_buf
+            ]
+            lb, lm = trainer.train_episodes(
+                ep_x_norm,
+                ep_act_buf,
+                f0_weights,
+                epochs=int(epochs_per_round),
+                ep_batch_size=max(4, min(32, len(ep_x_norm))),
+                chunk_len=int(chunk_len),
+                lr=lr_now,
+                rng=rng,
+            )
+            train_loss = 0.5 * (lb + lm)
+            train_s = time.perf_counter() - t_tr0
+            cur_policy = ra.build_recurrent_policy_dict(
+                task=export_task,
+                task_family="locomotion",
+                obs_dim=OBS_DIM,
+                branches=trainer.export_branches(),
+                obs_mean=obs_mean.tolist(),
+                obs_std=obs_std.tolist(),
+                obs_clip=OBS_CLIP_DEFAULT,
+                policy_quality=resolved_quality,
+                physics_xml_path=physics_xml_path,
+                training_metadata={
+                    "arch": arch,
+                    "round": int(r_idx),
+                    "gru_dim": int(gru_dim),
+                    "chunk_len": int(chunk_len),
+                    "total_teacher_samples": int(total_teacher_steps),
+                    "loss_bal": round(lb, 6),
+                    "loss_man": round(lm, 6),
+                },
+            )
+        else:
+            train_loss = trainer.train_epochs(
+                x_norm,
+                act_buf,
+                f0_weights,
+                epochs=int(epochs_per_round),
+                batch_size=int(batch_size),
+                lr=lr_now,
+                weight_decay=float(weight_decay),
+                rng=rng,
+            )
+            train_s = time.perf_counter() - t_tr0
 
-        cur_policy = build_policy_dict(
-            layers=trainer.to_policy_layers(),
-            obs_mean=obs_mean.tolist(),
-            obs_std=obs_std.tolist(),
-            task=export_task,
-            quality=resolved_quality,
-            training_steps=total_teacher_steps,
-            seed=seed,
-            physics_xml_sha256=physics_sha256,
-            obs_clip=OBS_CLIP_DEFAULT,
-        )
+            cur_policy = build_policy_dict(
+                layers=trainer.to_policy_layers(),
+                obs_mean=obs_mean.tolist(),
+                obs_std=obs_std.tolist(),
+                task=export_task,
+                quality=resolved_quality,
+                training_steps=total_teacher_steps,
+                seed=seed,
+                physics_xml_sha256=physics_sha256,
+                obs_clip=OBS_CLIP_DEFAULT,
+            )
 
         eval_rep = _evaluate_student_closed_loop(
             cur_policy,
@@ -1052,6 +1117,9 @@ def run_dagger_distillation(
         if score >= best_score:
             best_score = score
             best_policy = cur_policy
+            if out_policy_path is not None:
+                out_policy_path.parent.mkdir(parents=True, exist_ok=True)
+                write_json_ascii(out_policy_path, best_policy)
 
         round_logs.append(
             {
@@ -1080,22 +1148,31 @@ def run_dagger_distillation(
     if out_policy_path is not None:
         write_json_ascii(out_policy_path, best_policy)
         if out_parity_fixture_path is not None:
-            fixture = build_parity_fixture(
-                best_policy,
-                policy_file=out_policy_path.name,
-                seed=seed,
-            )
-            for case in fixture["cases"]:
-                s_out = np.asarray(
-                    infer_policy_stdlib(best_policy, case["obs"]), dtype=np.float64
+            if ra.is_recurrent_policy(best_policy):
+                fixture = ra.verify_recurrent_policy_parity(best_policy, seq_steps=16, seed=seed)
+                max_parity_err = float(fixture["max_abs_diff_stdlib_vs_numpy"])
+                if not fixture["passed"]:
+                    raise RuntimeError(
+                        f"Recurrent policy stdlib vs numpy error too large: {max_parity_err:.3e}"
+                    )
+                write_json_ascii(out_parity_fixture_path, fixture)
+            else:
+                fixture = build_parity_fixture(
+                    best_policy,
+                    policy_file=out_policy_path.name,
+                    seed=seed,
                 )
-                n_out = infer_policy_numpy(best_policy, case["obs"]).astype(np.float64)
-                max_parity_err = max(max_parity_err, float(np.max(np.abs(s_out - n_out))))
-            if max_parity_err > 1e-5:
-                raise RuntimeError(
-                    f"Distilled policy stdlib vs numpy error too large: {max_parity_err:.3e}"
-                )
-            write_json_ascii(out_parity_fixture_path, fixture)
+                for case in fixture["cases"]:
+                    s_out = np.asarray(
+                        infer_policy_stdlib(best_policy, case["obs"]), dtype=np.float64
+                    )
+                    n_out = infer_policy_numpy(best_policy, case["obs"]).astype(np.float64)
+                    max_parity_err = max(max_parity_err, float(np.max(np.abs(s_out - n_out))))
+                if max_parity_err > 1e-5:
+                    raise RuntimeError(
+                        f"Distilled policy stdlib vs numpy error too large: {max_parity_err:.3e}"
+                    )
+                write_json_ascii(out_parity_fixture_path, fixture)
 
     report = {
         "schema": "humanoid-robotics/anthro-dagger-distill/1",
@@ -1140,7 +1217,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--eval-episodes", type=int, default=2)
     parser.add_argument("--eval-steps", type=int, default=200)
     parser.add_argument("--net-arch", type=_parse_net_arch, default=[128, 128])
-    parser.add_argument("--arch", choices=("mlp", "decoupled"), default="mlp")
+    parser.add_argument("--arch", choices=("mlp", "decoupled", "decoupled_gru"), default="mlp")
+    parser.add_argument("--gru-dim", type=int, default=128)
+    parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--epochs-per-round", type=int, default=25)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
@@ -1184,6 +1263,8 @@ def main(argv: list[str] | None = None) -> int:
         eval_steps=args.eval_steps,
         net_arch=args.net_arch,
         arch=args.arch,
+        gru_dim=args.gru_dim,
+        chunk_len=args.chunk_len,
         epochs_per_round=args.epochs_per_round,
         batch_size=args.batch_size,
         learning_rate=args.learning_rate,

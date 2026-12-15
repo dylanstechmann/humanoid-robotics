@@ -1,0 +1,58 @@
+# Anthro-01 Compact Showcase Motion Clips (`motion-clips.json`)
+
+> **Scope & Safety Notice:** This repository is a personal hobby and learning
+> project developed with AI assistance. All clips in this directory are strictly
+> **simulation-only** (`simulation_only: true`,
+> `physical_operation_authorized: false`, `manufacturing_release: false`,
+> `protective_functions_qualified: false`) with all physical hardware build
+> gates (`BG-001..015`) remaining `UNRESOLVED`. Zero wood, zero tree cutting,
+> zero lumber (`wood_used: false`), and biological skin remains deferred
+> (`bioprinted_skin_used: false`).
+
+## Overview
+
+[`motion-clips.json`](motion-clips.json) packages nine verified floating-base
+(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-24 rollouts (`3` promoted
+zero-QP neural policies + `6` deterministic QP reference scenes) into a single
+pure-ASCII JSON bundle strictly under the **`<= 250 KiB` (`256,000` bytes)**
+budget for offline playback and future `living-settlement-sim` Integration
+Pulse previews:
+
+| Clip ID | Milestone | Controller | Venue Tag | Props Tracked (7D Pose) |
+| :--- | :--- | :--- | :--- | :--- |
+| `soccer_goalie_save` | M21 | Promoted Neural MLP (`trained_soccer_goalie_colab.json`) | `recreation_pitch` | `soccer_ball` |
+| `tennis_rally_return` | M21 | QP Reference | `recreation_court` | `safety_tennis_racket`, `tennis_ball` |
+| `fruit_juicing_press` | M22 | QP Reference | `habitat_kitchen` | `citrus_fruit`, `juicer_lever`, `juicer_plunger_body` |
+| `pancake_cooking_flip` | M22 | QP Reference | `habitat_kitchen` | `pancake_disc`, `batter_ladle`, `kitchen_spatula` |
+| `laundry_handling_fold` | M22 | QP Reference (`6x6 <flexcomp>` cloth) | `habitat_utility` | `board_left_wing`, `board_front_right_wing`, 4 corners of `6x6` `<flexcomp>` cloth |
+| `laundry_handling_gru` | M24 | Promoted Recurrent GRU (`trained_laundry_handling_gru_colab.json`) | `habitat_utility` | `board_left_wing`, `board_front_right_wing`, `garment_center` |
+| `modular_plastic_assembly` | M23 | QP Reference (Pin + Panel) | `habitat_fab_bay` | `polymer_wall_panel`, `metal_alignment_pin` |
+| `modular_plastic_assembly_gru` | M24 | Promoted Recurrent GRU (`trained_modular_plastic_assembly_gru_colab.json`) | `habitat_fab_bay` | `polymer_wall_panel` |
+| `sapling_planting_tamp` | M23 | QP Reference | `habitat_greenhouse` | `potted_sapling` |
+
+## Encoding & Reconstruction Accuracy
+
+- Schema: `humanoid-robotics/anthro-showcase-clips/1`
+- Humanoid pose stream: `qpos_i16_b64` packs `num_frames x 129` canonical
+  Anthro-01 `qpos` values as little-endian signed `int16` scaled by
+  `qpos_scale`, preserving **`<= 2e-4` rad/m** max quantization error (measured
+  `<= 3.5e-5` rad/m across all 7 clips).
+- Prop pose stream: `prop_pos_i16_b64` (`[x, y, z]`) and `prop_quat_i16_b64`
+  (`[qw, qx, qy, qz]` unit quaternions scaled by `1 / 32760`) decode with zero
+  third-party dependencies via `tools.anthro.export_showcase_clips.decode_clip_frames_stdlib`.
+
+## Regeneration & Pure-Stdlib Validation
+
+```bash
+# Pure-stdlib validation (zero MuJoCo/NumPy dependencies)
+python3 tools/anthro/export_showcase_clips.py validate
+
+# Deterministic MuJoCo 4.1.0 re-export (auto-uses promoted neural policies when present)
+uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy --with scipy \
+  python3 tools/anthro/export_showcase_clips.py export
+```
+
+## Credits & Provenance
+
+Anthro-01 musculoskeletal geometry builds on `MyoHub/myo_sim` (`0.2.5`,
+Apache-2.0) simulated on MuJoCo `4.1.0` (Apache-2.0).
