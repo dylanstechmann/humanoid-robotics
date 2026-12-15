@@ -170,18 +170,13 @@ class AnthroM20StdlibTests(unittest.TestCase):
         self.assertGreaterEqual(len(policy_files), 1)
         self.assertIn("smoke_untrained.json", [p.name for p in policy_files])
 
+        from rl import recurrent_actor as ra
+
         for p_file in policy_files:
             raw = p_file.read_text(encoding="utf-8")
             self.assertTrue(raw.isascii(), f"Policy {p_file.name} must be pure ASCII")
             self.assertIsNone(FORBIDDEN_PATH_RE.search(raw))
             pol = json.loads(raw)
-            validate_policy_dict(pol)
-            self.assertEqual(pol["schema"], POLICY_SCHEMA)
-            self.assertEqual(pol["obs_dim"], OBS_DIM)
-            self.assertEqual(pol["action_dim"], ACTION_DIM)
-            self.assertEqual(pol["physics_xml_sha256"], xml_sha)
-            self.assertIn("simulation", pol["disclaimer"].lower())
-
             fixture_path = POLICIES_DIR / f"{p_file.stem}_parity_fixture.json"
             self.assertTrue(
                 fixture_path.is_file(),
@@ -190,18 +185,38 @@ class AnthroM20StdlibTests(unittest.TestCase):
             fix_raw = fixture_path.read_text(encoding="utf-8")
             self.assertTrue(fix_raw.isascii())
             fix = json.loads(fix_raw)
-            self.assertEqual(fix["schema"], PARITY_FIXTURE_SCHEMA)
-            self.assertEqual(fix["policy_file"], p_file.name)
-            self.assertEqual(fix["physics_xml_sha256"], xml_sha)
-            self.assertEqual(len(fix["cases"]), 3)
-            max_err = 0.0
-            for case in fix["cases"]:
-                out = infer_policy_stdlib(pol, case["obs"])
-                self.assertEqual(len(out), ACTION_DIM)
-                for a, b in zip(out, case["expected_action"], strict=True):
-                    self.assertTrue(math.isfinite(a) and 0.0 <= a <= 1.0)
-                    max_err = max(max_err, abs(a - float(b)))
-            self.assertLess(max_err, 1e-5, f"Parity drift on {p_file.name}: {max_err:.3e}")
+            if ra.is_recurrent_policy(pol):
+                ra.validate_recurrent_policy_dict(pol)
+                self.assertEqual(pol["schema"], ra.RECURRENT_POLICY_SCHEMA)
+                self.assertEqual(pol["obs_dim"], OBS_DIM)
+                self.assertEqual(pol["action_dim"], ACTION_DIM)
+                self.assertEqual(pol["physics_xml_sha256"], xml_sha)
+                self.assertIn("simulation", pol["disclaimer"].lower())
+                self.assertEqual(fix["schema"], ra.RECURRENT_PARITY_FIXTURE_SCHEMA)
+                self.assertTrue(fix["passed"])
+                max_err = ra.verify_recurrent_parity_fixture_stdlib(pol, fix)
+                self.assertLess(
+                    max_err, 1e-5, f"Recurrent parity drift on {p_file.name}: {max_err:.3e}"
+                )
+            else:
+                validate_policy_dict(pol)
+                self.assertEqual(pol["schema"], POLICY_SCHEMA)
+                self.assertEqual(pol["obs_dim"], OBS_DIM)
+                self.assertEqual(pol["action_dim"], ACTION_DIM)
+                self.assertEqual(pol["physics_xml_sha256"], xml_sha)
+                self.assertIn("simulation", pol["disclaimer"].lower())
+                self.assertEqual(fix["schema"], PARITY_FIXTURE_SCHEMA)
+                self.assertEqual(fix["policy_file"], p_file.name)
+                self.assertEqual(fix["physics_xml_sha256"], xml_sha)
+                self.assertEqual(len(fix["cases"]), 3)
+                max_err = 0.0
+                for case in fix["cases"]:
+                    out = infer_policy_stdlib(pol, case["obs"])
+                    self.assertEqual(len(out), ACTION_DIM)
+                    for a, b in zip(out, case["expected_action"], strict=True):
+                        self.assertTrue(math.isfinite(a) and 0.0 <= a <= 1.0)
+                        max_err = max(max_err, abs(a - float(b)))
+                self.assertLess(max_err, 1e-5, f"Parity drift on {p_file.name}: {max_err:.3e}")
 
     def test_roadmap_removes_wood_and_defers_bioprinted_skin(self) -> None:
         doc = (REPO_ROOT / "docs" / "rl-task-suite-roadmap.md").read_text(

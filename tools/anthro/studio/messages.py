@@ -63,6 +63,7 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_bimanual_tote_qp",
     "physics_unwelded_chained_workflow_qp",
     "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_bipedal_step_neural",
     "physics_unwelded_yaw_turn_qp",
     "physics_unwelded_loco_manip_qp",
     "physics_unwelded_lunar_step_qp",
@@ -71,7 +72,9 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_fruit_juicing_qp",
     "physics_unwelded_pancake_cooking_qp",
     "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_laundry_handling_neural",
     "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_modular_assembly_neural",
     "physics_unwelded_sapling_planting_qp",
 )
 
@@ -88,6 +91,7 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_bimanual_tote",
     "unwelded_chained_workflow",
     "unwelded_bipedal_step",
+    "unwelded_bipedal_step_neural",
     "unwelded_yaw_turn",
     "unwelded_walk_and_pick",
     "unwelded_lunar_step",
@@ -96,7 +100,9 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_fruit_juicing",
     "unwelded_pancake_cooking",
     "unwelded_laundry_handling",
+    "unwelded_laundry_handling_neural",
     "unwelded_modular_assembly",
+    "unwelded_modular_assembly_neural",
     "unwelded_sapling_planting",
 )
 
@@ -234,6 +240,22 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
+    "unwelded_bipedal_step_neural": {
+        "label": "Unwelded Bipedal Step 7.2s (Neural GRU)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "gravity_g": 1.0,
+        "physical_covering": "none",
+        "play_mode": "physics_unwelded_bipedal_step_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/trained_bipedal_step_gru_colab.json"
+        ),
+    },
     "unwelded_yaw_turn": {
         "label": "Unwelded Yaw Turn (-25 deg)",
         "include_workbench": False,
@@ -343,6 +365,23 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "clip": "stand_neutral",
         "hand_posture": "open",
     },
+    "unwelded_laundry_handling_neural": {
+        "label": "Unwelded Laundry Handling (Neural GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "laundry_handling",
+        "play_mode": "physics_unwelded_laundry_handling_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json"
+        ),
+    },
     "unwelded_modular_assembly": {
         "label": "Unwelded Modular Assembly",
         "include_workbench": True,
@@ -353,9 +392,28 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "physical_covering": "elastomer_rubber",
         "gravity_g": 1.0,
         "assembly_scene": "modular_plastic_assembly",
+        "assembly_include_pin_stage": True,
         "play_mode": "physics_unwelded_modular_assembly_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
+    },
+    "unwelded_modular_assembly_neural": {
+        "label": "Unwelded Modular Assembly (Neural GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "assembly_scene": "modular_plastic_assembly",
+        "assembly_include_pin_stage": False,
+        "play_mode": "physics_unwelded_modular_assembly_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json"
+        ),
     },
     "unwelded_sapling_planting": {
         "label": "Unwelded Sapling Planting",
@@ -635,6 +693,7 @@ class PlaybackStateSnapshot(messages.Snapshot):
     assembly_tether_tension_n: float = 0.0
     assembly_non_rubber_contacts: int = 0
     assembly_status: str = ""
+    controller_kind: str = "qp"
 
 
 @dataclasses.dataclass(frozen=True)

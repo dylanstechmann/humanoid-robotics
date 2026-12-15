@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import json
+import math
 import multiprocessing
 from pathlib import Path
 import sys
@@ -38,6 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from rl import recurrent_actor as ra  # noqa: E402
 from rl.distill_qp_policy import (  # noqa: E402
     _NumpyAdamMLP,
     _TorchAdamMLP,
@@ -46,8 +48,6 @@ from rl.distill_qp_policy import (  # noqa: E402
 from rl.export_policy import (  # noqa: E402
     ACTION_DIM,
     OBS_CLIP_DEFAULT,
-    compile_policy_numpy,
-    infer_compiled_policy_numpy,
     write_json_ascii,
 )
 from rl.sports_env import (  # noqa: E402
@@ -73,7 +73,8 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
     beta = float(job["beta"])
     horizon_steps = int(job["horizon_steps"])
     policy_dict = job["policy_dict"]
-    compiled = compile_policy_numpy(policy_dict) if policy_dict is not None else None
+    compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
+    ra.reset_any_policy_numpy(compiled)
     rng = np.random.default_rng(seed)
 
     if task == "soccer_goalie":
@@ -159,6 +160,18 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
     ball_qadr = int(model.jnt_qposadr[ball_jid])
     ball_vadr = int(model.jnt_dofadr[ball_jid])
     pelvis_id = int(model.body("pelvis").id)
+    torso_id = int(model.body("torso").id)
+    dart_sigma = float(job.get("dart_action_sigma", 0.0) or 0.0)
+    dart_push_n = float(job.get("dart_push_n", 0.0) or 0.0)
+    dart_pushes: list[tuple[int, int, np.ndarray]] = []
+    if dart_push_n > 1e-6 and horizon_steps > 80:
+        for _ in range(2):
+            s0 = int(rng.integers(20, max(21, horizon_steps - 40)))
+            ang = float(rng.uniform(0.0, 2.0 * math.pi))
+            mag = float(rng.uniform(0.55 * dart_push_n, dart_push_n))
+            dart_pushes.append(
+                (s0, s0 + 12, np.array([mag * math.cos(ang), mag * math.sin(ang), 0.0], dtype=np.float64))
+            )
 
     launch_step = int(round(launch_time_s / (float(model.opt.timestep) * frame_skip)))
     obs_list: list[np.ndarray] = []
@@ -193,19 +206,42 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
         obs_list.append(obs)
         act_list.append(u_teacher)
 
-        if compiled is not None and (beta <= 0.0 or float(rng.random()) >= beta):
-            u_exec = infer_compiled_policy_numpy(compiled, obs)
+        if compiled is not None:
+            u_stu = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float32)
+            if beta < 1.0:
+                u_exec = np.clip(
+                    float(beta) * u_teacher + (1.0 - float(beta)) * u_stu, 0.0, 1.0
+                ).astype(np.float32)
+            else:
+                u_exec = u_teacher
         else:
             u_exec = u_teacher
+        if dart_sigma > 0.0:
+            u_exec = np.clip(
+                u_exec + rng.normal(0.0, dart_sigma, size=ACTION_DIM).astype(np.float32),
+                0.0,
+                1.0,
+            ).astype(np.float32)
+
+        active_push: np.ndarray | None = None
+        for ps0, ps1, pvec in dart_pushes:
+            if ps0 <= step_k < ps1:
+                active_push = pvec
+                break
 
         data.ctrl[:ACTION_DIM] = u_exec
         aborted = False
         for _ in range(frame_skip):
+            if active_push is not None:
+                data.xfrc_applied[torso_id, :3] = active_push
+            else:
+                data.xfrc_applied[torso_id, :3] = 0.0
             mujoco.mj_step(model, data)
             snap = monitor.sample_substep(model, data)
             if not snap["nan_free"]:
                 aborted = True
                 break
+        data.xfrc_applied[torso_id, :3] = 0.0
         if aborted:
             break
         pel_z = float(data.body(pelvis_id).xpos[2])
@@ -228,7 +264,7 @@ def evaluate_neural_soccer_goalie(
     eval_shots_limit: int | None = None,
 ) -> dict[str, Any]:
     """Evaluate a pure-JSON neural soccer goalie policy on float64 CPU MuJoCo."""
-    compiled = compile_policy_numpy(policy)
+    compiled = ra.compile_any_policy_numpy(policy)
     shots = list(sg.build_default_soccer_shots()[:5])
     if eval_shots_limit is not None:
         shots = shots[: max(1, int(eval_shots_limit))]
@@ -271,6 +307,7 @@ def evaluate_neural_soccer_goalie(
         mujoco.mj_forward(model, data)
         monitor = shr.SafetyRigMonitor(model, cfg)
         monitor.sample_substep(model, data)
+        ra.reset_any_policy_numpy(compiled)
 
         ball_bid = int(model.body(sg.BALL_BODY_NAME).id)
         ball_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, sg.BALL_GEOM_NAME))
@@ -312,7 +349,7 @@ def evaluate_neural_soccer_goalie(
                 monitor=monitor,
                 phase_code=0.5 if ball_launched else 0.0,
             )
-            data.ctrl[:ACTION_DIM] = infer_compiled_policy_numpy(compiled, obs)
+            data.ctrl[:ACTION_DIM] = ra.step_any_policy_numpy(compiled, obs)
             aborted = False
             for _ in range(frame_skip):
                 mujoco.mj_step(model, data)
@@ -383,7 +420,7 @@ def evaluate_neural_tennis_rally(
     eval_trials_limit: int | None = None,
 ) -> dict[str, Any]:
     """Evaluate a pure-JSON neural tennis rally policy on float64 CPU MuJoCo."""
-    compiled = compile_policy_numpy(policy)
+    compiled = ra.compile_any_policy_numpy(policy)
     trials = list(tr.build_default_tennis_trials()[:3])
     if eval_trials_limit is not None:
         trials = trials[: max(1, int(eval_trials_limit))]
@@ -411,6 +448,7 @@ def evaluate_neural_tennis_rally(
         mujoco.mj_forward(model, data)
         monitor = shr.SafetyRigMonitor(model, cfg)
         monitor.sample_substep(model, data)
+        ra.reset_any_policy_numpy(compiled)
 
         ball_bid = int(model.body(tr.TENNIS_BALL_BODY_NAME).id)
         ball_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_BALL_GEOM_NAME))
@@ -461,7 +499,7 @@ def evaluate_neural_tennis_rally(
                 monitor=monitor,
                 phase_code=0.5 if ball_launched else 0.0,
             )
-            data.ctrl[:ACTION_DIM] = infer_compiled_policy_numpy(compiled, obs)
+            data.ctrl[:ACTION_DIM] = ra.step_any_policy_numpy(compiled, obs)
             aborted = False
             for _ in range(tr.TENNIS_FRAME_SKIP):
                 mujoco.mj_step(model, data)
@@ -497,8 +535,8 @@ def evaluate_neural_tennis_rally(
         rig_sum = monitor.summary()
         in_box = bool(
             landed_xy is not None
-            and tr.OPPONENT_BOX_X_MIN_M <= landed_xy[0] <= tr.OPPONENT_BOX_X_MAX_M
-            and tr.OPPONENT_BOX_Y_MIN_M <= landed_xy[1] <= tr.OPPONENT_BOX_Y_MAX_M
+            and tr.OPPONENT_BOX_X_MIN <= landed_xy[0] <= tr.OPPONENT_BOX_X_MAX
+            and tr.OPPONENT_BOX_Y_MIN <= landed_xy[1] <= tr.OPPONENT_BOX_Y_MAX
         )
         ok = bool(
             rig_sum["nan_free"]
@@ -543,6 +581,11 @@ def evaluate_neural_tennis_rally(
 def run_sports_dagger_distillation(
     *,
     task: str = "soccer_goalie",
+    arch: str = "mlp",
+    gru_dim: int = 192,
+    chunk_len: int = 128,
+    transition_weight: float = 0.0,
+    select_heldout: int = 0,
     rounds: int = 4,
     episodes_per_round: int = 8,
     horizon_steps: int = 320,
@@ -567,15 +610,34 @@ def run_sports_dagger_distillation(
     """Run F0-weighted beta-annealed DAgger distillation for a floating-base sports task."""
     if task not in SUPPORTED_SPORTS_TASKS:
         raise ValueError(f"Unsupported sports task {task!r}")
+    if arch not in ("mlp", "decoupled_gru"):
+        raise ValueError(f"Unsupported sports arch {arch!r}")
     hidden_dims = list(net_arch) if net_arch is not None else [256, 256]
 
     base_spec, _ = sg.build_soccer_goalie_scene_spec(lod="lod0")
     base_model = base_spec.compile()
-    f0_weights = compute_f0_loss_weights(base_model, use_f0_weighting=True)
+    if arch == "decoupled_gru":
+        f0_weights = compute_f0_loss_weights(
+            base_model, use_f0_weighting=True, min_weight=0.6, max_weight=2.5
+        )
+    else:
+        f0_weights = compute_f0_loss_weights(base_model, use_f0_weighting=True)
 
     rng = np.random.default_rng(seed)
-    if backend == "torch":
-        trainer: Any = _TorchAdamMLP(
+    if arch == "decoupled_gru":
+        if backend != "torch":
+            raise ValueError("arch='decoupled_gru' requires --backend torch")
+        trainer: Any = ra.DecoupledGRUSequenceTrainer(
+            SPORTS_OBS_DIM,
+            bal_dim=int(gru_dim),
+            man_dim=int(gru_dim),
+            seed=seed,
+            device=device,
+            weight_decay=weight_decay,
+        )
+        resolved_device = str(trainer.device)
+    elif backend == "torch":
+        trainer = _TorchAdamMLP(
             SPORTS_OBS_DIM,
             hidden_dims,
             ACTION_DIM,
@@ -593,15 +655,26 @@ def run_sports_dagger_distillation(
 
     obs_buf: np.ndarray | None = None
     act_buf: np.ndarray | None = None
+    ep_obs_buf: list[np.ndarray] = []
+    ep_act_buf: list[np.ndarray] = []
+    anchor_ep_count = 0
+    obs_mean: np.ndarray | None = None
+    obs_std: np.ndarray | None = None
     cur_policy: dict[str, Any] | None = None
     best_policy: dict[str, Any] | None = None
     best_eval: dict[str, Any] | None = None
-    best_key = (-1, -1, -1e9)
+    best_key = (-1, -1, -1, -1e9)
     round_logs: list[dict[str, Any]] = []
     t0 = time.perf_counter()
 
     for r_idx in range(int(rounds)):
         beta = 1.0 if r_idx == 0 else max(float(beta_min), float(beta_start) * (float(beta_decay) ** r_idx))
+        dart_sig = (
+            (0.011 if r_idx == 0 else max(0.003, 0.010 * (0.85**r_idx)))
+            if arch == "decoupled_gru"
+            else 0.0
+        )
+        dart_push = (16.0 if r_idx < 3 else 20.0) if arch == "decoupled_gru" else 0.0
         jobs = [
             {
                 "task": task,
@@ -609,6 +682,8 @@ def run_sports_dagger_distillation(
                 "beta": float(beta),
                 "horizon_steps": int(horizon_steps),
                 "policy_dict": cur_policy,
+                "dart_action_sigma": float(dart_sig if ep_i >= 3 else 0.0),
+                "dart_push_n": float(dart_push if ep_i >= 3 else 0.0),
             }
             for ep_i in range(int(episodes_per_round))
         ]
@@ -620,8 +695,18 @@ def run_sports_dagger_distillation(
         else:
             eps = [_collect_sports_episode(j) for j in jobs]
 
-        new_obs = np.concatenate([e["obs"] for e in eps if e["steps"] > 0], axis=0)
-        new_act = np.concatenate([e["act"] for e in eps if e["steps"] > 0], axis=0)
+        valid_eps = [e for e in eps if e["steps"] > 0]
+        ep_obs_buf.extend([e["obs"] for e in valid_eps])
+        ep_act_buf.extend([e["act"] for e in valid_eps])
+        if r_idx == 0:
+            anchor_ep_count = len(valid_eps)
+        max_ep_buf = 400
+        if len(ep_obs_buf) > max_ep_buf:
+            keep_recent = max_ep_buf - anchor_ep_count
+            ep_obs_buf = ep_obs_buf[:anchor_ep_count] + ep_obs_buf[-keep_recent:]
+            ep_act_buf = ep_act_buf[:anchor_ep_count] + ep_act_buf[-keep_recent:]
+        new_obs = np.concatenate([e["obs"] for e in valid_eps], axis=0)
+        new_act = np.concatenate([e["act"] for e in valid_eps], axis=0)
         if obs_buf is None:
             obs_buf = new_obs
             act_buf = new_act
@@ -629,39 +714,92 @@ def run_sports_dagger_distillation(
             obs_buf = np.concatenate((obs_buf, new_obs), axis=0)[-250000:]
             act_buf = np.concatenate((act_buf, new_act), axis=0)[-250000:]
 
-        obs_mean = np.mean(obs_buf, axis=0, dtype=np.float64).astype(np.float32)
-        obs_std = np.maximum(np.std(obs_buf, axis=0, dtype=np.float64), 1e-4).astype(np.float32)
+        if arch == "decoupled_gru":
+            if obs_mean is None or obs_std is None:
+                obs_mean = np.mean(obs_buf, axis=0, dtype=np.float64).astype(np.float32)
+                obs_std = np.maximum(np.std(obs_buf, axis=0, dtype=np.float64), 1e-2).astype(
+                    np.float32
+                )
+        else:
+            obs_mean = np.mean(obs_buf, axis=0, dtype=np.float64).astype(np.float32)
+            obs_std = np.maximum(np.std(obs_buf, axis=0, dtype=np.float64), 1e-4).astype(np.float32)
+        assert obs_mean is not None and obs_std is not None
         x_norm = np.clip((obs_buf - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32)
 
-        lr_now = float(learning_rate) * (0.85 ** r_idx)
-        loss = trainer.train_epochs(
-            x_norm,
-            act_buf,
-            f0_weights,
-            epochs=int(epochs_per_round),
-            batch_size=int(batch_size),
-            lr=lr_now,
-            weight_decay=float(weight_decay),
-            rng=rng,
-        )
-        cur_policy = build_sports_policy_dict(
-            task=task,
-            layers=trainer.to_policy_layers(),
-            obs_mean=obs_mean,
-            obs_std=obs_std,
-            policy_quality=f"distilled_qp_{task}_colab",
-            training_metadata={
-                "algorithm": "f0_weighted_beta_annealed_dagger",
-                "round": r_idx + 1,
-                "rounds_total": int(rounds),
-                "dataset_samples": int(obs_buf.shape[0]),
-                "net_arch": hidden_dims,
-                "backend": backend,
-                "device": resolved_device,
-                "seed": int(seed),
-                "train_loss": round(float(loss), 6),
-            },
-        )
+        lr_now = float(learning_rate) * (0.90 ** r_idx if arch == "decoupled_gru" else 0.85 ** r_idx)
+        if isinstance(trainer, ra.DecoupledGRUSequenceTrainer):
+            ep_x_norm = [
+                np.clip((o_ep - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(
+                    np.float32, copy=False
+                )
+                for o_ep in ep_obs_buf
+            ]
+            lb, lm = trainer.train_episodes(
+                ep_x_norm,
+                ep_act_buf,
+                f0_weights,
+                epochs=int(epochs_per_round),
+                ep_batch_size=max(4, min(16, len(ep_x_norm))),
+                chunk_len=int(chunk_len),
+                lr=lr_now,
+                transition_weight=float(transition_weight),
+                rng=rng,
+            )
+            loss = 0.5 * (lb + lm)
+            cur_policy = ra.build_recurrent_policy_dict(
+                task=task,
+                task_family="sports",
+                obs_dim=SPORTS_OBS_DIM,
+                branches=trainer.export_branches(),
+                obs_mean=obs_mean,
+                obs_std=obs_std,
+                policy_quality=f"distilled_qp_{task}_gru_colab",
+                training_metadata={
+                    "algorithm": "f0_weighted_bptt_dagger_decoupled_gru",
+                    "round": r_idx + 1,
+                    "rounds_total": int(rounds),
+                    "dataset_samples": int(obs_buf.shape[0]),
+                    "num_episodes": len(ep_x_norm),
+                    "gru_dim": int(gru_dim),
+                    "chunk_len": int(chunk_len),
+                    "transition_weight": float(transition_weight),
+                    "backend": backend,
+                    "device": resolved_device,
+                    "seed": int(seed),
+                    "loss_bal": round(lb, 6),
+                    "loss_man": round(lm, 6),
+                    "train_loss": round(float(loss), 6),
+                },
+            )
+        else:
+            loss = trainer.train_epochs(
+                x_norm,
+                act_buf,
+                f0_weights,
+                epochs=int(epochs_per_round),
+                batch_size=int(batch_size),
+                lr=lr_now,
+                weight_decay=float(weight_decay),
+                rng=rng,
+            )
+            cur_policy = build_sports_policy_dict(
+                task=task,
+                layers=trainer.to_policy_layers(),
+                obs_mean=obs_mean,
+                obs_std=obs_std,
+                policy_quality=f"distilled_qp_{task}_colab",
+                training_metadata={
+                    "algorithm": "f0_weighted_beta_annealed_dagger",
+                    "round": r_idx + 1,
+                    "rounds_total": int(rounds),
+                    "dataset_samples": int(obs_buf.shape[0]),
+                    "net_arch": hidden_dims,
+                    "backend": backend,
+                    "device": resolved_device,
+                    "seed": int(seed),
+                    "train_loss": round(float(loss), 6),
+                },
+            )
         ev = (
             evaluate_neural_soccer_goalie(
                 cur_policy,
@@ -675,11 +813,28 @@ def run_sports_dagger_distillation(
                 eval_trials_limit=eval_shots_limit,
             )
         )
-        key = (int(ev["canonical_passed"]), int(ev["total_passed"]), -float(loss))
+        sel_passed = 0
+        sel_total = 0
+        if int(select_heldout) > 0 and task == "tennis_rally" and int(ev["canonical_passed"]) >= 2:
+            from rl import heldout_eval as he
+
+            sel_ev = he.evaluate_heldout(
+                cur_policy,
+                task,
+                seed=int(seed) + 5000,
+                num_trials=int(select_heldout),
+                workers=min(int(workers), int(select_heldout)),
+            )
+            sel_passed = int(sel_ev["passed_count"])
+            sel_total = int(sel_ev["total_trials"])
+        key = (int(ev["canonical_passed"]), sel_passed, int(ev["total_passed"]), -float(loss))
         if key > best_key:
             best_key = key
             best_policy = cur_policy
             best_eval = ev
+            if out_policy_path is not None:
+                out_policy_path.parent.mkdir(parents=True, exist_ok=True)
+                write_json_ascii(out_policy_path, best_policy)
         round_logs.append(
             {
                 "round": r_idx + 1,
@@ -688,17 +843,39 @@ def run_sports_dagger_distillation(
                 "train_loss": round(float(loss), 6),
                 "canonical_passed": int(ev["canonical_passed"]),
                 "total_passed": int(ev["total_passed"]),
+                "sel_heldout_passed": sel_passed,
+                "sel_heldout_total": sel_total,
             }
         )
+        sel_str = f" sel={sel_passed}/{sel_total}" if sel_total > 0 else ""
         print(
             f"[sports-dagger:{task}] round={r_idx + 1}/{rounds} beta={beta:.2f} "
             f"samples={obs_buf.shape[0]} loss={loss:.6f} eval={ev['canonical_passed']}/{ev['canonical_total']} "
-            f"total={ev['total_passed']}/{ev['total_shots']}",
+            f"total={ev['total_passed']}/{ev['total_shots']}{sel_str}",
             flush=True,
         )
+        sel_ok = (int(select_heldout) <= 0) or (
+            sel_total > 0 and sel_passed >= int(math.ceil(0.75 * sel_total))
+        )
+        if ev["all_canonical_passed"] and sel_ok and r_idx >= 2 and eval_shots_limit is None:
+            par_chk = (
+                ra.verify_recurrent_policy_parity(cur_policy, seq_steps=16, seed=seed)
+                if ra.is_recurrent_policy(cur_policy)
+                else verify_sports_policy_parity(cur_policy, num_samples=4, seed=seed)
+            )
+            if par_chk["passed"]:
+                best_policy = cur_policy
+                best_eval = ev
+                if out_policy_path is not None:
+                    write_json_ascii(out_policy_path, best_policy)
+                break
 
     assert best_policy is not None
-    parity = verify_sports_policy_parity(best_policy, num_samples=4, seed=seed)
+    parity = (
+        ra.verify_recurrent_policy_parity(best_policy, seq_steps=16, seed=seed)
+        if ra.is_recurrent_policy(best_policy)
+        else verify_sports_policy_parity(best_policy, num_samples=4, seed=seed)
+    )
     metrics = {
         "schema": "humanoid-robotics/anthro-sports-distill-report/1",
         "simulation_only": True,
@@ -726,6 +903,11 @@ def run_sports_dagger_distillation(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Distill Milestone 21 sports QP teachers into neural JSON policies.")
     parser.add_argument("--task", choices=SUPPORTED_SPORTS_TASKS, default="soccer_goalie")
+    parser.add_argument("--arch", choices=("mlp", "decoupled_gru"), default="mlp")
+    parser.add_argument("--gru-dim", type=int, default=192)
+    parser.add_argument("--chunk-len", type=int, default=128)
+    parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--episodes-per-round", type=int, default=16)
     parser.add_argument("--horizon-steps", type=int, default=320)
@@ -744,13 +926,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-parity", type=Path, required=True)
     parser.add_argument("--out-metrics", type=Path, default=None)
     args = parser.parse_args(argv)
-    arch = [int(x.strip()) for x in args.net_arch.split(",") if x.strip()]
+    arch_dims = [int(x.strip()) for x in args.net_arch.split(",") if x.strip()]
     report = run_sports_dagger_distillation(
         task=args.task,
+        arch=args.arch,
+        gru_dim=args.gru_dim,
+        chunk_len=args.chunk_len,
+        transition_weight=args.transition_weight,
+        select_heldout=args.select_heldout,
         rounds=args.rounds,
         episodes_per_round=args.episodes_per_round,
         horizon_steps=args.horizon_steps,
-        net_arch=arch,
+        net_arch=arch_dims,
         epochs_per_round=args.epochs_per_round,
         batch_size=args.batch_size,
         learning_rate=args.learning_rate,

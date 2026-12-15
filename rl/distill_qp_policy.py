@@ -302,6 +302,10 @@ def _collect_single_episode(job: dict[str, Any]) -> dict[str, Any]:
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
     survived = 0
+    rescue_tilt_deg = float(job.get("rescue_tilt_deg", 0.0))
+    rescue_steps = int(job.get("rescue_steps", 40))
+    rescue_rem = 0
+    rescue_triggers = 0
     for step_idx in range(horizon_steps):
         if task == "stand_balance":
             phase = 0.0
@@ -329,9 +333,26 @@ def _collect_single_episode(job: dict[str, Any]) -> dict[str, Any]:
 
         if compiled_policy is not None and beta < 1.0:
             u_student = ra.step_any_policy_numpy(compiled_policy, obs)
-            u_exec = np.clip(beta * u_t + (1.0 - beta) * u_student, 0.0, 1.0)
+            if (
+                rescue_tilt_deg > 0.0
+                and rescue_rem <= 0
+                and (tilt_deg > rescue_tilt_deg or pel_z < 0.84)
+            ):
+                rescue_rem = max(1, rescue_steps)
+                rescue_triggers += 1
+            if rescue_rem > 0:
+                u_exec = u_t
+                rescue_rem -= 1
+            else:
+                u_exec = np.clip(beta * u_t + (1.0 - beta) * u_student, 0.0, 1.0)
         else:
             u_exec = u_t
+
+        # Keep teacher smoothness buffer synchronized with executed control during blended DAgger.
+        if compiled_policy is not None and beta < 1.0:
+            bal_obj = getattr(teacher, "_balance", teacher)
+            if hasattr(bal_obj, "_a_prev"):
+                bal_obj._a_prev[:ACTION_DIM] = u_exec
 
         # Determine active external push for this control step.
         f_ext = np.zeros(3, dtype=np.float64)
@@ -367,6 +388,7 @@ def _collect_single_episode(job: dict[str, Any]) -> dict[str, Any]:
         "obs": obs_arr,
         "act": act_arr,
         "survived_steps": survived,
+        "rescue_triggers": rescue_triggers,
     }
 
 
@@ -833,6 +855,10 @@ def run_dagger_distillation(
     arch: str = "mlp",
     gru_dim: int = 128,
     chunk_len: int = 128,
+    transition_weight: float = 0.0,
+    rescue_tilt_deg: float = 0.0,
+    rescue_steps: int = 40,
+    select_heldout: int = 0,
     epochs_per_round: int = 25,
     batch_size: int = 256,
     learning_rate: float = 1e-3,
@@ -935,11 +961,12 @@ def run_dagger_distillation(
     act_buf: np.ndarray | None = None
     ep_obs_buf: list[np.ndarray] = []
     ep_act_buf: list[np.ndarray] = []
+    anchor_ep_count = 0
     obs_mean: np.ndarray | None = None
     obs_std: np.ndarray | None = None
     cur_policy: dict[str, Any] | None = None
     best_policy: dict[str, Any] | None = None
-    best_score = (-1.0, -1e9)
+    best_score: tuple[int, int, float, float] = (-1, -1, -1.0, -1e9)
     total_teacher_steps = 0
     round_logs: list[dict[str, Any]] = []
     t_start = time.perf_counter()
@@ -971,6 +998,8 @@ def run_dagger_distillation(
                     "gait_period_s": float(gait_period_s),
                     "max_tilt_deg": float(max_tilt_deg),
                     "min_pelvis_z": float(min_pelvis_z),
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "rescue_steps": int(rescue_steps),
                     "physics_xml": str(physics_xml_path),
                     "policy_dict": cur_policy,
                 }
@@ -999,9 +1028,13 @@ def run_dagger_distillation(
             raise RuntimeError(f"DAgger round {r_idx} collected zero in-envelope samples")
         ep_obs_buf.extend(new_obs)
         ep_act_buf.extend(new_act)
-        if len(ep_obs_buf) > 200:
-            ep_obs_buf = ep_obs_buf[-200:]
-            ep_act_buf = ep_act_buf[-200:]
+        if r_idx == 0:
+            anchor_ep_count = len(new_obs)
+        max_ep_buf = 400
+        if len(ep_obs_buf) > max_ep_buf:
+            keep_recent = max_ep_buf - anchor_ep_count
+            ep_obs_buf = ep_obs_buf[:anchor_ep_count] + ep_obs_buf[-keep_recent:]
+            ep_act_buf = ep_act_buf[:anchor_ep_count] + ep_act_buf[-keep_recent:]
         r_obs = np.concatenate(new_obs, axis=0)
         r_act = np.concatenate(new_act, axis=0)
         total_teacher_steps += int(r_obs.shape[0])
@@ -1045,9 +1078,10 @@ def run_dagger_distillation(
                 ep_act_buf,
                 f0_weights,
                 epochs=int(epochs_per_round),
-                ep_batch_size=max(4, min(32, len(ep_x_norm))),
+                ep_batch_size=max(4, min(16, len(ep_x_norm))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
+                transition_weight=float(transition_weight),
                 rng=rng,
             )
             train_loss = 0.5 * (lb + lm)
@@ -1104,13 +1138,33 @@ def run_dagger_distillation(
             eval_episodes=int(eval_episodes),
             eval_steps=int(eval_steps),
             frame_skip=int(frame_skip),
-            seed=seed + r_idx * 17,
+            seed=42 if int(select_heldout) > 0 else seed + r_idx * 17,
             gait_period_s=gait_period_s,
             push_force_n=0.0,
             gravities=gravities,
             coverings=coverings,
         )
+        sel_passed = 0
+        sel_total = 0
+        if (
+            int(select_heldout) > 0
+            and task == "bipedal_step"
+            and float(eval_rep["mean_survival_steps"]) >= 0.80 * float(eval_steps)
+        ):
+            from rl import heldout_eval as he
+
+            sel_ev = he.evaluate_heldout(
+                cur_policy,
+                "bipedal_step",
+                seed=int(seed) + 5000,
+                num_trials=int(select_heldout),
+                workers=min(int(workers), int(select_heldout)),
+            )
+            sel_passed = int(sel_ev["passed_count"])
+            sel_total = int(sel_ev["total_trials"])
         score = (
+            int(eval_rep["eval_episodes"]) - int(eval_rep["collapsed_episodes"]),
+            sel_passed,
             float(eval_rep["mean_survival_steps"]),
             -float(eval_rep["mean_max_tilt_deg"]),
         )
@@ -1121,27 +1175,39 @@ def run_dagger_distillation(
                 out_policy_path.parent.mkdir(parents=True, exist_ok=True)
                 write_json_ascii(out_policy_path, best_policy)
 
-        round_logs.append(
-            {
-                "round": int(r_idx),
-                "beta": round(float(beta), 4),
-                "new_samples": int(r_obs.shape[0]),
-                "buffer_samples": int(obs_buf.shape[0]),
-                "train_f0_mse": round(float(train_loss), 6),
-                "collect_s": round(float(collect_s), 2),
-                "train_s": round(float(train_s), 2),
-                "eval": eval_rep,
-            }
-        )
+        r_log: dict[str, Any] = {
+            "round": int(r_idx),
+            "beta": round(float(beta), 4),
+            "new_samples": int(r_obs.shape[0]),
+            "buffer_samples": int(obs_buf.shape[0]),
+            "train_f0_mse": round(float(train_loss), 6),
+            "collect_s": round(float(collect_s), 2),
+            "train_s": round(float(train_s), 2),
+            "eval": eval_rep,
+        }
+        if sel_total > 0:
+            r_log["sel_heldout_passed"] = sel_passed
+            r_log["sel_heldout_total"] = sel_total
+        round_logs.append(r_log)
+        sel_str = f" sel={sel_passed}/{sel_total}" if sel_total > 0 else ""
         print(
             f"[DAgger r={r_idx}/{int(rounds)-1}] beta={beta:.2f} "
             f"samples={obs_buf.shape[0]} f0_mse={train_loss:.5f} "
             f"eval_surv={eval_rep['mean_survival_s']:.2f}s "
+            f"col={eval_rep['collapsed_episodes']}/{eval_rep['eval_episodes']}{sel_str} "
             f"tilt={eval_rep['mean_max_tilt_deg']:.2f}deg "
             f"fwd={eval_rep['mean_forward_progress_m']:+.3f}m "
             f"(col={collect_s:.1f}s, tr={train_s:.1f}s)",
             flush=True,
         )
+        if (
+            int(select_heldout) > 0
+            and int(eval_rep["collapsed_episodes"]) == 0
+            and sel_total > 0
+            and sel_passed >= sel_total
+            and r_idx >= 5
+        ):
+            break
 
     assert best_policy is not None
     max_parity_err = 0.0
@@ -1220,6 +1286,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--arch", choices=("mlp", "decoupled", "decoupled_gru"), default="mlp")
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
+    parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
+    parser.add_argument("--rescue-steps", type=int, default=40)
+    parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--epochs-per-round", type=int, default=25)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
@@ -1265,6 +1335,10 @@ def main(argv: list[str] | None = None) -> int:
         arch=args.arch,
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
+        transition_weight=args.transition_weight,
+        rescue_tilt_deg=args.rescue_tilt_deg,
+        rescue_steps=args.rescue_steps,
+        select_heldout=args.select_heldout,
         epochs_per_round=args.epochs_per_round,
         batch_size=args.batch_size,
         learning_rate=args.learning_rate,

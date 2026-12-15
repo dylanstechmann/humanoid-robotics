@@ -156,6 +156,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
@@ -164,7 +165,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
             "physics_unwelded_sapling_planting_qp",
         )
         if mode != self._trace_mode:
@@ -181,9 +184,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_laundry_handling_neural",
         )
         is_asm_mode = mode in (
             "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
             "physics_unwelded_sapling_planting_qp",
         )
         tet_val = float(
@@ -317,7 +322,10 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
 
     def build_header_gui(self) -> None:
         quality = str(getattr(self.state, "policy_quality", "smoke_untrained"))
-        if quality == "smoke_untrained":
+        ctrl_kind = str(getattr(self.state, "controller_kind", "qp"))
+        if ctrl_kind == "neural_gru":
+            imgui.TextUnformatted("Status: SIMULATION ONLY / NEURAL GRU (zero-QP)")
+        elif quality == "smoke_untrained":
             imgui.TextUnformatted("Status: SIMULATION ONLY / smoke_untrained")
         else:
             imgui.TextUnformatted(f"Status: SIMULATION ONLY / {quality}")
@@ -400,6 +408,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "One-click unwelded 416-muscle dynamic\nalternating 4-step forward walk & recovery.",
             ),
             (
+                "unwelded_bipedal_step_neural",
+                "Bipedal Step 7.2s (Neural GRU)###PresetUnweldedBipedalNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU 7.2s bipedal walk (12/12 held-out).",
+            ),
+            (
                 "unwelded_yaw_turn",
                 "Unwelded Yaw Turn (-25 deg)###PresetUnweldedYawTurnBtn",
                 "One-click unwelded 6-step progressive\n-25 deg yaw turn with stance-width preservation.",
@@ -440,9 +453,19 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "One-click floating-base bare-hand 3-wing\nlaundry folding & basket transfer QP.",
             ),
             (
+                "unwelded_laundry_handling_neural",
+                "Laundry Handling (Neural GRU)###PresetUnweldedLaundryNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU laundry folding & deposit.",
+            ),
+            (
                 "unwelded_modular_assembly",
                 "Unwelded Modular Assembly###PresetUnweldedModularAssemblyBtn",
                 "One-click floating-base printable polymer\nwall panel + elastomer dock + metal pin QP (zero wood).",
+            ),
+            (
+                "unwelded_modular_assembly_neural",
+                "Modular Assembly (Neural GRU)###PresetUnweldedAssemblyNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU polymer panel dock (Stage 1, zero wood).",
             ),
             (
                 "unwelded_sapling_planting",
@@ -767,12 +790,17 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 imgui.TableSetupColumn(
                     "Value", int(imgui.TableColumnFlags.WidthStretch), 1.0
                 )
+                ctrl_kind = str(getattr(s, "controller_kind", "qp"))
                 telemetry_rows = [
                     ("COM Height (z)", f"{s.com_z:.4f} m"),
                     ("Right Foot Force", f"{s.r_foot_force_n:.2f} N"),
                     ("Left Foot Force", f"{s.l_foot_force_n:.2f} N"),
                     ("Peak Muscle Act", f"{s.peak_act:.4f}"),
                     ("Sim Time", f"{s.sim_time:.4f} s"),
+                    (
+                        "Controller",
+                        "NEURAL GRU (zero-QP)" if ctrl_kind == "neural_gru" else ctrl_kind,
+                    ),
                     ("Policy Quality", policy_quality),
                 ]
                 if s.play_mode in (
@@ -1209,6 +1237,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_unwelded_fruit_juicing_qp",
                     "physics_unwelded_pancake_cooking_qp",
                     "physics_unwelded_laundry_handling_qp",
+                    "physics_unwelded_laundry_handling_neural",
                 ):
                     telemetry_rows.append(
                         ("Domestic Phase", str(getattr(s, "domestic_phase", "") or "-"))
@@ -1241,6 +1270,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     )
                 if s.play_mode in (
                     "physics_unwelded_modular_assembly_qp",
+                    "physics_unwelded_modular_assembly_neural",
                     "physics_unwelded_sapling_planting_qp",
                 ):
                     telemetry_rows.append(
@@ -1286,7 +1316,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_unwelded_fruit_juicing_qp",
                     "physics_unwelded_pancake_cooking_qp",
                     "physics_unwelded_laundry_handling_qp",
+                    "physics_unwelded_laundry_handling_neural",
                     "physics_unwelded_modular_assembly_qp",
+                    "physics_unwelded_modular_assembly_neural",
                     "physics_unwelded_sapling_planting_qp",
                 ):
                     telemetry_rows.append(
@@ -1342,6 +1374,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
@@ -1350,7 +1383,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
             "physics_unwelded_sapling_planting_qp",
         )
         x_label = "Sim Time (s)" if is_physics else "Sample"
@@ -1373,6 +1408,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
@@ -1381,7 +1417,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
             "physics_unwelded_sapling_planting_qp",
         ):
             if implot.BeginPlot(
@@ -1398,7 +1436,9 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
             "physics_unwelded_sapling_planting_qp",
         ):
             assert self._trace_domestic_primary is not None and self._trace_tether_n is not None
@@ -1407,6 +1447,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 if self.state.play_mode
                 in (
                     "physics_unwelded_modular_assembly_qp",
+                    "physics_unwelded_modular_assembly_neural",
                     "physics_unwelded_sapling_planting_qp",
                 )
                 else "Domestic Metric & Tether##AnthroDomesticPlot"
@@ -1442,6 +1483,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
 
         if self.state.play_mode in (
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_lunar_step_qp",
         ):

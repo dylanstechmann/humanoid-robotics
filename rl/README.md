@@ -361,7 +361,7 @@ Agent-run Colab GPU campaigns (**NVIDIA L4**, `12` CPUs, `10` rollout workers wi
 
 ## Milestone 24 Recurrent Decoupled GRU (`DecoupledAnthroGRU`) & Colab GPU RL Campaigns (2 Promoted)
 
-Agent-run Colab GPU campaigns (**NVIDIA L4**, `12` CPUs, `10` rollout workers with `OPENBLAS_NUM_THREADS=1`, `mujoco==4.1.0`, `torch==2.14.1+cu130`; `6.21 CU` total spend across Campaigns 6A (`2.59 CU`) and 6B (`3.62 CU`) from `2,438.40` to `2,432.19 CU`, `0` active sessions verified; distinct from owner-reviewed work) trained and independently verified the new recurrent block-diagonal **`DecoupledAnthroGRU`** (`rl/recurrent_actor.py`, schema `humanoid-robotics/anthro-recurrent-policy/1`) on local float64 CPU:
+Agent-run Colab GPU campaigns (**NVIDIA L4**, `12` CPUs, `10` rollout workers with `OPENBLAS_NUM_THREADS=1`, `mujoco==4.1.0`, `torch==2.14.1+cu130`; about `5.5 CU` estimated from L4 runtime across Campaigns 6A and 6B -- balance delta `6.21 CU` from `2,438.40` to `2,432.19 CU`, possibly including a concurrent foreign session; distinct from owner-reviewed work) trained and independently verified the new recurrent block-diagonal **`DecoupledAnthroGRU`** (`rl/recurrent_actor.py`, schema `humanoid-robotics/anthro-recurrent-policy/1`) on local float64 CPU:
 
 - **Ablation Insight (Campaign 6A Vanilla `128+128` GRU vs Campaign 6B Residual-Skip `192+192` GRU):**
   - Campaign 6A (`128+128` vanilla GRU, `chunk_len = 128`, no skip path) proved `< 5e-6` 16-step sequential parity (`2.27e-6` to `4.83e-6`) and reached `2/3` pass on `modular_plastic_assembly` (`nominal` `4.070 mm` + `heavy_1p8kg` `4.182 mm`, `0.0 N` tether), `1/3` pass (`3/3` upright Rounds 8-14) on `pancake_cooking`, `1/2` pass (`0.0636` fold ratio) on `laundry_handling`, and `3.15 s` (`+0.411 m` fwd) on `bipedal_step`, revealing a reactive-reflex bottleneck when 290 leg muscles must pass through a 128-dim recurrent layer with no skip path.
@@ -371,12 +371,53 @@ Agent-run Colab GPU campaigns (**NVIDIA L4**, `12` CPUs, `10` rollout workers wi
      - `nominal_earth`: `5.093 mm` XY, `0.672 mm` Z, `0.99999` upright, `180.70 mm` lift, `min_pelvis_z = 0.94223 m`, `7.511 deg` tilt, `0.0 N` tether, `0` non-rubber floor contacts.
      - `perturbed_nudge` (`+30 N` torso push at `5.10 s` + `+4/-3 mm` offset): `4.619 mm` XY, `0.596 mm` Z, `0.99999` upright, `165.88 mm` lift, `min_pelvis_z = 0.93925 m`, `7.233 deg` tilt, `0.0 N` tether, `0` non-rubber floor contacts.
      - `heavy_1p8kg` (`1.80 kg` panel): `4.085 mm` XY, `0.597 mm` Z, `0.99999` upright, `139.03 mm` lift, `min_pelvis_z = 0.94006 m`, `7.961 deg` tilt, `0.0 N` tether, `0` non-rubber floor contacts.
+     - Held-out robustness (report-only, `rl/heldout_eval.py`, `seed = 9001`): `4/12` full pass (`12/12` upright `0.0 N` tether).
   2. **`robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json`** (`6,022,704 B`, paired `_parity_fixture.json`, Round 10, `80,659` samples, `600.6 s` on L4, **`2.146e-6`** 16-step parity / `2.168e-6` stdlib replay): **`2/2` (`100%`) local float64 pass**:
      - `tier1_hinged_unfold_twofold_and_basket`: `end_in_basket_fraction = 1.0`, `min_folded_area_ratio = 0.0296`, `min_pelvis_z = 0.94210 m`, `5.671 deg` tilt, `0.0 N` tether, `0` floor drops, `0` non-rubber floor contacts.
      - `tier1_perturbed_offset_and_friction` (`+6/-5 mm`, `1.15x` friction): `end_in_basket_fraction = 1.0`, `min_folded_area_ratio = 0.3216`, `min_pelvis_z = 0.94179 m`, `6.230 deg` tilt, `0.0 N` tether, `0` floor drops, `0` non-rubber floor contacts.
+     - Held-out robustness (report-only, `rl/heldout_eval.py`, `seed = 9001`): `1/12` full pass (`6/12` upright `0.0 N` tether, `4/12` full basket deposit).
 - **Honest Non-Promoted Candidates:**
   - `pancake_cooking` Residual-Skip GRU (`192+192`): `3/3` upright `0.0 N` tether across Rounds 7-12, `0` hot contacts, `1/3` pass (`nominal` `-1.0000` on plate, `5.751 deg` tilt, `4.649e-6` parity; aligned MLP backup `0/3` local / `1/3` Colab, `1.967e-6` parity) -> NOT promoted.
   - `bipedal_step` Residual-Skip GRU (`192+192`, `gait_period_s = 7.2`): improved survival `+57%` over vanilla GRU to `4.953 s` Colab / `4.817 s` local (`+0.541 m` Colab / `+0.177 m` local forward progress, `2.861e-6` parity), still `3/3` collapsed before `7.2 s` -> NOT promoted.
+
+## Milestone 25 Unseen Held-Out Promotion Gate, Studio Neural Playback & Full-Cycle 7.2 s Neural Bipedal GRU (1 Promoted)
+
+Agent-run Colab GPU campaigns (**NVIDIA L4**, `12` CPUs, `10` rollout workers with `OPENBLAS_NUM_THREADS=1`, `mujoco==4.1.0`, `torch==2.14.1+cu130`; `12.11 CU` total account balance delta from `2,426.78` to `2,414.67 CU` across Campaigns 7A, 7B, 7C probe, and 7C-v2; `12.30 CU` runtime-estimated across L4 sessions, well below the `40 CU` budget; `0` active sessions verified; distinct from owner-reviewed work) established an unseen perturbation promotion gate (`rl/heldout_eval.py`, `tools/anthro/promote_recurrent_policy.py`), wired zero-QP recurrent playback into MuJoCo Studio (`rl/neural_obs.py`, `tools/anthro/studio/neural_task_controller.py`), and promoted the repository's **first full-cycle `7.2 s` floating-base 416-muscle zero-QP bipedal locomotion GRU policy**:
+
+### 1. Unseen `seed = 9001` Held-Out Benchmarks (12 Trials Each, Float64 CPU)
+
+| Task | QP Teacher (`seed=9001`) | Best M25 Zero-QP GRU (`seed=9001`) | Canonical Local Float64 | 16-Step Parity | Promoted (Gate `>= 9/12`) |
+| :--- | ---: | ---: | :--- | ---: | :--- |
+| `bipedal_step` (`7.2 s`) | `12/12` (`100%`) | **`12/12` (`100%`)** | **`3/3` (`7.20 s`, `0` col, `+0.388 m`)** | `4.888e-6` | **YES (`trained_bipedal_step_gru_colab.json`)** |
+| `laundry_handling` | `12/12` (`100%`) | `5/12` (`41.7%`; `9/12` upright, `7/12` basket) | `2/2` (`100%`, `0.0 N` tether) | `4.530e-6` | No (M24 kept; `5x` over M24 `1/12`) |
+| `pancake_cooking` | `5/12` (`41.7%`) | `2/12` (`16.7%`; `12/12` upright `0.0 N` tether) | **`3/3` (`100%`, first-ever!)** | `3.815e-6` | No (teacher ceiling `5/12`) |
+| `modular_plastic_assembly` | `2/12` (`16.7%`) | `4/12` (M24 GRU; `12/12` upright `0.0 N` tether) | `3/3` (`100%`, M24) | `2.712e-6` | M24 kept (beat QP teacher `2x`) |
+| `sapling_planting` | `5/12` (`41.7%`) | `0/12` (`2/3` canonical upright `0.0 N` tether) | `0/3` (`4.84 deg` tilt) | `3.040e-6` | No (rootball tip at pickup) |
+| `tennis_rally` | `12/12` (`100%`) | `0/12` | `0/3` (`tether ~2050 N`) | `1.543e-6` | No (rapid swing torque spikes) |
+
+### 2. Promoted Full-Cycle `7.2 s` Bipedal Locomotion GRU (`trained_bipedal_step_gru_colab.json`)
+
+- **Artifact:** `robots/anthro-01/policies/trained_bipedal_step_gru_colab.json` (`8.6 MiB`, pure ASCII, `schema: "humanoid-robotics/anthro-recurrent-policy/1"`, `256+256` Residual-Skip `DecoupledAnthroGRU`, canonical `OBS_DIM = 1515 -> ACTION_DIM = 416`, zero QP at inference) + paired `robots/anthro-01/policies/trained_bipedal_step_gru_colab_parity_fixture.json`.
+- **Root-Cause Scaling Curve (`bipedal_step 7.2 s`, `~3.82 CU` total bipedal spend `< 12 CU` cap):**
+  1. Campaign 7B Stage 1 (`g192`, `chunk=256`, `rescue=22 deg/40`): first `7.20 s` training hit; `2/12` unseen `seed=9001` (`6.00 s` mean survival, `1.79e-6` parity).
+  2. Campaign 7B Stage 2 (`g224`, `chunk=320`, `rescue=18 deg/50`): `3/12` unseen (`5.84 s`, `3.19e-6` parity).
+  3. Campaign 7B Stage 3 (`g256`, `chunk=360`, `rescue=16 deg/60`): **`8/12` unseen** (`6.88 s`, `3.87e-6` parity, `1/3` canonical collapse -- 1 trial short).
+  4. Campaign 7C probe (`g256`, `chunk=720`, `ep_batch=32`, `16 eps/rd`): hit `0/3` at round 12 (`6/12` unseen) then collapsed at rounds 13-18 because the `ep_obs_buf > 200` cap evicted Round-0 pure-QP anchor episodes and `chunk=720 / ep_batch=32` halved optimizer steps per epoch.
+  5. **Campaign 7C-v2 (`bipedal_v3_s30_g256_c360`, `g256`, `chunk=360`, `ep_batch=16`, anchor-preserving buffer `cap=400`, `rescue=16 deg/60`, `tw=2.5`, `--select-heldout 6` at `seed+5000`, `1,367.7 s` on L4, early-exited at round 16 with `6/6` selection & `f0_mse = 0.00079`):**
+     - Independent local float64 canonical (`seed=25`, `3` episodes): **`0/3` collapses, `7.20 s` survival (`720/720` steps), `+0.3881 m` mean forward progress, `7.728 deg` mean max tilt, `min_pelvis_z = 0.9293 m`** (`seed=42`: `0/3` collapses, `7.20 s`, `+0.2339 m`; Studio zero-noise init: `7.20 s`, `+0.298 m`, `min_pelvis_z = 0.9269 m`, `max_tilt = 7.08 deg`).
+     - Independent local float64 unseen held-out (`seed=9001`, `12` trials including `10-25 N` torso pushes): **`12/12` (`100%` PASS)**, every trial surviving `7.20 s` (`+0.1135` to `+0.3735 m`, `7.74-11.68 deg` max tilt, `min_pelvis_z = 0.9281-0.9327 m`).
+     - 16-step sequential float32 stdlib-vs-NumPy parity: **`4.888e-6 < 1e-5`**.
+
+### 3. Fail-Closed Promotion CLI Usage
+
+```sh
+uv run --no-project --with mujoco==4.1.0 --with "gymnasium>=1.0,<2" --with numpy \
+  python3 -B tools/anthro/promote_recurrent_policy.py \
+  --policy /path/to/candidate.json \
+  --task bipedal_step \
+  --family locomotion \
+  --heldout-seed 9001 --heldout-trials 12 --min-heldout 9 --workers 8 --dry-run
+```
 
 ### Offscreen rendering in `AnthroEnv`
 

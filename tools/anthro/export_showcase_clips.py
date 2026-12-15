@@ -55,6 +55,7 @@ DEFAULT_SHOWCASE_PATH = (
 )
 
 REQUIRED_CLIP_IDS: tuple[str, ...] = (
+    "bipedal_step_gru",
     "soccer_goalie_save",
     "tennis_rally_return",
     "fruit_juicing_press",
@@ -1272,7 +1273,7 @@ def _record_sapling_planting_tamp(
 def _record_modular_plastic_assembly_gru(num_frames: int) -> dict[str, Any]:
     import mujoco
 
-    from rl import assembly_env as aenv, recurrent_actor as ra
+    from rl import neural_obs, recurrent_actor as ra
     from tools.anthro import (
         env_covering_suite as ecs,
         modular_plastic_assembly_qp as mpa,
@@ -1313,15 +1314,14 @@ def _record_modular_plastic_assembly_gru(num_frames: int) -> dict[str, Any]:
     prop_bids = [int(model.body(n).id) for n in prop_names]
     pelvis_id = int(model.body("pelvis").id)
     panel_bid = int(model.body(mpa.PANEL_BODY_NAME).id)
-    target_sid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, mpa.JIG_SLOT_SITE))
-    target_xyz = data.site_xpos[target_sid].copy()
     slot_xy = meta["jig_slot_xy_m"]
 
-    bm_steps = dict(mpa.DEFAULT_STAGE1_PHASE_STEPS)
-    bm_steps["settle"] = max(int(bm_steps.get("settle", 90)), 140)
+    obs_builder = neural_obs.AssemblyObsBuilder(
+        model, data, task="modular_plastic_assembly", gravity_g=1.0
+    )
     frame_skip = 5
     step_dt = float(model.opt.timestep) * frame_skip
-    total_steps = sum(int(v) for v in bm_steps.values()) + 40
+    total_steps = int(obs_builder.total_steps)
     sample_set = set(_select_sample_indices(total_steps, num_frames))
 
     qpos_seq: list[list[float]] = []
@@ -1329,20 +1329,7 @@ def _record_modular_plastic_assembly_gru(num_frames: int) -> dict[str, Any]:
     prop_quat_seq: list[list[list[float]]] = []
 
     for k in range(total_steps):
-        prog = float(k) / float(max(1, total_steps - 1))
-        pz = float(data.body(pelvis_id).xpos[2])
-        tilt_norm = sbq.compute_pelvis_tilt_deg(data, pelvis_id) / 45.0
-        obs = aenv.extract_assembly_obs(
-            model,
-            data,
-            task="modular_plastic_assembly",
-            primary_bid=panel_bid,
-            target_xyz=target_xyz,
-            monitor=monitor,
-            secondary_metric=(pz, tilt_norm),
-            gravity_g=1.0,
-            progress_norm=prog,
-        )
+        obs = obs_builder.build(model, data, monitor, k)
         u = ra.step_any_policy_numpy(compiled, obs)
         data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
         for _ in range(frame_skip):
@@ -1396,7 +1383,7 @@ def _record_modular_plastic_assembly_gru(num_frames: int) -> dict[str, Any]:
 def _record_laundry_handling_gru(num_frames: int) -> dict[str, Any]:
     import mujoco
 
-    from rl import domestic_env as denv, recurrent_actor as ra
+    from rl import neural_obs, recurrent_actor as ra
     from tools.anthro import (
         laundry_handling_qp as lhq,
         safety_harness_rig as shr,
@@ -1428,50 +1415,29 @@ def _record_laundry_handling_gru(num_frames: int) -> dict[str, Any]:
     monitor = shr.SafetyRigMonitor(model, cfg)
     monitor.sample_substep(model, data)
 
-    panel_bids = tuple(int(model.body(nm).id) for nm in lhq.GARMENT_PANEL_BODIES)
-    primary_bid = panel_bids[0]
+    obs_builder = neural_obs.LaundryObsBuilder(
+        model, data, garment_tier="hinged_garment", total_steps=1120
+    )
     pelvis_id = int(model.body("pelvis").id)
-    hinge_qadrs = tuple(
-        int(model.jnt_qposadr[int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, nm))])
-        for nm in lhq.FOLD_HINGE_NAMES
-    )
-    init_gm = lhq._measure_garment_geometry(
-        model, data, garment_tier="hinged_garment", panel_bids=panel_bids
-    )
-    init_area = max(float(init_gm["area_m2"]), 1e-6)
+    panel_bids = obs_builder.panel_bids
+    init_area = obs_builder.init_area
 
     prop_names = ["board_left_wing", "board_front_right_wing", str(lhq.GARMENT_PANEL_BODIES[0])]
     prop_bids = [int(model.body(n).id) for n in prop_names]
 
     frame_skip = 5
     step_dt = float(model.opt.timestep) * frame_skip
-    total_steps = 1120
+    total_steps = int(obs_builder.total_steps)
     sample_set = set(_select_sample_indices(total_steps, num_frames))
 
     qpos_seq: list[list[float]] = []
     prop_pos_seq: list[list[list[float]]] = []
     prop_quat_seq: list[list[list[float]]] = []
     min_ratio = 1.0
-    cur_gm = init_gm
+    cur_gm = dict(obs_builder.last_gm)
 
     for k in range(total_steps):
-        prog = float(k) / float(max(1, total_steps))
-        h_vals = tuple(float(data.qpos[q]) / math.pi for q in hinge_qadrs)
-        obs = denv.extract_domestic_obs(
-            model,
-            data,
-            task="laundry_handling",
-            primary_bid=primary_bid,
-            monitor=monitor,
-            primary_state_vec=(float(h_vals[0]), float(h_vals[1]), float(h_vals[2])),
-            task_metric_vec=(
-                cur_gm["area_m2"] / init_area,
-                cur_gm["in_basket_fraction"],
-                cur_gm["min_z_m"],
-            ),
-            hazard_signal=0.0,
-            progress_norm=prog,
-        )
+        obs = obs_builder.build(model, data, monitor, k)
         u = ra.step_any_policy_numpy(compiled, obs)
         data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
         for _ in range(frame_skip):
@@ -1523,6 +1489,104 @@ def _record_laundry_handling_gru(num_frames: int) -> dict[str, Any]:
     )
 
 
+def _record_bipedal_step_gru(num_frames: int) -> dict[str, Any]:
+    import mujoco
+    import numpy as np
+
+    from rl import neural_obs, recurrent_actor as ra
+    from rl.export_policy import DEFAULT_PHYSICS_XML_PATH
+    from rl.reference_gait import (
+        DEFAULT_RIG_MANIFEST_PATH,
+        build_standing_qpos,
+        load_rig_manifest,
+    )
+    from tools.anthro import stand_balance_qp as sbq, workbench_reach_qp as wqp
+
+    pol_rel = "robots/anthro-01/policies/trained_bipedal_step_gru_colab.json"
+    pol = json.loads((REPO_ROOT / pol_rel).read_text(encoding="ascii"))
+    compiled = ra.compile_any_policy_numpy(pol)
+    ra.reset_any_policy_numpy(compiled)
+
+    model = mujoco.MjModel.from_xml_path(str(DEFAULT_PHYSICS_XML_PATH))
+    data = mujoco.MjData(model)
+    rig_manifest = load_rig_manifest(DEFAULT_RIG_MANIFEST_PATH)
+    standing_qpos = np.asarray(build_standing_qpos(rig_manifest), dtype=np.float64)
+    mujoco.mj_resetData(model, data)
+    data.qpos[:ANTHRO_NQ] = standing_qpos
+    data.qvel[:] = 0.0
+    data.act[: wqp.ANTHRO_NU] = 0.05
+    data.ctrl[: wqp.ANTHRO_NU] = 0.05
+    mujoco.mj_forward(model, data)
+
+    obs_builder = neural_obs.BipedalObsBuilder(
+        model, data, gait_period_s=7.2, frame_skip=5, total_steps=720
+    )
+    pelvis_id = int(model.body("pelvis").id)
+    pel_y0 = float(data.body(pelvis_id).xpos[1])
+
+    frame_skip = 5
+    step_dt = float(model.opt.timestep) * frame_skip
+    total_steps = int(obs_builder.total_steps)
+    sample_set = set(_select_sample_indices(total_steps, num_frames))
+
+    qpos_seq: list[list[float]] = []
+    prop_pos_seq: list[list[list[float]]] = []
+    prop_quat_seq: list[list[list[float]]] = []
+    min_pz = math.inf
+    max_tilt = 0.0
+    all_finite = True
+
+    for k in range(total_steps):
+        obs = obs_builder.build(model, data, None, k)
+        u = ra.step_any_policy_numpy(compiled, obs)
+        data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
+        for _ in range(frame_skip):
+            mujoco.mj_step(model, data)
+            if not wqp.pick_place_state_is_finite(data):
+                all_finite = False
+                break
+        if not all_finite:
+            break
+        pz = float(data.body(pelvis_id).xpos[2])
+        tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+        min_pz = min(min_pz, pz)
+        max_tilt = max(max_tilt, tilt)
+        if k in sample_set:
+            _capture_sample(model, data, [], qpos_seq, prop_pos_seq, prop_quat_seq)
+
+    fwd_m = pel_y0 - float(data.body(pelvis_id).xpos[1])
+    passed = bool(
+        all_finite
+        and len(qpos_seq) == int(num_frames)
+        and min_pz >= 0.80
+        and max_tilt <= 20.0
+        and fwd_m >= 0.15
+    )
+    return _pack_clip_record(
+        clip_id="bipedal_step_gru",
+        title="Bipedal 7.2s Gait Cycle (Promoted Zero-QP Recurrent GRU)",
+        milestone="M25",
+        task_family="locomotion",
+        venue_tag="flat_walkway",
+        controller_type="neural_decoupled_gru",
+        policy_relpath=pol_rel,
+        covering="none",
+        gravity_g=1.0,
+        duration_s=total_steps * step_dt,
+        qpos_seq=qpos_seq,
+        prop_names=[],
+        prop_pos_seq=prop_pos_seq,
+        prop_quat_seq=prop_quat_seq,
+        metrics={
+            "passed": passed,
+            "survival_s": round(total_steps * step_dt, 2),
+            "forward_progress_m": round(float(fwd_m), 4),
+            "min_pelvis_z_m": round(float(min_pz), 4),
+            "max_pelvis_tilt_deg": round(float(max_tilt), 2),
+        },
+    )
+
+
 def _get_canonical_joint_names() -> list[str]:
     from tools.anthro import compose_anthro_scene
 
@@ -1547,6 +1611,7 @@ def export_showcase_clips_bundle(
     """Record all 9 M21-M24 floating-base showcase clips and write validated ASCII JSON."""
     _ = prefer_promoted_neural
     clips = [
+        _record_bipedal_step_gru(frames_per_clip),
         _record_soccer_goalie_save(frames_per_clip),
         _record_tennis_rally_return(frames_per_clip),
         _record_fruit_juicing_press(frames_per_clip),

@@ -683,6 +683,8 @@ def distill_assembly_policy(
     man_hidden: tuple[int, int] = (160, 160),
     gru_dim: int = 128,
     chunk_len: int = 128,
+    transition_weight: float = 0.0,
+    select_heldout: int = 0,
     epochs: int = 90,
     batch_size: int = 512,
     lr: float = 1.5e-3,
@@ -844,6 +846,7 @@ def distill_assembly_policy(
                 ep_batch_size=max(4, min(32, len(ep_obs_n))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
+                transition_weight=float(transition_weight),
                 rng=rng,
             )
             loss_info = {"loss_bal": round(lb, 6), "loss_man": round(lm, 6)}
@@ -915,9 +918,26 @@ def distill_assembly_policy(
             )
         ev = evaluate_assembly_policy(cur_policy, task=task)
         upright_cnt = sum(1 for r in ev["trials"].values() if float(r["min_pelvis_z_m"]) >= 0.78)
-        score = float(ev["passed_count"]) * 100.0 + float(upright_cnt) * 10.0 - float(
-            np.mean([float(r["xy_err_mm"]) for r in ev["trials"].values()])
-        ) * 0.01
+        sel_passed = 0
+        sel_total = 0
+        if int(select_heldout) > 0 and (ev["passed"] or upright_cnt >= ev["total_trials"]):
+            from rl import heldout_eval as he
+
+            sel_ev = he.evaluate_heldout(
+                cur_policy,
+                task,
+                seed=int(seed) + 5000,
+                num_trials=int(select_heldout),
+                workers=min(int(workers), int(select_heldout)),
+            )
+            sel_passed = int(sel_ev["passed_count"])
+            sel_total = int(sel_ev["total_trials"])
+        score = (
+            float(ev["passed_count"]) * 100.0
+            + float(sel_passed) * 25.0
+            + float(upright_cnt) * 10.0
+            - float(np.mean([float(r["xy_err_mm"]) for r in ev["trials"].values()])) * 0.01
+        )
         if score > best_score or best_policy is None:
             best_score = score
             best_policy = cur_policy
@@ -933,9 +953,14 @@ def distill_assembly_policy(
             "eval_passed": f"{ev['passed_count']}/{ev['total_trials']}",
             "upright": f"{upright_cnt}/{ev['total_trials']}",
         }
+        if sel_total > 0:
+            rec["sel_heldout"] = f"{sel_passed}/{sel_total}"
         history.append(rec)
         print(json.dumps(rec), flush=True)
-        if ev["passed"] and rd >= 2:
+        sel_ok = (int(select_heldout) <= 0) or (
+            sel_total > 0 and sel_passed >= int(math.ceil(0.75 * sel_total))
+        )
+        if ev["passed"] and sel_ok and rd >= 2:
             par_chk = (
                 ra.verify_recurrent_policy_parity(cur_policy)
                 if ra.is_recurrent_policy(cur_policy)
@@ -984,6 +1009,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--man-hidden", type=str, default="160,160")
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
+    parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1.5e-3)
@@ -1006,6 +1033,8 @@ def main(argv: list[str] | None = None) -> int:
         man_hidden=(mh[0], mh[1]),
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
+        transition_weight=args.transition_weight,
+        select_heldout=args.select_heldout,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,

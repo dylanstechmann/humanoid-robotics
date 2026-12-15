@@ -664,6 +664,7 @@ class DecoupledGRUSequenceTrainer:
         ep_batch_size: int = 16,
         chunk_len: int = 128,
         lr: float = 1.5e-3,
+        transition_weight: float = 0.0,
         rng: Any = None,
     ) -> tuple[float, float]:
         import numpy as np
@@ -701,11 +702,24 @@ class DecoupledGRUSequenceTrainer:
         x_pad = np.zeros((n_eps, max_len, obs_dim), dtype=np.float32)
         y_pad = np.zeros((n_eps, max_len, ACTION_DIM), dtype=np.float32)
         m_pad = np.zeros((n_eps, max_len, 1), dtype=np.float32)
+        tw = max(0.0, float(transition_weight))
         for i, (o_ep, a_ep) in enumerate(zip(ep_obs_norm, ep_act, strict=True)):
             t_len = int(o_ep.shape[0])
             x_pad[i, :t_len] = o_ep
             y_pad[i, :t_len] = a_ep
-            m_pad[i, :t_len, 0] = 1.0
+            if tw > 0.0 and t_len > 1:
+                da = np.zeros((t_len,), dtype=np.float32)
+                da[1:] = np.linalg.norm(
+                    np.asarray(a_ep[1:], dtype=np.float32)
+                    - np.asarray(a_ep[:-1], dtype=np.float32),
+                    axis=1,
+                )
+                med = float(np.median(da[1:]))
+                scale = max(1e-4, med)
+                w_time = 1.0 + tw * np.clip(da / scale, 0.0, 4.0)
+                m_pad[i, :t_len, 0] = w_time.astype(np.float32, copy=False)
+            else:
+                m_pad[i, :t_len, 0] = 1.0
 
         x_t = torch.from_numpy(x_pad).to(self.device)
         y_t = torch.from_numpy(y_pad).to(self.device)

@@ -653,6 +653,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     sports_scene: str = ""
     domestic_scene: str = ""
     assembly_scene: str = ""
+    assembly_include_pin_stage: bool = True
     pelvis_weld_stand: bool = False
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
@@ -874,6 +875,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     def _is_bipedal_step_mode(mode: str) -> bool:
         return mode in (
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_lunar_step_qp",
         )
@@ -890,17 +892,27 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
 
     @staticmethod
+    def _is_neural_task_mode(mode: str) -> bool:
+        return mode in (
+            "physics_unwelded_bipedal_step_neural",
+            "physics_unwelded_laundry_handling_neural",
+            "physics_unwelded_modular_assembly_neural",
+        )
+
+    @staticmethod
     def _is_domestic_mode(mode: str) -> bool:
         return mode in (
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_laundry_handling_neural",
         )
 
     @staticmethod
     def _is_assembly_mode(mode: str) -> bool:
         return mode in (
             "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
             "physics_unwelded_sapling_planting_qp",
         )
 
@@ -913,6 +925,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
@@ -921,7 +934,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
             "physics_unwelded_sapling_planting_qp",
         )
 
@@ -942,6 +957,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_bimanual_tote_qp",
             "physics_unwelded_chained_workflow_qp",
             "physics_unwelded_bipedal_step_qp",
+            "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
@@ -950,7 +966,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
+            "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
             "physics_unwelded_sapling_planting_qp",
         )
 
@@ -976,6 +994,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             and str(spec.get("sports_scene", "")) == str(self.sports_scene)
             and str(spec.get("domestic_scene", "")) == str(self.domestic_scene)
             and str(spec.get("assembly_scene", "")) == str(self.assembly_scene)
+            and bool(spec.get("assembly_include_pin_stage", True))
+            == bool(self.assembly_include_pin_stage)
             and str(spec["play_mode"]) == str(self.play_mode)
         )
 
@@ -1175,7 +1195,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 rig_config=cfg,
                 gravity_g=float(self.gravity_g),
                 covering=phys_cov,
-                include_pin_stage=True,
+                include_pin_stage=bool(self.assembly_include_pin_stage),
                 lod=self.lod,
             )
             return spec
@@ -2437,6 +2457,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     transfer_shift_steps=135,
                     swing_steps=60,
                 )
+            elif self.play_mode == "physics_unwelded_bipedal_step_neural":
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES["bipedal_step"]
+                pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
+                if pol_path is None:
+                    raise FileNotFoundError(
+                        f"Promoted neural bipedal policy not found: {pol_rel}"
+                    )
+                self._st_controller = ntc.NeuralTaskController(
+                    model,
+                    data,
+                    task="bipedal_step",
+                    policy_path=pol_path,
+                    gravity_g=float(self.gravity_g),
+                )
             else:
                 self._st_controller = step_mod.UnweldedBipedalStepController(
                     model,
@@ -2849,6 +2885,28 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self._dom_controller = dom_mod.UnweldedPancakeCookingController(
                     model, self._qp_topology, data_ref=d_ref, flip_target="plate"
                 )
+            elif self.play_mode == "physics_unwelded_laundry_handling_neural":
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES["laundry_handling"]
+                pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
+                if pol_path is None:
+                    raise FileNotFoundError(
+                        f"Promoted neural laundry policy not found: {pol_rel}"
+                    )
+                self._dom_controller = ntc.NeuralTaskController(
+                    model,
+                    d_ref,
+                    task="laundry_handling",
+                    policy_path=pol_path,
+                )
+                pbids = tuple(
+                    int(model.body(nm).id) for nm in dom_mod.GARMENT_PANEL_BODIES
+                )
+                gm0 = dom_mod._measure_garment_geometry(
+                    model, d_ref, garment_tier="hinged_garment", panel_bids=pbids
+                )
+                self._dom_init_area = float(gm0["area_m2"])
             else:
                 self._dom_controller = dom_mod.UnweldedLaundryHandlingController(
                     model, self._qp_topology, data_ref=d_ref, garment_tier="hinged_garment"
@@ -2886,12 +2944,24 @@ class AnthroSimPlugin(plugin.SimPlugin):
             grid_t, ctrl_h, _st_b, st_a = self._dom_ctrl_history[-1]
             if sim_t < grid_t + dt_ctrl - 1e-9:
                 self._dom_controller.restore_state(st_a)
+                if (
+                    self._dom_monitor is not None
+                    and isinstance(st_a, dict)
+                    and "_monitor_last_step" in st_a
+                ):
+                    self._dom_monitor.last_step = dict(st_a["_monitor_last_step"])
                 self._last_policy_ctrl = ctrl_h.copy()
                 self._last_policy_ctrl_time = float(grid_t)
                 self._sync_scrubbed_telemetry(model, data, restore_state=False)
                 return
             if sim_t <= grid_t + dt_ctrl + 1e-9:
                 self._dom_controller.restore_state(st_a)
+                if (
+                    self._dom_monitor is not None
+                    and isinstance(st_a, dict)
+                    and "_monitor_last_step" in st_a
+                ):
+                    self._dom_monitor.last_step = dict(st_a["_monitor_last_step"])
                 self._last_policy_ctrl = None
                 self._last_policy_ctrl_time = None
                 return
@@ -2946,8 +3016,18 @@ class AnthroSimPlugin(plugin.SimPlugin):
         grid_t = t0 + float(ctrl_step) * dt_ctrl
 
         state_before = controller.capture_state()
-        ctrl, info = controller.compute_ctrl(model, data)
+        is_neural = self._is_neural_task_mode(self.play_mode)
+        if is_neural and isinstance(state_before, dict):
+            state_before["_monitor_last_step"] = dict(monitor.last_step)
+        if is_neural:
+            ctrl, info = controller.compute_ctrl(
+                model, data, monitor=monitor, ctrl_step=ctrl_step, dt_ctrl=dt_ctrl
+            )
+        else:
+            ctrl, info = controller.compute_ctrl(model, data)
         state_after = controller.capture_state()
+        if is_neural and isinstance(state_after, dict):
+            state_after["_monitor_last_step"] = dict(monitor.last_step)
         if self._dom_ctrl_history is None:
             self._dom_ctrl_history = []
         self._dom_ctrl_history = [
@@ -2959,7 +3039,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if len(self._dom_ctrl_history) > 2500:
             del self._dom_ctrl_history[: len(self._dom_ctrl_history) - 2500]
 
-        rig_snap = monitor.sample_substep(model, data)
+        rig_snap = (
+            dict(monitor.last_step) if is_neural else monitor.sample_substep(model, data)
+        )
         self._update_domestic_telemetry(dom_mod, model, data, info, rig_snap)
         return ctrl
 
@@ -2968,7 +3050,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
     ) -> tuple[Any, Any, Any]:
         qp_mod, qp_gen = _get_fresh_qp()
         safety_mod, _ = _get_fresh_safety_rig()
-        if self.play_mode == "physics_unwelded_modular_assembly_qp":
+        if self.play_mode in (
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
+        ):
             asm_mod, asm_gen = _get_fresh_modular_assembly()
         else:
             asm_mod, asm_gen = _get_fresh_sapling_planting()
@@ -3019,6 +3104,27 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     include_pin_stage=True,
                 )
                 self._asm_controller.reset(self.tonic_level, float(data.time), data=data)
+            elif self.play_mode == "physics_unwelded_modular_assembly_neural":
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES[
+                    "modular_plastic_assembly"
+                ]
+                pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
+                if pol_path is None:
+                    raise FileNotFoundError(
+                        f"Promoted neural assembly policy not found: {pol_rel}"
+                    )
+                self._asm_controller = ntc.NeuralTaskController(
+                    model,
+                    d_ref,
+                    task="modular_plastic_assembly",
+                    policy_path=pol_path,
+                    gravity_g=float(self.gravity_g),
+                )
+                self._asm_controller.reset(
+                    self.tonic_level, float(data.time), model=model, data=d_ref
+                )
             else:
                 self._asm_controller = asm_mod.UnweldedSaplingPlantingController(
                     model,
@@ -3030,7 +3136,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self._asm_controller.reset(self.tonic_level, float(data.time))
             self._asm_start_time = float(data.time)
             self._asm_monitor = safety_mod.SafetyRigMonitor(model, cfg)
-            self._asm_monitor.sample_substep(model, data)
+            if self.play_mode == "physics_unwelded_modular_assembly_neural":
+                self._asm_monitor.reset()
+            else:
+                self._asm_monitor.sample_substep(model, data)
             self._asm_ctrl_history = []
             self._qp_resync_controller = float(data.time) > 1e-9
         if self._qp_resync_controller:
@@ -3053,12 +3162,24 @@ class AnthroSimPlugin(plugin.SimPlugin):
             grid_t, ctrl_h, _st_b, st_a = self._asm_ctrl_history[-1]
             if sim_t < grid_t + dt_ctrl - 1e-9:
                 self._asm_controller.restore_state(st_a)
+                if (
+                    self._asm_monitor is not None
+                    and isinstance(st_a, dict)
+                    and "_monitor_last_step" in st_a
+                ):
+                    self._asm_monitor.last_step = dict(st_a["_monitor_last_step"])
                 self._last_policy_ctrl = ctrl_h.copy()
                 self._last_policy_ctrl_time = float(grid_t)
                 self._sync_scrubbed_telemetry(model, data, restore_state=False)
                 return
             if sim_t <= grid_t + dt_ctrl + 1e-9:
                 self._asm_controller.restore_state(st_a)
+                if (
+                    self._asm_monitor is not None
+                    and isinstance(st_a, dict)
+                    and "_monitor_last_step" in st_a
+                ):
+                    self._asm_monitor.last_step = dict(st_a["_monitor_last_step"])
                 self._last_policy_ctrl = None
                 self._last_policy_ctrl_time = None
                 return
@@ -3076,7 +3197,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._asm_non_rubber_contacts = int(
             rig_snap.get("non_rubber_floor_contacts", 0) or 0
         )
-        if self.play_mode == "physics_unwelded_modular_assembly_qp":
+        if self.play_mode in (
+            "physics_unwelded_modular_assembly_qp",
+            "physics_unwelded_modular_assembly_neural",
+        ):
             pbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, asm_mod.PANEL_BODY_NAME)
             ssid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, asm_mod.JIG_SLOT_SITE)
             if pbid >= 0 and ssid >= 0:
@@ -3113,8 +3237,20 @@ class AnthroSimPlugin(plugin.SimPlugin):
         grid_t = t0 + float(ctrl_step) * dt_ctrl
 
         state_before = controller.capture_state()
-        ctrl, info = controller.compute_ctrl(model, data, ctrl_step=ctrl_step, dt_ctrl=dt_ctrl)
+        is_neural = self._is_neural_task_mode(self.play_mode)
+        if is_neural and isinstance(state_before, dict):
+            state_before["_monitor_last_step"] = dict(monitor.last_step)
+        if is_neural:
+            ctrl, info = controller.compute_ctrl(
+                model, data, monitor=monitor, ctrl_step=ctrl_step, dt_ctrl=dt_ctrl
+            )
+        else:
+            ctrl, info = controller.compute_ctrl(
+                model, data, ctrl_step=ctrl_step, dt_ctrl=dt_ctrl
+            )
         state_after = controller.capture_state()
+        if is_neural and isinstance(state_after, dict):
+            state_after["_monitor_last_step"] = dict(monitor.last_step)
         if self._asm_ctrl_history is None:
             self._asm_ctrl_history = []
         self._asm_ctrl_history = [
@@ -3126,7 +3262,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if len(self._asm_ctrl_history) > 3000:
             del self._asm_ctrl_history[: len(self._asm_ctrl_history) - 3000]
 
-        rig_snap = monitor.sample_substep(model, data)
+        rig_snap = (
+            dict(monitor.last_step) if is_neural else monitor.sample_substep(model, data)
+        )
         self._update_assembly_telemetry(asm_mod, model, data, info, rig_snap)
         return ctrl
 
@@ -3372,7 +3510,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     grid_t, _, st_b, st_a = matching[-1]
                     use_state = st_b if sim_t <= grid_t + 1e-9 else st_a
                     self._asm_controller.restore_state(use_state)
-            if self.play_mode == "physics_unwelded_modular_assembly_qp":
+            if self.play_mode in (
+                "physics_unwelded_modular_assembly_qp",
+                "physics_unwelded_modular_assembly_neural",
+            ):
                 asm_mod, _ = _get_fresh_modular_assembly()
             else:
                 asm_mod, _ = _get_fresh_sapling_planting()
@@ -3458,6 +3599,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self, model: mujoco.MjModel, data: mujoco.MjData
     ) -> None:
         """Initialize Hill-type muscle activation and control to tonic_level."""
+        if (
+            self.play_mode
+            in (
+                "physics_unwelded_laundry_handling_neural",
+                "physics_unwelded_modular_assembly_neural",
+            )
+            and model.nkey > 0
+        ):
+            mujoco.mj_resetDataKeyframe(model, data, 0)
+            self._last_policy_ctrl = None
+            self._last_policy_ctrl_time = None
+            self._reset_qp_state()
+            mujoco.mj_forward(model, data)
+            self._snapshot_dirty = True
+            return
         data.qvel[:] = 0.0
         data.act[:] = self.tonic_level
         data.ctrl[:] = self.tonic_level
@@ -3875,6 +4031,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 int(self._asm_non_rubber_contacts) if is_asm else 0
             ),
             assembly_status=(self._asm_status if is_asm else ""),
+            controller_kind=(
+                "neural_gru"
+                if self._is_neural_task_mode(self.play_mode)
+                else (
+                    "kinematic"
+                    if self._is_kinematic_mode(self.play_mode)
+                    else (
+                        "neural_mlp"
+                        if self._is_policy_mode(self.play_mode)
+                        else ("tonic" if self.play_mode == "physics_tonic" else "qp")
+                    )
+                )
+            ),
         )
 
     def _publish_snapshot(
@@ -4290,6 +4459,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_sports = str(spec.get("sports_scene", ""))
         new_domestic = str(spec.get("domestic_scene", ""))
         new_assembly = str(spec.get("assembly_scene", ""))
+        new_asm_pin = bool(spec.get("assembly_include_pin_stage", True))
         new_cov = str(spec.get("covering", self.covering))
         if new_cov not in user_messages.COVERING_MODES:
             new_cov = self.covering
@@ -4310,6 +4480,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or new_sports != self.sports_scene
             or new_domestic != self.domestic_scene
             or new_assembly != self.assembly_scene
+            or new_asm_pin != self.assembly_include_pin_stage
             or new_cov != self.covering
             or new_weld != self.pelvis_weld_stand
             or new_dyn != self.dynamic_props
@@ -4324,6 +4495,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self.sports_scene = new_sports
         self.domestic_scene = new_domestic
         self.assembly_scene = new_assembly
+        self.assembly_include_pin_stage = new_asm_pin
         self.covering = new_cov
         self.pelvis_weld_stand = new_weld
         self.dynamic_props = new_dyn
@@ -4383,6 +4555,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_chained_workflow"
         elif self.play_mode == "physics_unwelded_bipedal_step_qp":
             target_preset = "unwelded_bipedal_step"
+        elif self.play_mode == "physics_unwelded_bipedal_step_neural":
+            target_preset = "unwelded_bipedal_step_neural"
         elif self.play_mode == "physics_unwelded_yaw_turn_qp":
             target_preset = "unwelded_yaw_turn"
         elif self.play_mode == "physics_unwelded_loco_manip_qp":
@@ -4399,8 +4573,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_pancake_cooking"
         elif self.play_mode == "physics_unwelded_laundry_handling_qp":
             target_preset = "unwelded_laundry_handling"
+        elif self.play_mode == "physics_unwelded_laundry_handling_neural":
+            target_preset = "unwelded_laundry_handling_neural"
         elif self.play_mode == "physics_unwelded_modular_assembly_qp":
             target_preset = "unwelded_modular_assembly"
+        elif self.play_mode == "physics_unwelded_modular_assembly_neural":
+            target_preset = "unwelded_modular_assembly_neural"
         elif self.play_mode == "physics_unwelded_sapling_planting_qp":
             target_preset = "unwelded_sapling_planting"
         else:
@@ -4645,6 +4823,17 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._last_snapshot_time is None
             or sim_time != self._last_snapshot_time
         )
+        if self._stepped_this_tick:
+            if (
+                self.play_mode == "physics_unwelded_laundry_handling_neural"
+                and self._dom_monitor is not None
+            ):
+                self._dom_monitor.sample_substep(event.model, event.data)
+            elif (
+                self.play_mode == "physics_unwelded_modular_assembly_neural"
+                and self._asm_monitor is not None
+            ):
+                self._asm_monitor.sample_substep(event.model, event.data)
         if not self._snapshot_dirty and not time_changed:
             return
         if not self._stepped_this_tick:

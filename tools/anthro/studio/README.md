@@ -15,15 +15,16 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, twenty-two one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, twenty-five one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
   `unwelded_bimanual_tote`, `unwelded_chained_workflow`, `unwelded_bipedal_step`,
-  `unwelded_yaw_turn`, `unwelded_walk_and_pick`, `unwelded_lunar_step`,
-  `unwelded_soccer_goalie`, `unwelded_tennis_rally`, `unwelded_fruit_juicing`,
-  `unwelded_pancake_cooking`, `unwelded_laundry_handling`,
-  `unwelded_modular_assembly`, `unwelded_sapling_planting`),
+  `unwelded_bipedal_step_neural`, `unwelded_yaw_turn`, `unwelded_walk_and_pick`,
+  `unwelded_lunar_step`, `unwelded_soccer_goalie`, `unwelded_tennis_rally`,
+  `unwelded_fruit_juicing`, `unwelded_pancake_cooking`, `unwelded_laundry_handling`,
+  `unwelded_laundry_handling_neural`, `unwelded_modular_assembly`,
+  `unwelded_modular_assembly_neural`, `unwelded_sapling_planting`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -275,3 +276,33 @@ presets while preserving all `20` M14-M22 presets, `OBS_DIM=1515`, and
 `assembly_status` telemetry plus a live `Assembly XY Error & Tether` ImPlot
 trace, synchronized across exact `t = 0` harness parity and `<= 1e-12`
 `SimHistory` backward-scrub and resume parity (`SIMULATION ONLY / smoke_untrained`).
+
+## Milestone 25 Presets: Zero-QP Recurrent GRU Playback (`25` Total Presets)
+
+Three one-click Milestone 25 floating-base (`pelvis_weld_stand=False`) zero-QP
+recurrent neural presets extend the studio workspace to `25` presets via
+`tools/anthro/studio/neural_task_controller.py` (`NeuralTaskController`) and
+the shared runtime observation builders in `rl/neural_obs.py`, preserving all
+`22` M14-M23 presets, `OBS_DIM=1515`, `SIMULATION ONLY / smoke_untrained` status
+clarity, and `smoke_untrained.json` index-0 policy discovery order:
+
+- `unwelded_bipedal_step_neural` -> `physics_unwelded_bipedal_step_neural`:
+  zero-QP promoted `256+256` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/trained_bipedal_step_gru_colab.json`) executing a
+  full `7.2 s` floating-base 416-muscle bipedal gait cycle (`12/12` unseen
+  `seed=9001` held-out pass).
+- `unwelded_laundry_handling_neural` -> `physics_unwelded_laundry_handling_neural`:
+  zero-QP promoted `192+192` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json`)
+  executing bare-hand 3-wing garment folding and basket deposit (`0.0 N` tether).
+- `unwelded_modular_assembly_neural` -> `physics_unwelded_modular_assembly_neural`:
+  zero-QP promoted `192+192` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json`)
+  executing Stage-1 printable-polymer wall panel carry and dock seating
+  (`assembly_include_pin_stage=False`, zero wood, `0.0 N` tether).
+
+`PlaybackStateSnapshot.controller_kind` (`"qp"` vs `"neural_gru"`) drives a live
+`NEURAL GRU (zero-QP)` badge in `viewer_plugin.py`, and `NeuralTaskController`
+captures/restores `(h_bal, h_man, obs_state, last_info)` alongside
+`SafetyRigMonitor` history so all three neural presets achieve `0.000e+00`
+(`<= 1e-12`) on-grid and mid-hold `SimHistory` scrub/resume parity.

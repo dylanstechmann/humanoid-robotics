@@ -221,21 +221,61 @@ verification:
 > `DecoupledAnthroGRU`, schema `humanoid-robotics/anthro-recurrent-policy/1`,
 > `tools/anthro/export_showcase_clips.py`, `robots/anthro-01/showcase/motion-clips.json`
 > `163.70 KiB <= 250 KiB` with `9/9` passing floating-base clips, and `27` CI
-> unit test modules). Colab **NVIDIA L4** GPU campaigns (`6.21 CU` total spend
-> across Campaigns 6A and 6B from `2,438.40` to `2,432.19 CU`, `0` active
-> sessions verified) validated the Residual-Skip `DecoupledAnthroGRU` (`192+192`,
+> unit test modules). Colab **NVIDIA L4** GPU campaigns (about `5.5 CU`
+> estimated from L4 runtime across Campaigns 6A and 6B; balance delta `6.21 CU`
+> from `2,438.40` to `2,432.19 CU`, possibly including a concurrent foreign
+> session) validated the Residual-Skip `DecoupledAnthroGRU` (`192+192`,
 > `y = head(e_t + g_t)`) and promoted the repository's **first two `100%`-passing
 > zero-QP floating-base 416-muscle manipulation policies** verified locally on
 > float64 CPU:
 > `robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json`
-> (`3/3` pass: `5.093 mm` nominal, `4.619 mm` `+30 N` nudge, `4.085 mm` `1.8 kg`
-> heavy, `0.0 N` tether, `2.712e-6` 16-step parity) and
+> (`3/3` canonical pass: `5.093 mm` nominal, `4.619 mm` `+30 N` nudge, `4.085 mm` `1.8 kg`
+> heavy, `0.0 N` tether, `2.712e-6` 16-step parity; held-out report-only `4/12`,
+> `12/12` upright `0.0 N` tether) and
 > `robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json`
-> (`2/2` pass: `100%` basket deposit on both nominal and perturbed, `0.0296` /
-> `0.3216` fold ratio, `0.0 N` tether, `2.146e-6` 16-step parity). Honest
+> (`2/2` canonical pass: `100%` basket deposit on both nominal and perturbed, `0.0296` /
+> `0.3216` fold ratio, `0.0 N` tether, `2.146e-6` 16-step parity; held-out
+> report-only `1/12`, `6/12` upright `0.0 N` tether). Honest
 > boundaries: `pancake_cooking` (`3/3` upright, `1/3` pass) and `bipedal_step`
 > (`4.953 s` Colab / `4.817 s` local, `3/3` collapsed before `7.2 s`) were NOT
 > promoted; all safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
+## Milestone 25: Studio Zero-QP Neural Playback, Unseen Held-Out Gate & Full-Cycle 7.2 s Neural Bipedal Walk -- Completed (Simulation Only)
+
+> **Status (2026-12-15, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0`
+> (`rl/heldout_eval.py`, `tools/anthro/promote_recurrent_policy.py`,
+> `rl/neural_obs.py`, `tools/anthro/studio/neural_task_controller.py`, `25`
+> MuJoCo Studio presets including `3` zero-QP recurrent GRU presets with
+> `0.000e+00` `SimHistory` scrub/resume parity, `10/10` showcase clips in
+> `robots/anthro-01/showcase/motion-clips.json` at `179.45 KiB <= 250 KiB`, and
+> `28` CI unit test modules). Colab **NVIDIA L4** GPU campaigns (`12.11 CU`
+> account balance delta from `2,426.78` to `2,414.67 CU`, `12.30 CU`
+> runtime-estimated across Campaigns 7A, 7B, 7C probe, and 7C-v2; `0` active
+> sessions verified) added transition-weighted BPTT, rescue-handoff DAgger,
+> round-selection held-out checks (`seed+5000`), and anchor-preserving episode
+> buffers (`cap=400`/`300`, `ep_batch=16`), promoting the repository's **first
+> full-cycle `7.2 s` zero-QP 416-muscle bipedal walking GRU**:
+> `robots/anthro-01/policies/trained_bipedal_step_gru_colab.json` (`256+256`,
+> `3/3` canonical `7.20 s` / `0` collapses / `+0.3881 m` / `7.73 deg` tilt,
+> **`12/12` (`100%`) unseen `seed=9001` held-out pass** up to `25 N` torso
+> pushes, `4.888e-6` 16-step parity). Honest boundaries: `pancake_cooking`
+> achieved the first-ever `3/3` (`100%`) canonical zero-QP flip (`0.0 N` tether,
+> `0` hot contacts, `3.815e-6` parity) but was held back at `2/12` unseen
+> held-out (fixed-trajectory QP teacher ceiling `5/12`); `laundry_handling`
+> improved `5x` over M24 (`1/12 -> 5/12` unseen held-out, `9/12` upright, `7/12`
+> in basket, `2/2` canonical, `4.530e-6` parity) and was held back at `5/12 < 9`;
+> `sapling_planting` (`2/3` upright, `0/3` pass) and `tennis_rally` (`0/3` pass)
+> were NOT promoted. Next direction (M26): upgrade fixed-trajectory QP teachers
+> for `pancake_cooking`, `sapling_planting`, and `modular_plastic_assembly`
+> (`5/12` and `2/12` teacher ceilings on simultaneous worst-case combos), add
+> closed-loop corner/ball-intercept features and residual RL fine-tuning for
+> `laundry_handling` and `tennis_rally`, and run an explicit cross-repo
+> Integration Pulse to preview the `10`-clip showcase bundle in
+> `living-settlement-sim`. All safety checks remain simulation-only
 > (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
 
 ---

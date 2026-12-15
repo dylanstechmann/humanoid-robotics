@@ -1001,6 +1001,8 @@ def distill_domestic_policy(
     hidden_dims: tuple[int, ...] = (256, 256),
     gru_dim: int = 128,
     chunk_len: int = 128,
+    transition_weight: float = 0.0,
+    select_heldout: int = 0,
     epochs: int = 90,
     batch_size: int = 512,
     lr: float = 1.5e-3,
@@ -1039,7 +1041,7 @@ def distill_domestic_policy(
             if device == "cuda" or (device == "auto" and torch.cuda.is_available()):
                 use_torch = True
                 torch_dev = "cuda"
-            elif device == "torch_cpu":
+            elif device in ("torch_cpu", "cpu") or (device == "auto" and arch == "decoupled_gru"):
                 use_torch = True
                 torch_dev = "cpu"
             else:
@@ -1056,7 +1058,7 @@ def distill_domestic_policy(
     current_policy: dict[str, Any] | None = None
     best_policy: dict[str, Any] | None = None
     best_eval: dict[str, Any] | None = None
-    best_rank: tuple[int, int, float, float] = (-1, -1, -1e9, -1e9)
+    best_rank: tuple[int, int, int, float, float] = (-1, -1, -1, -1e9, -1e9)
     round_logs: list[dict[str, Any]] = []
     ctx = multiprocessing.get_context("spawn")
     train_rng = np.random.default_rng(int(seed) + 1000)
@@ -1163,21 +1165,31 @@ def distill_domestic_policy(
 
         lr_now = float(lr) * (0.90 ** r_idx)
         if isinstance(mlp, ra.DecoupledGRUSequenceTrainer):
+            max_ep_buf = 300
+            if len(all_obs) > max_ep_buf:
+                anchor_n = int(episodes_per_round)
+                keep_recent = max_ep_buf - anchor_n
+                win_obs = all_obs[:anchor_n] + all_obs[-keep_recent:]
+                win_act = all_act[:anchor_n] + all_act[-keep_recent:]
+            else:
+                win_obs = all_obs
+                win_act = all_act
             ep_obs_n = [
                 np.clip((o_ep - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(
                     np.float32, copy=False
                 )
-                for o_ep in all_obs[-180:]
+                for o_ep in win_obs
             ]
-            ep_act_w = all_act[-180:]
+            ep_act_w = win_act
             lb, lm = mlp.train_episodes(
                 ep_obs_n,
                 ep_act_w,
                 f0_weights,
                 epochs=int(epochs),
-                ep_batch_size=max(4, min(32, len(ep_obs_n))),
+                ep_batch_size=max(4, min(16, len(ep_obs_n))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
+                transition_weight=float(transition_weight),
                 rng=train_rng,
             )
             train_loss = 0.5 * (lb + lm)
@@ -1246,25 +1258,42 @@ def distill_domestic_policy(
             np.mean([float(tv.get("min_pelvis_z_m") or 0.0) for tv in trial_vals])
         )
         max_tet = max(float(tv.get("tether_peak_tension_n", 0.0)) for tv in trial_vals)
-        rank = (score, upright_cnt, -max_tet, -float(train_loss))
-        round_logs.append(
-            {
-                "round": r_idx + 1,
-                "beta": round(float(base_beta), 4),
-                "samples": int(x_all.shape[0]),
-                "train_mse": round(float(train_loss), 6),
-                "eval_passed_count": score,
-                "eval_total": int(ev["total_trials"]),
-                "eval_upright_count": int(upright_cnt),
-                "mean_min_pelvis_z_m": round(mean_min_pz, 4),
-                "max_tether_n": round(max_tet, 2),
-                "eval_passed": bool(ev["passed"]),
-            }
-        )
+        sel_passed = 0
+        sel_total = 0
+        if int(select_heldout) > 0 and (ev["passed"] or upright_cnt >= int(ev["total_trials"])):
+            from rl import heldout_eval as he
+
+            sel_ev = he.evaluate_heldout(
+                current_policy,
+                task,
+                seed=int(seed) + 5000,
+                num_trials=int(select_heldout),
+                workers=min(int(workers), int(select_heldout)),
+            )
+            sel_passed = int(sel_ev["passed_count"])
+            sel_total = int(sel_ev["total_trials"])
+        rank = (score, sel_passed, upright_cnt, -max_tet, -float(train_loss))
+        r_rec: dict[str, Any] = {
+            "round": r_idx + 1,
+            "beta": round(float(base_beta), 4),
+            "samples": int(x_all.shape[0]),
+            "train_mse": round(float(train_loss), 6),
+            "eval_passed_count": score,
+            "eval_total": int(ev["total_trials"]),
+            "eval_upright_count": int(upright_cnt),
+            "mean_min_pelvis_z_m": round(mean_min_pz, 4),
+            "max_tether_n": round(max_tet, 2),
+            "eval_passed": bool(ev["passed"]),
+        }
+        if sel_total > 0:
+            r_rec["sel_heldout_passed"] = sel_passed
+            r_rec["sel_heldout_total"] = sel_total
+        round_logs.append(r_rec)
+        sel_str = f" sel={sel_passed}/{sel_total}" if sel_total > 0 else ""
         print(
             f"[{task}] round {r_idx + 1}/{rounds} beta={base_beta:.2f} samples={x_all.shape[0]} "
-            f"mse={train_loss:.6f} eval={score}/{ev['total_trials']} up={upright_cnt}/{ev['total_trials']} "
-            f"pz={mean_min_pz:.3f} tet={max_tet:.1f}N pass={ev['passed']}",
+            f"mse={train_loss:.6f} eval={score}/{ev['total_trials']} up={upright_cnt}/{ev['total_trials']}"
+            f"{sel_str} pz={mean_min_pz:.3f} tet={max_tet:.1f}N pass={ev['passed']}",
             flush=True,
         )
         if rank > best_rank:
@@ -1274,7 +1303,10 @@ def distill_domestic_policy(
             if out_path is not None:
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 write_json_ascii(out_path, best_policy)
-        if ev["passed"] and r_idx >= 1:
+        sel_ok = (int(select_heldout) <= 0) or (
+            sel_total > 0 and sel_passed >= int(math.ceil(0.75 * sel_total))
+        )
+        if ev["passed"] and sel_ok and r_idx >= 1:
             par_chk = (
                 ra.verify_recurrent_policy_parity(current_policy)
                 if ra.is_recurrent_policy(current_policy)
@@ -1323,6 +1355,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hidden", type=str, default="256,256")
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
+    parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1.5e-3)
@@ -1342,6 +1376,8 @@ def main(argv: list[str] | None = None) -> int:
         hidden_dims=hidden_dims,
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
+        transition_weight=args.transition_weight,
+        select_heldout=args.select_heldout,
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
