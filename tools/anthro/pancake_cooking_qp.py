@@ -609,10 +609,12 @@ class UnweldedPancakeCookingController:
         data_ref: mujoco.MjData | None = None,
         flip_target: str = "plate",
         mode: str = "qp_pancake",
+        use_initial_pose_feedback: bool = False,
     ) -> None:
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
         self.flip_target = str(flip_target)
         self.mode = str(mode)
+        self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
             if model.nkey > 0:
@@ -620,6 +622,13 @@ class UnweldedPancakeCookingController:
             mujoco.mj_forward(model, d_init)
 
         self._q_stand = d_init.qpos[: wqp.ANTHRO_NQ].copy()
+        self._pk_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, PANCAKE_BODY_NAME)
+        self._pancake_t0 = (
+            d_init.body(self._pk_bid).xpos.copy()
+            if self._pk_bid >= 0
+            else np.array([LADLE_STAND_XY[0] - 0.022, LADLE_STAND_XY[1], 1.0], dtype=np.float64)
+        )
+        self._griddle_pose_adapted: bool = False
         lh_sid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "ladle_handle_site")
         self._ladle_t0 = (
             d_init.site_xpos[lh_sid].copy()
@@ -957,9 +966,9 @@ class UnweldedPancakeCookingController:
         # (8 mm below oblate pancake equator -> robust physical scoop with wide vertical margin!).
         pk_est_x = gx - 0.048
         pk_est_y = gy - 0.004
+        scoop_dx = 0.025 if self.flip_target == "griddle" else 0.026
         z_flush = GRIDDLE_SURFACE_Z + 0.022
         sp_align = np.array([pk_est_x - 0.125, pk_est_y, z_flush], dtype=np.float64)
-        scoop_dx = 0.025 if self.flip_target == "griddle" else 0.026
         sp_scoop = np.array([pk_est_x + scoop_dx, pk_est_y, z_flush - 0.003], dtype=np.float64)
 
         q_align = self._solve_blade_pose(model, sp_align, l_park, q_cook_a, pro_sup_r=1.52)
@@ -974,8 +983,13 @@ class UnweldedPancakeCookingController:
         sr_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["shoulder_rot_r"]])
 
         q_lift = q_scoop.copy()
-        q_lift[el_r_qadr] = float(np.clip(q_lift[el_r_qadr] + 0.36, 0.0, 2.25))
-        sh_lift = 0.21 if self.flip_target == "griddle" else 0.215
+        el_lift = 0.43 if (self.use_initial_pose_feedback and self.flip_target == "plate") else 0.36
+        q_lift[el_r_qadr] = float(np.clip(q_lift[el_r_qadr] + el_lift, 0.0, 2.25))
+        sh_lift = (
+            0.255
+            if (self.use_initial_pose_feedback and self.flip_target == "plate")
+            else (0.21 if self.flip_target == "griddle" else 0.215)
+        )
         q_lift[sh_r_qadr] = float(np.clip(q_lift[sh_r_qadr] + sh_lift, 0.0, 2.20))
         q_lift = self.topology.apply_couplings(q_lift, clamp_limits=True)
 
@@ -987,14 +1001,19 @@ class UnweldedPancakeCookingController:
             q_drop_pre[sh_r_qadr] = float(np.clip(q_drop_pre[sh_r_qadr] + 0.08, 0.0, 2.20))
             q_drop_pre[ev_r_qadr] = float(np.clip(q_drop_pre[ev_r_qadr] + 0.11, -0.5, 2.2))
         else:
-            q_drop_pre[ev_r_qadr] = float(np.clip(q_drop_pre[ev_r_qadr] - 0.18, -0.5, 2.2))
+            ev_drop = -0.19 if self.use_initial_pose_feedback else -0.18
+            q_drop_pre[ev_r_qadr] = float(np.clip(q_drop_pre[ev_r_qadr] + ev_drop, -0.5, 2.2))
         q_drop_pre = self.topology.apply_couplings(q_drop_pre, clamp_limits=True)
 
-        # Crisp forearm pronation + shoulder roll flick (125+ deg blade inversion + ~13 cm drop
-        # height so pancake cleanly completes 180-deg tumble to cos(theta) = -1.00!).
+        # Crisp forearm pronation + shoulder roll flick (125+ deg blade inversion + ~13-16.5 cm
+        # drop height so pancake cleanly completes 180-deg tumble to cos(theta) = -1.00!).
         q_flip = q_drop_pre.copy()
         q_flip[ps_r_qadr] = -1.57
-        sr_add = 0.72 if self.flip_target == "griddle" else 0.60
+        sr_add = (
+            0.74
+            if (self.use_initial_pose_feedback and self.flip_target == "plate")
+            else (0.72 if self.flip_target == "griddle" else 0.60)
+        )
         q_flip[sr_r_qadr] = float(np.clip(q_flip[sr_r_qadr] + sr_add, -1.55, 1.55))
         fl_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["flexion_r"]])
         q_flip[fl_r_qadr] = -0.35
@@ -1029,10 +1048,85 @@ class UnweldedPancakeCookingController:
             "s2_final_park": q_park,
         }
 
+    def _adapt_stage2_to_griddle_pancake(
+        self, model: mujoco.MjModel, data: mujoco.MjData
+    ) -> None:
+        """Re-target Stage 2 spatula scoop & flip to the settled pancake XY on the griddle.
+
+        Called ONLY when ``use_initial_pose_feedback=True`` (opt-in RL distillation teacher
+        matching the live pancake XYZ already present in ``obs[1515:1518]``).
+        """
+        if self._pk_bid < 0 or self.mode != "qp_pancake":
+            return
+        gx, gy = GRIDDLE_CENTER_XY
+        pk_xyz = data.body(self._pk_bid).xpos
+        # Nominal settled pancake rests near (gx - 0.024, gy - 0.004); keep bounded IK window
+        # (dy_g in [-6mm, +10mm], dx_g in [-6mm, +6mm]) so spatula clears griddle rim cleanly
+        # while catching +Y ladle-bounce trials cleanly on the flip edge.
+        dx_g = float(np.clip(float(pk_xyz[0]) - (gx - 0.024), -0.006, 0.006))
+        dy_g = float(np.clip(float(pk_xyz[1]) - (gy - 0.004), -0.006, 0.010))
+        pk_est_x = gx - 0.048 + dx_g
+        pk_est_y = gy - 0.004 + dy_g
+        z_flush = GRIDDLE_SURFACE_Z + 0.022
+        scoop_dx = 0.025 if self.flip_target == "griddle" else 0.026
+        sp_align = np.array([pk_est_x - 0.125, pk_est_y, z_flush], dtype=np.float64)
+        sp_scoop = np.array([pk_est_x + scoop_dx, pk_est_y, z_flush - 0.003], dtype=np.float64)
+        l_park = np.array([0.23, -0.06, 0.98], dtype=np.float64)
+        q_cook_a = self._keyframes["s1_ladle_retract_cook_a"]
+
+        q_align = self._solve_blade_pose(model, sp_align, l_park, q_cook_a, pro_sup_r=1.52)
+        q_scoop = self._solve_blade_pose(model, sp_scoop, l_park, q_align, pro_sup_r=1.52)
+
+        el_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["elbow_flexion_r"]])
+        sh_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["shoulder_elv_r"]])
+        ev_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["elv_angle_r"]])
+        ps_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["pro_sup_r"]])
+        sr_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["shoulder_rot_r"]])
+        fl_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["flexion_r"]])
+
+        q_lift = q_scoop.copy()
+        el_lift = 0.40 if self.flip_target == "plate" else 0.36
+        sh_lift = 0.235 if self.flip_target == "plate" else 0.21
+        q_lift[el_r_qadr] = float(np.clip(q_lift[el_r_qadr] + el_lift, 0.0, 2.25))
+        q_lift[sh_r_qadr] = float(np.clip(q_lift[sh_r_qadr] + sh_lift, 0.0, 2.20))
+        q_lift = self.topology.apply_couplings(q_lift, clamp_limits=True)
+
+        q_drop_pre = q_lift.copy()
+        if self.flip_target == "griddle":
+            q_drop_pre[el_r_qadr] = float(np.clip(q_drop_pre[el_r_qadr] + 0.08, 0.0, 2.25))
+            q_drop_pre[sh_r_qadr] = float(np.clip(q_drop_pre[sh_r_qadr] + 0.08, 0.0, 2.20))
+            q_drop_pre[ev_r_qadr] = float(np.clip(q_drop_pre[ev_r_qadr] + 0.11, -0.5, 2.2))
+        else:
+            ev_drop = -0.195 - 1.5 * dx_g
+            q_drop_pre[ev_r_qadr] = float(np.clip(q_drop_pre[ev_r_qadr] + ev_drop, -0.5, 2.2))
+        q_drop_pre = self.topology.apply_couplings(q_drop_pre, clamp_limits=True)
+
+        q_flip = q_drop_pre.copy()
+        q_flip[ps_r_qadr] = -1.57
+        sr_add = 0.68 if self.flip_target == "plate" else 0.72
+        q_flip[sr_r_qadr] = float(np.clip(q_flip[sr_r_qadr] + sr_add, -1.55, 1.55))
+        q_flip[fl_r_qadr] = -0.35
+        q_flip = self.topology.apply_couplings(q_flip, clamp_limits=True)
+
+        q_clear_after = q_flip.copy()
+        q_clear_after[el_r_qadr] = float(np.clip(q_clear_after[el_r_qadr] + 0.30, 0.0, 2.25))
+        q_clear_after[sh_r_qadr] = float(np.clip(q_clear_after[sh_r_qadr] + 0.32, 0.0, 2.20))
+        q_clear_after[ev_r_qadr] = float(np.clip(q_clear_after[ev_r_qadr] + 0.25, -0.5, 2.20))
+        q_clear_after = self.topology.apply_couplings(q_clear_after, clamp_limits=True)
+
+        self._keyframes["s2_spatula_align_left"] = q_align
+        self._keyframes["s2_spatula_slide_under"] = q_scoop
+        self._keyframes["s2_spatula_lift_clear"] = q_lift
+        self._keyframes["s2_spatula_move_to_drop"] = q_drop_pre
+        self._keyframes["s2_spatula_flip_invert"] = q_flip
+        self._keyframes["s2_spatula_flip_hold"] = q_flip
+        self._keyframes["s2_post_flip_cook_or_settle"] = q_clear_after
+
     def reset(self, tonic: float = 0.05, start_time_s: float = 0.0) -> None:
         self.balance.reset(tonic, start_time_s)
         self._start_time = float(start_time_s)
         self._q_cmd = self._q_stand.copy()
+        self._griddle_pose_adapted = False
         self.last_info = {}
 
     def capture_state(self) -> dict[str, Any]:
@@ -1065,6 +1159,13 @@ class UnweldedPancakeCookingController:
         for idx, (pname, t0, t1) in enumerate(self._bounds):
             if t_rel <= t1 or idx == len(self._bounds) - 1:
                 phase_name = pname
+                if (
+                    self.use_initial_pose_feedback
+                    and not self._griddle_pose_adapted
+                    and phase_name == "s2_spatula_align_left"
+                ):
+                    self._adapt_stage2_to_griddle_pancake(model, data)
+                    self._griddle_pose_adapted = True
                 q_from = self._q_stand if idx == 0 else self._keyframes[self._bounds[idx - 1][0]]
                 q_to = self._keyframes[pname]
                 u_t = min(1.0, max(0.0, (t_rel - t0) / max(t1 - t0, 1e-9)))

@@ -41,6 +41,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rl import decoupled_actor as da  # noqa: E402
+from rl import physics_ml_utils as pmu  # noqa: E402
 from rl import recurrent_actor as ra  # noqa: E402
 from rl.distill_qp_policy import (  # noqa: E402
     _NumpyAdamMLP,
@@ -87,6 +88,8 @@ def _step_domestic_episode(
     push_duration_s: float = 0.0,
     dart_action_sigma: float = 0.0,
     dart_push_n: float = 0.0,
+    rescue_tilt_deg: float = 0.0,
+    rescue_steps: int = 35,
     rng: np.random.Generator | None = None,
     collect: bool = False,
 ) -> dict[str, Any]:
@@ -115,6 +118,7 @@ def _step_domestic_episode(
     act_list: list[np.ndarray] = []
     ra.reset_any_policy_numpy(compiled)
     end_tilt = 0.0
+    rescue_rem = 0
 
     # Task-specific handles & accumulators
     if task == "fruit_juicing":
@@ -265,8 +269,20 @@ def _step_domestic_episode(
         elif compiled is not None and float(beta) < 1.0:
             u_stu = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64)
             assert u_teacher is not None
-            # Smooth convex DAgger blending (zero 100 Hz Bernoulli chatter!).
-            ctrl = float(beta) * u_teacher + (1.0 - float(beta)) * u_stu
+            tilt_now = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+            pz_now = float(data.body(pelvis_id).xpos[2])
+            if (
+                float(rescue_tilt_deg) > 0.0
+                and rescue_rem <= 0
+                and (tilt_now > float(rescue_tilt_deg) or pz_now < 0.85)
+            ):
+                rescue_rem = max(1, int(rescue_steps))
+            if rescue_rem > 0:
+                ctrl = u_teacher
+                rescue_rem -= 1
+            else:
+                # Smooth convex DAgger blending (zero 100 Hz Bernoulli chatter!).
+                ctrl = float(beta) * u_teacher + (1.0 - float(beta)) * u_stu
         else:
             assert u_teacher is not None
             ctrl = u_teacher
@@ -288,11 +304,21 @@ def _step_domestic_episode(
         # Anchor teacher smoothness state to actual executed ctrl during DAgger/DART
         # so _a_prev never diverges into an unexecuted parallel trajectory (zero phase lag!).
         if teacher is not None:
+            st1 = getattr(teacher, "stage1", None)
+            if st1 is not None:
+                sb1 = getattr(st1, "stand_balance", None)
+                if sb1 is not None and hasattr(sb1, "_a_prev"):
+                    leg_m = getattr(st1, "_leg_musc", None)
+                    if leg_m is not None:
+                        sb1._a_prev[leg_m] = ctrl[leg_m]
+                    else:
+                        sb1._a_prev[:ACTION_DIM] = ctrl
+                if hasattr(st1, "ap"):
+                    st1.ap[:ACTION_DIM] = ctrl
             for bal_attr in ("balance", "stand_balance", "s2_balance"):
                 bal_obj = getattr(teacher, bal_attr, None)
                 if bal_obj is not None and hasattr(bal_obj, "_a_prev"):
                     bal_obj._a_prev[:ACTION_DIM] = ctrl
-                    break
         aborted = False
         for _ in range(frame_skip):
             data.xfrc_applied[:] = 0.0
@@ -507,6 +533,9 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
     beta = float(job["beta"])
     dart_action_sigma = float(job.get("dart_action_sigma", 0.0))
     dart_push_n = float(job.get("dart_push_n", 0.0))
+    rescue_tilt_deg = float(job.get("rescue_tilt_deg", 0.0))
+    rescue_steps = int(job.get("rescue_steps", 35))
+    use_pose_fb = bool(job.get("use_initial_pose_feedback", True))
     policy_dict = job["policy_dict"]
     compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
     rng = np.random.default_rng(seed)
@@ -563,11 +592,12 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
             push_start = 5.80
             push_dur = 0.15
         else:
-            dx = float(rng.uniform(-0.006, 0.006))
-            dy = float(rng.uniform(-0.006, 0.006))
+            dx = float(rng.uniform(-0.0065, 0.0065))
+            dy = float(rng.uniform(-0.0065, 0.0065))
             m_scale = float(rng.uniform(0.90, 1.20))
-            if ep_mod % 3 == 0:
-                push_force = (float(rng.uniform(-35.0, 35.0)), 0.0, 0.0)
+            if ep_mod % 2 == 1:
+                sign = 1.0 if (ep_mod % 4 == 1) else -1.0
+                push_force = (sign * float(rng.uniform(18.0, 35.0)), 0.0, 0.0)
                 push_start = float(rng.uniform(5.2, 6.2))
                 push_dur = 0.15
         spec, _ = pcq.build_pancake_cooking_scene_spec(
@@ -608,10 +638,16 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
 
     topo = wqp.build_coupling_topology()
     if task == "fruit_juicing":
-        teacher: Any = fjq.UnweldedFruitJuicingController(model, topo, data_ref=data)
+        teacher: Any = fjq.UnweldedFruitJuicingController(
+            model, topo, data_ref=data, use_initial_pose_feedback=use_pose_fb
+        )
     elif task == "pancake_cooking":
         teacher = pcq.UnweldedPancakeCookingController(
-            model, topo, data_ref=data, flip_target=flip_target
+            model,
+            topo,
+            data_ref=data,
+            flip_target=flip_target,
+            use_initial_pose_feedback=use_pose_fb,
         )
     else:
         teacher = lhq.UnweldedLaundryHandlingController(
@@ -637,6 +673,8 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         push_duration_s=push_dur,
         dart_action_sigma=dart_action_sigma,
         dart_push_n=dart_push_n,
+        rescue_tilt_deg=rescue_tilt_deg,
+        rescue_steps=rescue_steps,
         rng=rng,
         collect=True,
     )
@@ -1002,6 +1040,10 @@ def distill_domestic_policy(
     gru_dim: int = 128,
     chunk_len: int = 128,
     transition_weight: float = 0.0,
+    torque_loss_weight: float = 0.0,
+    rescue_tilt_deg: float = 0.0,
+    rescue_steps: int = 35,
+    use_initial_pose_feedback: bool = True,
     select_heldout: int = 0,
     epochs: int = 90,
     batch_size: int = 512,
@@ -1032,6 +1074,11 @@ def distill_domestic_policy(
     # keeping low-inertia wrist/finger muscles accurately supervised (prevents
     # 50 ms finger-velocity explosions that destabilize closed-loop MLP balance).
     f0_weights = compute_f0_loss_weights(m0, min_weight=0.6, max_weight=2.5)
+    torque_ops = (
+        pmu.build_muscle_torque_operator(m0)
+        if (arch == "decoupled_gru" and float(torque_loss_weight) > 0.0)
+        else None
+    )
 
     use_torch = False
     if device != "numpy":
@@ -1053,12 +1100,13 @@ def distill_domestic_policy(
 
     all_obs: list[np.ndarray] = []
     all_act: list[np.ndarray] = []
+    anchor_ep_count = 0
     obs_mean: np.ndarray | None = None
     obs_std: np.ndarray | None = None
     current_policy: dict[str, Any] | None = None
     best_policy: dict[str, Any] | None = None
     best_eval: dict[str, Any] | None = None
-    best_rank: tuple[int, int, int, float, float] = (-1, -1, -1, -1e9, -1e9)
+    best_rank: tuple[int, int, int, int, float, float] = (-1, -1, -1, -1, -1e9, -1e9)
     round_logs: list[dict[str, Any]] = []
     ctx = multiprocessing.get_context("spawn")
     train_rng = np.random.default_rng(int(seed) + 1000)
@@ -1141,6 +1189,9 @@ def distill_domestic_policy(
                     "beta": float(ep_beta),
                     "dart_action_sigma": float(dart_sigma_task if use_dart else 0.0),
                     "dart_push_n": float(dart_push_task if use_dart else 0.0),
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "rescue_steps": int(rescue_steps),
+                    "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     "policy_dict": current_policy,
                 }
             )
@@ -1151,9 +1202,21 @@ def distill_domestic_policy(
             eps = [_collect_domestic_episode(j) for j in jobs]
 
         for ep in eps:
-            if ep["obs"].shape[0] > 0:
-                all_obs.append(ep["obs"])
-                all_act.append(ep["act"])
+            if ep["obs"].shape[0] <= 0:
+                continue
+            # Filter out unrecoverable/failed teacher demonstrations on Round 0 when
+            # pose-feedback teacher is active so failed flips never pollute the anchor buffer!
+            if r_idx == 0 and task == "pancake_cooking" and not bool(ep.get("passed", False)):
+                continue
+            all_obs.append(ep["obs"])
+            all_act.append(ep["act"])
+        if r_idx == 0 and not all_obs:
+            for ep in eps:
+                if ep["obs"].shape[0] > 0:
+                    all_obs.append(ep["obs"])
+                    all_act.append(ep["act"])
+        if r_idx == 0:
+            anchor_ep_count = len(all_obs)
 
         x_all = np.concatenate(all_obs, axis=0).astype(np.float32, copy=False)[-240000:]
         y_all = np.concatenate(all_act, axis=0).astype(np.float32, copy=False)[-240000:]
@@ -1167,7 +1230,7 @@ def distill_domestic_policy(
         if isinstance(mlp, ra.DecoupledGRUSequenceTrainer):
             max_ep_buf = 300
             if len(all_obs) > max_ep_buf:
-                anchor_n = int(episodes_per_round)
+                anchor_n = max(1, min(anchor_ep_count, max_ep_buf // 3))
                 keep_recent = max_ep_buf - anchor_n
                 win_obs = all_obs[:anchor_n] + all_obs[-keep_recent:]
                 win_act = all_act[:anchor_n] + all_act[-keep_recent:]
@@ -1186,10 +1249,12 @@ def distill_domestic_policy(
                 ep_act_w,
                 f0_weights,
                 epochs=int(epochs),
-                ep_batch_size=max(4, min(16, len(ep_obs_n))),
+                ep_batch_size=max(4, min(8, len(ep_obs_n))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                torque_ops=torque_ops,
+                torque_loss_weight=float(torque_loss_weight),
                 rng=train_rng,
             )
             train_loss = 0.5 * (lb + lm)
@@ -1210,6 +1275,9 @@ def distill_domestic_policy(
                     "num_episodes": len(ep_obs_n),
                     "gru_dim": int(gru_dim),
                     "chunk_len": int(chunk_len),
+                    "torque_loss_weight": float(torque_loss_weight),
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     "loss_bal": round(lb, 6),
                     "loss_man": round(lm, 6),
                     "train_mse": round(float(train_loss), 6),
@@ -1272,7 +1340,14 @@ def distill_domestic_policy(
             )
             sel_passed = int(sel_ev["passed_count"])
             sel_total = int(sel_ev["total_trials"])
-        rank = (score, sel_passed, upright_cnt, -max_tet, -float(train_loss))
+        rank = (
+            1 if bool(ev["passed"]) else 0,
+            int(score) + int(sel_passed),
+            int(sel_passed),
+            int(upright_cnt),
+            -max_tet,
+            -float(train_loss),
+        )
         r_rec: dict[str, Any] = {
             "round": r_idx + 1,
             "beta": round(float(base_beta), 4),
@@ -1356,6 +1431,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--torque-loss-weight", type=float, default=0.0)
+    parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
+    parser.add_argument("--rescue-steps", type=int, default=35)
+    parser.add_argument("--no-initial-pose-feedback", action="store_true")
     parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
@@ -1377,6 +1456,10 @@ def main(argv: list[str] | None = None) -> int:
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
+        torque_loss_weight=args.torque_loss_weight,
+        rescue_tilt_deg=args.rescue_tilt_deg,
+        rescue_steps=args.rescue_steps,
+        use_initial_pose_feedback=not args.no_initial_pose_feedback,
         select_heldout=args.select_heldout,
         epochs=args.epochs,
         batch_size=args.batch_size,

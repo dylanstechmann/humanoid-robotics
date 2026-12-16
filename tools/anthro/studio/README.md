@@ -15,16 +15,17 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, twenty-five one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, twenty-six one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
   `unwelded_bimanual_tote`, `unwelded_chained_workflow`, `unwelded_bipedal_step`,
   `unwelded_bipedal_step_neural`, `unwelded_yaw_turn`, `unwelded_walk_and_pick`,
-  `unwelded_lunar_step`, `unwelded_soccer_goalie`, `unwelded_tennis_rally`,
-  `unwelded_fruit_juicing`, `unwelded_pancake_cooking`, `unwelded_laundry_handling`,
-  `unwelded_laundry_handling_neural`, `unwelded_modular_assembly`,
-  `unwelded_modular_assembly_neural`, `unwelded_sapling_planting`),
+  `unwelded_lunar_step`, `unwelded_lunar_step_neural`, `unwelded_soccer_goalie`,
+  `unwelded_tennis_rally`, `unwelded_fruit_juicing`, `unwelded_pancake_cooking`,
+  `unwelded_laundry_handling`, `unwelded_laundry_handling_neural`,
+  `unwelded_modular_assembly`, `unwelded_modular_assembly_neural`,
+  `unwelded_sapling_planting`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -304,5 +305,21 @@ clarity, and `smoke_untrained.json` index-0 policy discovery order:
 `PlaybackStateSnapshot.controller_kind` (`"qp"` vs `"neural_gru"`) drives a live
 `NEURAL GRU (zero-QP)` badge in `viewer_plugin.py`, and `NeuralTaskController`
 captures/restores `(h_bal, h_man, obs_state, last_info)` alongside
-`SafetyRigMonitor` history so all three neural presets achieve `0.000e+00`
+`SafetyRigMonitor` history so all neural presets achieve `0.000e+00`
 (`<= 1e-12`) on-grid and mid-hold `SimHistory` scrub/resume parity.
+
+## Milestone 26 Preset: Zero-QP Lunar (0.165 g) Recurrent GRU Playback (`26` Total Presets)
+
+One additional Milestone 26 floating-base (`pelvis_weld_stand=False`) zero-QP
+planetary recurrent preset extends the studio workspace to `26` presets while
+preserving all `25` M14-M25 presets, `OBS_DIM=1515`, `SIMULATION ONLY / smoke_untrained`
+status clarity, and `smoke_untrained.json` index-0 policy discovery order:
+
+- `unwelded_lunar_step_neural` -> `physics_unwelded_lunar_step_neural`:
+  zero-QP promoted `256+256` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/trained_bipedal_step_moon_gru_colab.json`)
+  executing a full `7.2 s` floating-base 416-muscle Moon (`0.165 g`) bipedal
+  gait cycle (`3/3` canonical `9.71 deg` tilt, `10/12` strict upright unseen
+  `seed=9001` held-out pass, `min_pz = 0.9192 m`, `max_tilt = 11.58 deg`,
+  `fwd = +0.1204 m`, `0.000e+00` on-grid and mid-hold `SimHistory` scrub/resume
+  parity).

@@ -67,6 +67,7 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_yaw_turn_qp",
     "physics_unwelded_loco_manip_qp",
     "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
     "physics_unwelded_soccer_goalie_qp",
     "physics_unwelded_tennis_rally_qp",
     "physics_unwelded_fruit_juicing_qp",
@@ -95,6 +96,7 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_yaw_turn",
     "unwelded_walk_and_pick",
     "unwelded_lunar_step",
+    "unwelded_lunar_step_neural",
     "unwelded_soccer_goalie",
     "unwelded_tennis_rally",
     "unwelded_fruit_juicing",
@@ -294,6 +296,22 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "play_mode": "physics_unwelded_lunar_step_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
+    },
+    "unwelded_lunar_step_neural": {
+        "label": "Lunar Step 7.2s (0.165 g Neural GRU)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "gravity_g": 0.165,
+        "physical_covering": "none",
+        "play_mode": "physics_unwelded_lunar_step_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/trained_bipedal_step_moon_gru_colab.json"
+        ),
     },
     "unwelded_soccer_goalie": {
         "label": "Unwelded Soccer Goalie",

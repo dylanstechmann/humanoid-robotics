@@ -207,6 +207,8 @@ class PancakeObsBuilder:
         flip_target: str = "plate",
         total_steps: int = 1150,
     ) -> None:
+        import mujoco
+
         from tools.anthro import pancake_cooking_qp as pcq
 
         del data_ref
@@ -214,6 +216,8 @@ class PancakeObsBuilder:
         self.flip_target = str(flip_target)
         self.total_steps = int(total_steps)
         self.primary_bid = int(model.body(pcq.PANCAKE_BODY_NAME).id)
+        self.pk_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, pcq.PANCAKE_GEOM_NAME))
+        self.hot_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, pcq.GRIDDLE_HOT_GEOM))
         self.side_a_s = 0.0
         self.side_b_s = 0.0
         self.hot_contacts = 0
@@ -235,14 +239,24 @@ class PancakeObsBuilder:
         ppos = data.body(self.primary_bid).xpos
         pk_up = data.body(self.primary_bid).xmat.reshape(3, 3)[:, 2]
         gx, gy = pcq.GRIDDLE_CENTER_XY
-        on_griddle = (
-            math.hypot(float(ppos[0]) - gx, float(ppos[1]) - gy) <= 0.16
-            and 0.80 <= float(ppos[2]) <= 0.88
-        )
+        on_griddle = False
+        for cid in range(int(data.ncon)):
+            con = data.contact[cid]
+            g1, g2 = int(con.geom1), int(con.geom2)
+            if (g1 == self.pk_gid and g2 == self.hot_gid) or (
+                g2 == self.pk_gid and g1 == self.hot_gid
+            ):
+                on_griddle = True
+                break
+        if not on_griddle:
+            on_griddle = (
+                math.hypot(float(ppos[0]) - gx, float(ppos[1]) - gy) <= 0.135
+                and abs(float(ppos[2]) - (pcq.GRIDDLE_SURFACE_Z + pcq.PANCAKE_HALF_H_M)) <= 0.025
+            )
         if on_griddle and dt > 0.0:
-            if float(pk_up[2]) > 0.5:
+            if float(pk_up[2]) > 0.85:
                 self.side_a_s += dt
-            elif float(pk_up[2]) < -0.5:
+            elif float(pk_up[2]) < -0.85:
                 self.side_b_s += dt
 
         prog = float(ctrl_step) / float(max(1, int(self.total_steps)))
@@ -276,6 +290,164 @@ class PancakeObsBuilder:
         self.side_b_s = float(state["side_b_s"])
         self.hot_contacts = int(state["hot_contacts"])
         self._last_sim_t = float(state["last_sim_t"])
+        self.total_steps = int(state["total_steps"])
+
+
+class FruitJuicingObsBuilder:
+    """Builds 1531-dim fruit juicing observations with scrub-safe juice yield state."""
+
+    def __init__(
+        self,
+        model: Any,
+        data_ref: Any,
+        *,
+        total_steps: int = 1860,
+    ) -> None:
+        import mujoco
+
+        from tools.anthro import fruit_juicing_qp as fjq
+
+        del data_ref
+        self.task = "fruit_juicing"
+        self.total_steps = int(total_steps)
+        self.primary_bid = int(model.body(fjq.FRUIT_BODY_NAME).id)
+        self.fruit_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, fjq.FRUIT_GEOM_NAME)
+        )
+        self.plunger_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, fjq.JUICER_PLUNGER_GEOM)
+        )
+        self.cup_sid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "juicer_press_cup_site")
+        )
+        lever_jid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, fjq.JUICER_LEVER_JOINT)
+        )
+        self.lever_qadr = int(model.jnt_qposadr[lever_jid])
+        self.juice_ml = 0.0
+        self.pinches = 0
+        self._last_sim_t = 0.0
+
+    def reset(self, model: Any, data: Any) -> None:
+        del model
+        self.juice_ml = 0.0
+        self.pinches = 0
+        self._last_sim_t = float(data.time)
+
+    def build(self, model: Any, data: Any, monitor: Any, ctrl_step: int) -> Any:
+        import mujoco
+        import numpy as np
+
+        from rl import domestic_env as denv
+        from tools.anthro import compose_anthro_scene, fruit_juicing_qp as fjq
+
+        dt = max(0.0, float(data.time) - self._last_sim_t)
+        self._last_sim_t = float(data.time)
+        f_center = data.body(self.primary_bid).xpos
+        cup_xy = data.site_xpos[self.cup_sid][:2]
+        in_cup = (
+            math.hypot(float(f_center[0] - cup_xy[0]), float(f_center[1] - cup_xy[1])) <= 0.072
+            and (compose_anthro_scene.WORKBENCH_SURFACE_Z + 0.025)
+            <= float(f_center[2])
+            <= (compose_anthro_scene.WORKBENCH_SURFACE_Z + 0.185)
+        )
+        if in_cup and dt > 0.0:
+            fbuf = np.zeros(6, dtype=np.float64)
+            crush = 0.0
+            for cid in range(int(data.ncon)):
+                con = data.contact[cid]
+                g1, g2 = int(con.geom1), int(con.geom2)
+                if (g1 == self.plunger_gid and g2 == self.fruit_gid) or (
+                    g2 == self.plunger_gid and g1 == self.fruit_gid
+                ):
+                    fbuf.fill(0.0)
+                    mujoco.mj_contactForce(model, data, cid, fbuf)
+                    crush += abs(float(fbuf[0]))
+            if crush > fjq.CRUSH_FORCE_THRESHOLD_N:
+                self.juice_ml = min(
+                    fjq.MAX_CITRUS_YIELD_ML,
+                    self.juice_ml
+                    + fjq.YIELD_ML_PER_NS * (crush - fjq.CRUSH_FORCE_THRESHOLD_N) * dt,
+                )
+
+        f_up = data.body(self.primary_bid).xmat.reshape(3, 3)[:, 2]
+        prog = float(ctrl_step) / float(max(1, int(self.total_steps)))
+        return denv.extract_domestic_obs(
+            model,
+            data,
+            task="fruit_juicing",
+            primary_bid=self.primary_bid,
+            monitor=monitor,
+            primary_state_vec=(float(f_up[0]), float(f_up[1]), float(f_up[2])),
+            task_metric_vec=(float(data.qpos[self.lever_qadr]), self.juice_ml / 50.0, 0.0),
+            hazard_signal=float(self.pinches > 0),
+            progress_norm=prog,
+        )
+
+    def capture_state(self) -> dict[str, Any]:
+        return {
+            "juice_ml": float(self.juice_ml),
+            "pinches": int(self.pinches),
+            "last_sim_t": float(self._last_sim_t),
+            "total_steps": int(self.total_steps),
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        self.juice_ml = float(state["juice_ml"])
+        self.pinches = int(state["pinches"])
+        self._last_sim_t = float(state["last_sim_t"])
+        self.total_steps = int(state["total_steps"])
+
+
+class TennisObsBuilder:
+    """Builds 1531-dim tennis rally observations with scrub-safe launch tracking."""
+
+    def __init__(
+        self,
+        model: Any,
+        data_ref: Any,
+        *,
+        launch_time_s: float = 0.55,
+        total_steps: int = 280,
+    ) -> None:
+        from tools.anthro import tennis_rally_qp as tr
+
+        del data_ref
+        self.task = "tennis_rally"
+        self.launch_time_s = float(launch_time_s)
+        self.total_steps = int(total_steps)
+        self.ball_bid = int(model.body(tr.TENNIS_BALL_BODY_NAME).id)
+        self._launched = False
+
+    def reset(self, model: Any, data: Any) -> None:
+        del model, data
+        self._launched = False
+
+    def build(self, model: Any, data: Any, monitor: Any, ctrl_step: int) -> Any:
+        del ctrl_step
+        from rl import sports_env as senv
+
+        if float(data.time) >= self.launch_time_s - 1e-6:
+            self._launched = True
+        return senv.extract_sports_obs(
+            model,
+            data,
+            task="tennis_rally",
+            ball_bid=self.ball_bid,
+            monitor=monitor,
+            phase_code=0.5 if self._launched else 0.0,
+        )
+
+    def capture_state(self) -> dict[str, Any]:
+        return {
+            "launch_time_s": float(self.launch_time_s),
+            "launched": bool(self._launched),
+            "total_steps": int(self.total_steps),
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        self.launch_time_s = float(state["launch_time_s"])
+        self._launched = bool(state["launched"])
         self.total_steps = int(state["total_steps"])
 
 
@@ -365,6 +537,18 @@ def make_task_obs_builder(
             data_ref,
             flip_target="plate",
             total_steps=1150 if total_steps is None else int(total_steps),
+        )
+    if task == "fruit_juicing":
+        return FruitJuicingObsBuilder(
+            model,
+            data_ref,
+            total_steps=1860 if total_steps is None else int(total_steps),
+        )
+    if task == "tennis_rally":
+        return TennisObsBuilder(
+            model,
+            data_ref,
+            total_steps=280 if total_steps is None else int(total_steps),
         )
     if task == "bipedal_step":
         return BipedalObsBuilder(

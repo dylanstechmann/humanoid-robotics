@@ -389,11 +389,13 @@ class UnweldedSaplingPlantingController:
         covering: str = "elastomer_rubber",
         gravity_g: float = 1.0,
         stage1_phase_steps: dict[str, int] | None = None,
+        use_initial_pose_feedback: bool = False,
     ) -> None:
         self.model = model
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
         self.covering = str(covering)
         self.gravity_g = float(gravity_g)
+        self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
 
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
@@ -415,8 +417,15 @@ class UnweldedSaplingPlantingController:
         cadence = 1.60 if self._use_grav_scale else 1.0
 
         # Freeze t = 0 target sites once (zero moving-object pose oracle).
+        sap_x0 = float(SAPLING_STAGE_XY[0])
+        sap_y0 = float(SAPLING_STAGE_XY[1])
+        if self.use_initial_pose_feedback:
+            s_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, SAPLING_BODY_NAME)
+            if s_bid >= 0:
+                sap_x0 = float(d_init.body(s_bid).xpos[0])
+                sap_y0 = float(d_init.body(s_bid).xpos[1])
         self._sap_t0 = np.array(
-            [float(SAPLING_STAGE_XY[0]), float(SAPLING_STAGE_XY[1]), compose_anthro_scene.WORKBENCH_SURFACE_Z],
+            [sap_x0, sap_y0, compose_anthro_scene.WORKBENCH_SURFACE_Z],
             dtype=np.float64,
         )
         self._cav_t0 = d_init.site(PLANTER_CAVITY_SITE).xpos.copy()
@@ -578,8 +587,8 @@ class UnweldedSaplingPlantingController:
         # Target open fingertips/palms gently onto both compliant front soil-collar pads.
         r_hover = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + 0.075], dtype=np.float64)
         l_hover = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + 0.075], dtype=np.float64)
-        z_tamp_r = -0.012 if self._use_grav_scale else -0.010
-        z_tamp_l = -0.012 if self._use_grav_scale else -0.008
+        z_tamp_r = -0.014 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.010
+        z_tamp_l = -0.012 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.008
         r_tamp = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_r], dtype=np.float64)
         l_tamp = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_l], dtype=np.float64)
 

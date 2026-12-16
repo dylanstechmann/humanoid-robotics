@@ -878,6 +878,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_lunar_step_neural",
         )
 
     @staticmethod
@@ -895,6 +896,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     def _is_neural_task_mode(mode: str) -> bool:
         return mode in (
             "physics_unwelded_bipedal_step_neural",
+            "physics_unwelded_lunar_step_neural",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_neural",
         )
@@ -929,6 +931,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_lunar_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
             "physics_unwelded_fruit_juicing_qp",
@@ -961,6 +964,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_lunar_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
             "physics_unwelded_fruit_juicing_qp",
@@ -2457,10 +2461,18 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     transfer_shift_steps=135,
                     swing_steps=60,
                 )
-            elif self.play_mode == "physics_unwelded_bipedal_step_neural":
+            elif self.play_mode in (
+                "physics_unwelded_bipedal_step_neural",
+                "physics_unwelded_lunar_step_neural",
+            ):
                 from tools.anthro.studio import neural_task_controller as ntc
 
-                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES["bipedal_step"]
+                pol_key = (
+                    "bipedal_step_moon"
+                    if self.play_mode == "physics_unwelded_lunar_step_neural"
+                    else "bipedal_step"
+                )
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES[pol_key]
                 pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
                 if pol_path is None:
                     raise FileNotFoundError(
@@ -4563,6 +4575,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_walk_and_pick"
         elif self.play_mode == "physics_unwelded_lunar_step_qp":
             target_preset = "unwelded_lunar_step"
+        elif self.play_mode == "physics_unwelded_lunar_step_neural":
+            target_preset = "unwelded_lunar_step_neural"
         elif self.play_mode == "physics_unwelded_soccer_goalie_qp":
             target_preset = "unwelded_soccer_goalie"
         elif self.play_mode == "physics_unwelded_tennis_rally_qp":

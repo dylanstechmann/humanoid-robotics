@@ -280,6 +280,45 @@ verification:
 
 ---
 
+## Milestone 26: Physics-Informed ML, Adaptive Teachers & Promoted Lunar (0.165 g) Bipedal Walk -- Completed (Simulation Only)
+
+> **Status (2026-12-16, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0`
+> (`rl/physics_ml_utils.py`, GPU muscle-torque-consistency loss in
+> `rl/recurrent_actor.py` and all four distillers, opt-in adaptive QP teachers,
+> `fruit_juicing` + `multigravity_bipedal_specs` in `rl/heldout_eval.py`,
+> `--gravity-g` in `tools/anthro/promote_recurrent_policy.py`, `26` MuJoCo
+> Studio presets including `unwelded_lunar_step_neural` with `0.000e+00`
+> `SimHistory` scrub/resume parity, `11/11` showcase clips in
+> `robots/anthro-01/showcase/motion-clips.json` at `195.21 KiB <= 250 KiB`, and
+> `29` CI unit test modules). Colab **NVIDIA L4** + **Tesla T4 High-RAM** GPU
+> campaigns (`34.44 CU` account balance delta from `2,413.08` to `2,378.64 CU`
+> across Campaigns 8A-8K, strictly under the `45 CU` cap, `0` active sessions
+> verified) promoted the repository's **first reduced-gravity Lunar (`0.165 g`)
+> zero-QP `7.2 s` floating-base 416-muscle bipedal walking GRU**:
+> `robots/anthro-01/policies/trained_bipedal_step_moon_gru_colab.json`
+> (`256+256`, `3/3` canonical `7.20 s` / `0` collapses / `9.71 deg` tilt /
+> `min_pz = 0.9192 m` / `+0.2046 m` including exact zero-noise Studio `ep=0`,
+> **`10/12` (`83.3% >= 9/12`) unseen `seed=9001` held-out** under the tightened
+> planetary uprightness gate `min_pz >= 0.80 m` & `max_tilt <= 25 deg`,
+> `3.185e-6` 16-step parity). Honest non-promoted advances: `bipedal_step` Mars
+> (`0.378 g`) reached `8/12` strict upright (`11/12` full `7.20 s` survival on
+> v3); `tennis_rally` jumped from `0/12` (`~2050 N` tether) in M25 to **`6/12`
+> (`50%`) unseen `seed=9001`** (`12/12` struck, `11/12` over net, `12/12`
+> `0.0 N` tether, `2/3` canonical on v6); `pancake_cooking` hit `3/3` canonical
+> (`0.0 N` tether, `2/12` held-out on v3; `4/6` selection held-out on v4);
+> ultra-long 2-stage tasks (`fruit_juicing` `18.6 s` and `sapling_planting`
+> `16.5 s`) hit `0/3` end-to-end single-GRU distillation due to the mid-episode
+> balance-controller handoff. Next direction (M27): hierarchical 2-skill /
+> stage-conditioned distillation for `fruit_juicing` and `sapling_planting`,
+> strike-window weighted BPTT for `tennis_rally` (`6/12 -> >= 9/12`), focused
+> Mars (`0.378 g`) zero-noise polish (`8/12 -> >= 9/12`), and an explicit
+> cross-repo Integration Pulse to preview the `11`-clip showcase bundle in
+> `living-settlement-sim`. All safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP

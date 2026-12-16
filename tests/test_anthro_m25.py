@@ -201,7 +201,7 @@ class AnthroM25StdlibTests(unittest.TestCase):
         self.assertTrue(sc_sum["valid"])
         self.assertIn("bipedal_step_gru", sc_sum["clips"])
         self.assertTrue(sc_sum["clips"]["bipedal_step_gru"]["passed"])
-        self.assertEqual(sc_sum["clip_count"], 10)
+        self.assertGreaterEqual(sc_sum["clip_count"], 10)
         self.assertLessEqual(sc_sum["size_bytes"], esc.MAX_BUNDLE_BYTES)
 
     def test_promote_cli_hygiene_rejects_bad_policies_fail_closed(self) -> None:

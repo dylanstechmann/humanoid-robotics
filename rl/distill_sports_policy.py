@@ -39,6 +39,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from rl import physics_ml_utils as pmu  # noqa: E402
 from rl import recurrent_actor as ra  # noqa: E402
 from rl.distill_qp_policy import (  # noqa: E402
     _NumpyAdamMLP,
@@ -116,7 +117,26 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
             court_covering="elastomer_rubber",
         )
         trials = tr.build_default_tennis_trials()[:3]
-        if seed % 2 == 0:
+        ep_idx_opt = job.get("ep_idx")
+        if ep_idx_opt is not None and int(ep_idx_opt) < len(trials):
+            base_feed = trials[int(ep_idx_opt)].feeds[0]
+            start_pos = base_feed.start_pos_m
+            launch_vel = base_feed.launch_vel_mps
+            launch_time_s = float(base_feed.launch_time_s)
+        elif ep_idx_opt is not None:
+            # Balance forehand (2 trials) vs cross-body backhand (1 trial) ~50/50
+            # across randomized episodes so the backhand swing gets equal gradient share.
+            t_slot = (0, 1, 2, 2)[(int(ep_idx_opt) - len(trials)) % 4]
+            base_feed = trials[t_slot].feeds[0]
+            dx = float(rng.uniform(-0.03, 0.03))
+            start_pos = (
+                base_feed.start_pos_m[0] + dx,
+                base_feed.start_pos_m[1],
+                base_feed.start_pos_m[2],
+            )
+            launch_vel = base_feed.launch_vel_mps
+            launch_time_s = float(base_feed.launch_time_s + rng.uniform(-0.02, 0.02))
+        elif seed % 2 == 0:
             base_feed = trials[(seed // 2) % len(trials)].feeds[0]
             start_pos = base_feed.start_pos_m
             launch_vel = base_feed.launch_vel_mps
@@ -174,6 +194,9 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
             )
 
     launch_step = int(round(launch_time_s / (float(model.opt.timestep) * frame_skip)))
+    rescue_tilt_deg = float(job.get("rescue_tilt_deg", 0.0) or 0.0)
+    rescue_steps = int(job.get("rescue_steps", 35) or 35)
+    rescue_rem = 0
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
     ball_launched = False
@@ -206,12 +229,24 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
         obs_list.append(obs)
         act_list.append(u_teacher)
 
+        pel_z_now = float(data.body(pelvis_id).xpos[2])
+        tilt_now = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
         if compiled is not None:
             u_stu = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float32)
             if beta < 1.0:
-                u_exec = np.clip(
-                    float(beta) * u_teacher + (1.0 - float(beta)) * u_stu, 0.0, 1.0
-                ).astype(np.float32)
+                if (
+                    rescue_tilt_deg > 0.0
+                    and rescue_rem <= 0
+                    and (tilt_now > rescue_tilt_deg or pel_z_now < 0.84)
+                ):
+                    rescue_rem = max(1, rescue_steps)
+                if rescue_rem > 0:
+                    u_exec = u_teacher
+                    rescue_rem -= 1
+                else:
+                    u_exec = np.clip(
+                        float(beta) * u_teacher + (1.0 - float(beta)) * u_stu, 0.0, 1.0
+                    ).astype(np.float32)
             else:
                 u_exec = u_teacher
         else:
@@ -222,6 +257,11 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
                 0.0,
                 1.0,
             ).astype(np.float32)
+
+        # Keep teacher smoothness state anchored to executed muscle activations during
+        # DAgger/DART so _a_prev never diverges into an unexecuted parallel trajectory.
+        if hasattr(teacher, "stand_balance") and hasattr(teacher.stand_balance, "_a_prev"):
+            teacher.stand_balance._a_prev[:ACTION_DIM] = u_exec
 
         active_push: np.ndarray | None = None
         for ps0, ps1, pvec in dart_pushes:
@@ -246,7 +286,11 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
             break
         pel_z = float(data.body(pelvis_id).xpos[2])
         tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
-        if pel_z < 0.72 or tilt > 24.0:
+        tet_now = float(monitor.last_step.get("tether_tension_n", 0.0) or 0.0)
+        if pel_z < 0.78 or tilt > 22.0 or tet_now > 5.0:
+            if len(obs_list) > 3:
+                del obs_list[-3:]
+                del act_list[-3:]
             break
 
     return {
@@ -585,6 +629,9 @@ def run_sports_dagger_distillation(
     gru_dim: int = 192,
     chunk_len: int = 128,
     transition_weight: float = 0.0,
+    torque_loss_weight: float = 0.0,
+    rescue_tilt_deg: float = 0.0,
+    rescue_steps: int = 35,
     select_heldout: int = 0,
     rounds: int = 4,
     episodes_per_round: int = 8,
@@ -622,6 +669,11 @@ def run_sports_dagger_distillation(
         )
     else:
         f0_weights = compute_f0_loss_weights(base_model, use_f0_weighting=True)
+    torque_ops = (
+        pmu.build_muscle_torque_operator(base_model)
+        if (arch == "decoupled_gru" and float(torque_loss_weight) > 0.0)
+        else None
+    )
 
     rng = np.random.default_rng(seed)
     if arch == "decoupled_gru":
@@ -663,27 +715,37 @@ def run_sports_dagger_distillation(
     cur_policy: dict[str, Any] | None = None
     best_policy: dict[str, Any] | None = None
     best_eval: dict[str, Any] | None = None
-    best_key = (-1, -1, -1, -1e9)
+    best_key = (-1, -1, -1, -1, -1e9)
     round_logs: list[dict[str, Any]] = []
     t0 = time.perf_counter()
 
     for r_idx in range(int(rounds)):
         beta = 1.0 if r_idx == 0 else max(float(beta_min), float(beta_start) * (float(beta_decay) ** r_idx))
-        dart_sig = (
-            (0.011 if r_idx == 0 else max(0.003, 0.010 * (0.85**r_idx)))
-            if arch == "decoupled_gru"
-            else 0.0
-        )
-        dart_push = (16.0 if r_idx < 3 else 20.0) if arch == "decoupled_gru" else 0.0
+        if arch == "decoupled_gru":
+            if task == "tennis_rally":
+                # Tennis canonical & held-out trials have zero external torso pushes;
+                # gentle action DART (ablation-verified: 6/12 & 12/12 0 N tether vs 3/12 at 0.0)
+                # preserves balance & strike generalization across unseen ball launch offsets.
+                dart_sig = max(0.0015, 0.005 * (0.85**r_idx))
+                dart_push = 0.0
+            else:
+                dart_sig = 0.011 if r_idx == 0 else max(0.003, 0.010 * (0.85**r_idx))
+                dart_push = 16.0 if r_idx < 3 else 20.0
+        else:
+            dart_sig = 0.0
+            dart_push = 0.0
         jobs = [
             {
                 "task": task,
+                "ep_idx": int(ep_i),
                 "seed": int(seed + r_idx * 1000 + ep_i),
                 "beta": float(beta),
                 "horizon_steps": int(horizon_steps),
                 "policy_dict": cur_policy,
                 "dart_action_sigma": float(dart_sig if ep_i >= 3 else 0.0),
                 "dart_push_n": float(dart_push if ep_i >= 3 else 0.0),
+                "rescue_tilt_deg": float(rescue_tilt_deg),
+                "rescue_steps": int(rescue_steps),
             }
             for ep_i in range(int(episodes_per_round))
         ]
@@ -739,10 +801,12 @@ def run_sports_dagger_distillation(
                 ep_act_buf,
                 f0_weights,
                 epochs=int(epochs_per_round),
-                ep_batch_size=max(4, min(16, len(ep_x_norm))),
+                ep_batch_size=max(4, min(8, len(ep_x_norm))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                torque_ops=torque_ops,
+                torque_loss_weight=float(torque_loss_weight),
                 rng=rng,
             )
             loss = 0.5 * (lb + lm)
@@ -763,6 +827,8 @@ def run_sports_dagger_distillation(
                     "gru_dim": int(gru_dim),
                     "chunk_len": int(chunk_len),
                     "transition_weight": float(transition_weight),
+                    "torque_loss_weight": float(torque_loss_weight),
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
                     "backend": backend,
                     "device": resolved_device,
                     "seed": int(seed),
@@ -815,7 +881,7 @@ def run_sports_dagger_distillation(
         )
         sel_passed = 0
         sel_total = 0
-        if int(select_heldout) > 0 and task == "tennis_rally" and int(ev["canonical_passed"]) >= 2:
+        if int(select_heldout) > 0 and task == "tennis_rally" and int(ev["canonical_passed"]) >= 1:
             from rl import heldout_eval as he
 
             sel_ev = he.evaluate_heldout(
@@ -827,7 +893,13 @@ def run_sports_dagger_distillation(
             )
             sel_passed = int(sel_ev["passed_count"])
             sel_total = int(sel_ev["total_trials"])
-        key = (int(ev["canonical_passed"]), sel_passed, int(ev["total_passed"]), -float(loss))
+        key = (
+            1 if ev["all_canonical_passed"] else 0,
+            int(ev["canonical_passed"]) + sel_passed,
+            sel_passed,
+            int(ev["total_passed"]),
+            -float(loss),
+        )
         if key > best_key:
             best_key = key
             best_policy = cur_policy
@@ -855,7 +927,7 @@ def run_sports_dagger_distillation(
             flush=True,
         )
         sel_ok = (int(select_heldout) <= 0) or (
-            sel_total > 0 and sel_passed >= int(math.ceil(0.75 * sel_total))
+            sel_total > 0 and sel_passed >= sel_total
         )
         if ev["all_canonical_passed"] and sel_ok and r_idx >= 2 and eval_shots_limit is None:
             par_chk = (
@@ -907,6 +979,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gru-dim", type=int, default=192)
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--torque-loss-weight", type=float, default=0.0)
+    parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
+    parser.add_argument("--rescue-steps", type=int, default=35)
     parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--episodes-per-round", type=int, default=16)
@@ -933,6 +1008,9 @@ def main(argv: list[str] | None = None) -> int:
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
+        torque_loss_weight=args.torque_loss_weight,
+        rescue_tilt_deg=args.rescue_tilt_deg,
+        rescue_steps=args.rescue_steps,
         select_heldout=args.select_heldout,
         rounds=args.rounds,
         episodes_per_round=args.episodes_per_round,

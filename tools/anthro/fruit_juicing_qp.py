@@ -490,9 +490,11 @@ class UnweldedFruitJuicingController:
         *,
         data_ref: mujoco.MjData | None = None,
         covering: str = "elastomer_rubber",
+        use_initial_pose_feedback: bool = False,
     ) -> None:
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
         self.covering = str(covering)
+        self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
             if model.nkey > 0:
@@ -524,11 +526,23 @@ class UnweldedFruitJuicingController:
         s2_mu = 0.52 if self.covering == "printed_polymer" else 0.72
 
         # Stage 1: zero-oracle tactile UnweldedPickPlaceStepper picking citrus into juicer cup.
+        fruit_init = np.asarray(FRUIT_STAGE_POS, dtype=np.float64)
+        if self.use_initial_pose_feedback:
+            f_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, FRUIT_BODY_NAME)
+            if f_bid >= 0:
+                fruit_init = np.array(
+                    [
+                        float(d_init.body(f_bid).xpos[0]),
+                        float(d_init.body(f_bid).xpos[1]),
+                        float(FRUIT_STAGE_POS[2]),
+                    ],
+                    dtype=np.float64,
+                )
         self.stage1 = ump.UnweldedPickPlaceStepper.for_vial_to_tote(
             model,
             self.topology,
             d_init,
-            initial_vial=np.asarray(FRUIT_STAGE_POS, dtype=np.float64),
+            initial_vial=fruit_init,
             place_object=self._cup_t0.copy() + np.array([-0.012, -0.010, 0.0], dtype=np.float64),
             q_start=self._q_stand,
             lift_height_m=wqp.WorkbenchPickPlaceStepper.VIAL_TO_TOTE_LIFT_HEIGHT_M,

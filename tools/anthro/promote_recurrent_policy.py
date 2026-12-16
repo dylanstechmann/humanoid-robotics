@@ -103,6 +103,7 @@ def run_promotion_gate(
     min_heldout: int = he.HELDOUT_MIN_PASS_DEFAULT,
     heldout_trials: int = he.HELDOUT_TRIALS_DEFAULT,
     heldout_seed: int = he.HELDOUT_SEED_DEFAULT,
+    gravity_g: float = 1.0,
     workers: int = 4,
     parity_seed: int = 25,
     dry_run: bool = False,
@@ -216,6 +217,7 @@ def run_promotion_gate(
                 frame_skip=5,
                 seed=int(parity_seed),
                 gait_period_s=7.2,
+                gravities=(float(gravity_g),),
             )
             if not (
                 bool(canonical_eval.get("all_finite", False))
@@ -227,13 +229,22 @@ def run_promotion_gate(
 
         # Gate 4: Unseen held-out perturbation robustness (>= min_heldout / heldout_trials)
         if int(heldout_trials) > 0 and task in he.SUPPORTED_HELDOUT_TASKS:
-            heldout_eval = he.evaluate_heldout(
-                pol,
-                task,
-                seed=int(heldout_seed),
-                num_trials=int(heldout_trials),
-                workers=int(workers),
-            )
+            if task == "bipedal_step" and abs(float(gravity_g) - 1.0) > 1e-6:
+                heldout_eval = he.evaluate_multigravity_bipedal_heldout(
+                    pol,
+                    seed=int(heldout_seed),
+                    gravities=(float(gravity_g),),
+                    trials_per_gravity=int(heldout_trials),
+                    workers=int(workers),
+                )
+            else:
+                heldout_eval = he.evaluate_heldout(
+                    pol,
+                    task,
+                    seed=int(heldout_seed),
+                    num_trials=int(heldout_trials),
+                    workers=int(workers),
+                )
             if int(heldout_eval["passed_count"]) < int(min_heldout):
                 failures.append(
                     f"heldout_below_gate:{heldout_eval['passed_count']}/{heldout_eval['total_trials']}<{min_heldout}"
@@ -268,6 +279,7 @@ def run_promotion_gate(
         "protective_functions_qualified": False,
         "task": str(task),
         "family": str(family),
+        "gravity_g": round(float(gravity_g), 4),
         "promoted": bool(promoted and not dry_run),
         "all_gates_passed": bool(promoted),
         "dry_run": bool(dry_run),
@@ -293,6 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-heldout", type=int, default=he.HELDOUT_MIN_PASS_DEFAULT)
     parser.add_argument("--heldout-trials", type=int, default=he.HELDOUT_TRIALS_DEFAULT)
     parser.add_argument("--heldout-seed", type=int, default=he.HELDOUT_SEED_DEFAULT)
+    parser.add_argument("--gravity-g", type=float, default=1.0)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
@@ -307,6 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         min_heldout=int(args.min_heldout),
         heldout_trials=int(args.heldout_trials),
         heldout_seed=int(args.heldout_seed),
+        gravity_g=float(args.gravity_g),
         workers=int(args.workers),
         dry_run=bool(args.dry_run),
     )

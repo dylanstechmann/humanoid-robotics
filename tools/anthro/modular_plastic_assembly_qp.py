@@ -596,10 +596,18 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
         com_y_offset_m: float = umq.DEFAULT_UNWELDED_BIMANUAL_COM_Y_OFFSET_M,
         gravity_scale_gains: bool = True,
         friction_coeff: float | None = None,
+        use_pose_servoing: bool = False,
     ) -> None:
         self.shift_x_m = float(shift_xy_m[0])
         self.shift_y_m = float(shift_xy_m[1])
         self.lower_z_offset_m = float(lower_z_offset_m)
+        self.use_pose_servoing = bool(use_pose_servoing)
+        self._panel_bid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, PANEL_BODY_NAME))
+        self._slot_sid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, JIG_SLOT_SITE))
+        self._servo_xy = np.zeros(2, dtype=np.float64)
+        self._panel_hold_xy: np.ndarray | None = None
+        self._shift_resolved: bool = False
+        self._tabletop_z = tabletop_z
         self._fixed_com_y_m: float | None = None
         q_init = (
             arrival_data.qpos[: wqp.ANTHRO_NQ].copy()
@@ -812,6 +820,22 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
         self.ik_by_phase["release"] = ik_rel
         self.ik_by_phase["settle"] = ik_settle
 
+    def _apply_wrist_ik_delta(
+        self,
+        model: mujoco.MjModel,
+        q_base: np.ndarray,
+        dwr: np.ndarray,
+        dwl: np.ndarray,
+    ) -> np.ndarray:
+        if self.use_pose_servoing and (
+            abs(float(self._servo_xy[0])) > 1e-6 or abs(float(self._servo_xy[1])) > 1e-6
+        ):
+            s_vec = np.array(
+                [float(self._servo_xy[0]), float(self._servo_xy[1]), 0.0], dtype=np.float64
+            )
+            return super()._apply_wrist_ik_delta(model, q_base, dwr + s_vec, dwl + s_vec)
+        return super()._apply_wrist_ik_delta(model, q_base, dwr, dwl)
+
     def step_phase(
         self,
         model: mujoco.MjModel,
@@ -821,6 +845,114 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
         n_steps: int,
         dt_ctrl: float,
     ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+        if self.use_pose_servoing and self._panel_bid >= 0 and self._slot_sid >= 0:
+            if phase_name == "approach" and int(step) == 0:
+                self._servo_xy[:] = 0.0
+                self._panel_hold_xy = None
+                self._shift_resolved = False
+            elif phase_name == "hold":
+                self._panel_hold_xy = data.body(self._panel_bid).xpos[:2].copy()
+            elif phase_name == "shift":
+                slot_xy = data.site_xpos[self._slot_sid][:2]
+                p_now = data.body(self._panel_bid).xpos[:2]
+                if not self._shift_resolved:
+                    # Re-solve exact DLS IK for shift/lower/release once at shift entry using
+                    # the actual lifted panel-to-slot delta (obs[1518:1520]), eliminating
+                    # lift-slip drift without lag-induced wrist fighting during shift!
+                    self._shift_resolved = True
+                    self._panel_hold_xy = p_now.copy()
+                    # Re-target shift/lower/release around live lifted panel XY while
+                    # preserving canonical -46 mm / -11 mm wrist-tracking compensation.
+                    req_dx = float(
+                        np.clip(
+                            float(slot_xy[0] - p_now[0]) - 0.046,
+                            -0.225,
+                            -0.145,
+                        )
+                    )
+                    req_dy = float(
+                        np.clip(
+                            float(slot_xy[1] - p_now[1]) - 0.011,
+                            -0.060,
+                            0.060,
+                        )
+                    )
+                    target_lift_m = float(self.lift_height_m) + 0.006
+                    q_lift_ref = self.phase_segments["lift"][1]
+                    q_sh_new, w_sh_new, ik_sh_new = bq._solve_symmetric_handle_ik(
+                        model,
+                        self.topology,
+                        self.left_handle_init,
+                        self.right_handle_init,
+                        dx_out_m=0.035,
+                        dy_back_m=0.045,
+                        dz_up_m=0.003,
+                        shift_xyz_m=(req_dx, req_dy, target_lift_m),
+                        q_init=q_lift_ref,
+                        posture="power_grasp",
+                        tabletop_z=self._tabletop_z,
+                    )
+                    q_lo_new, w_lo_new, ik_lo_new = bq._solve_symmetric_handle_ik(
+                        model,
+                        self.topology,
+                        self.left_handle_init,
+                        self.right_handle_init,
+                        dx_out_m=0.035,
+                        dy_back_m=0.045,
+                        dz_up_m=0.003,
+                        shift_xyz_m=(req_dx, req_dy, self.lower_z_offset_m),
+                        q_init=q_sh_new,
+                        posture="power_grasp",
+                        tabletop_z=self._tabletop_z,
+                    )
+                    q_re_new, w_re_new, ik_re_new = bq._solve_symmetric_handle_ik(
+                        model,
+                        self.topology,
+                        self.left_handle_init,
+                        self.right_handle_init,
+                        dx_out_m=0.115,
+                        dy_back_m=0.042,
+                        dz_up_m=0.010,
+                        shift_xyz_m=(req_dx, req_dy, self.lower_z_offset_m),
+                        q_init=q_lo_new,
+                        posture="open",
+                        tabletop_z=self._tabletop_z,
+                    )
+                    q_lo_op = np.asarray(
+                        reference_gait.apply_hand_posture(
+                            self.topology.rig_manifest, q_lo_new.tolist(), "open"
+                        ),
+                        dtype=np.float64,
+                    )
+                    q_lo_op = self.topology.apply_couplings(q_lo_op, clamp_limits=True)
+                    q_lo_ind = q_lo_new[self.topology.ind_qposadr].copy()
+                    q_lo_ind[self._ind_hand_r] = q_lo_op[self.topology.ind_qposadr][self._ind_hand_r]
+                    q_lo_ind[self._ind_hand_l] = q_lo_op[self.topology.ind_qposadr][self._ind_hand_l]
+                    self._q_low_open = q_lo_new.copy()
+                    self._q_low_open[self.topology.ind_qposadr] = q_lo_ind
+                    self._q_low_open = self.topology.apply_couplings(
+                        self._q_low_open, clamp_limits=True
+                    )
+                    _, q_settle_ref, _ = self.phase_segments["settle"]
+                    self.phase_segments["shift"] = (q_lift_ref, q_sh_new, False)
+                    self.phase_segments["lower"] = (q_sh_new, q_lo_new, False)
+                    self.phase_segments["release"] = (q_lo_new, q_re_new, False)
+                    self.phase_segments["settle"] = (q_re_new, q_settle_ref, False)
+                    self.wrist_targets_by_phase["shift"] = w_sh_new
+                    self.wrist_targets_by_phase["lower"] = w_lo_new
+                    self.wrist_targets_by_phase["release"] = w_re_new
+                    self.ik_by_phase["shift"] = ik_sh_new
+                    self.ik_by_phase["lower"] = ik_lo_new
+                    self.ik_by_phase["release"] = ik_re_new
+            elif phase_name == "lower" and self._lower_freeze_alpha is None:
+                slot_xy = data.site_xpos[self._slot_sid][:2]
+                p_now = data.body(self._panel_bid).xpos[:2]
+                if int(step) < int(0.60 * float(n_steps)):
+                    err_xy = slot_xy - p_now
+                    tgt_servo = np.clip(0.55 * err_xy, -0.032, 0.032)
+                    self._servo_xy[:] = 0.90 * self._servo_xy + 0.10 * tgt_servo
+            elif phase_name in ("release", "settle"):
+                self._servo_xy *= 0.90
         if self._fixed_com_y_m is not None:
             # Low-g (Moon 0.165 g) fixed-COM override: prevents the +0.044 m approach ramp
             # from creating a backward-skating feedback loop under reduced foot normal force.
@@ -864,6 +996,7 @@ class UnweldedModularAssemblyController:
         enable_walk_approach: bool = False,
         stage1_phase_steps: dict[str, int] | None = None,
         stage2_phase_steps: dict[str, int] | None = None,
+        use_initial_pose_feedback: bool = False,
     ) -> None:
         self.model = model
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
@@ -871,6 +1004,7 @@ class UnweldedModularAssemblyController:
         self.gravity_g = float(gravity_g)
         self.include_pin_stage = bool(include_pin_stage)
         self.enable_walk_approach = bool(enable_walk_approach)
+        self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
 
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
@@ -895,10 +1029,14 @@ class UnweldedModularAssemblyController:
         dx_app = WALK_APPROACH_DX_M if self.enable_walk_approach else 0.0
         dy_app = WALK_APPROACH_DY_M if self.enable_walk_approach else 0.0
         wb_z = compose_anthro_scene.WORKBENCH_SURFACE_Z
-        self._panel_t0 = np.array(
-            [float(PANEL_STAGE_XY[0]) + dx_app, float(PANEL_STAGE_XY[1]) + dy_app, wb_z],
-            dtype=np.float64,
-        )
+        panel_x0 = float(PANEL_STAGE_XY[0]) + dx_app
+        panel_y0 = float(PANEL_STAGE_XY[1]) + dy_app
+        if self.use_initial_pose_feedback:
+            p_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, PANEL_BODY_NAME)
+            if p_bid >= 0:
+                panel_x0 = float(d_init.body(p_bid).xpos[0])
+                panel_y0 = float(d_init.body(p_bid).xpos[1])
+        self._panel_t0 = np.array([panel_x0, panel_y0, wb_z], dtype=np.float64)
         self._lh_t0 = self._panel_t0 + np.array([-PANEL_HANDLE_X_M, 0.0, PANEL_HANDLE_Z_M])
         self._rh_t0 = self._panel_t0 + np.array([+PANEL_HANDLE_X_M, 0.0, PANEL_HANDLE_Z_M])
         self._bore_t0 = self._panel_t0 + np.array([0.0, 0.0, PANEL_BORE_FLOOR_Z_LOCAL_M + 0.004])
@@ -1080,6 +1218,7 @@ class UnweldedModularAssemblyController:
             com_y_offset_m=com_y_s1,
             gravity_scale_gains=True,
             friction_coeff=self._cov_mu,
+            use_pose_servoing=self.use_initial_pose_feedback,
         )
         if self.gravity_g < 0.25:
             stepper._fixed_com_y_m = 0.0

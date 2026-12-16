@@ -45,6 +45,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rl import decoupled_actor as da  # noqa: E402
+from rl import physics_ml_utils as pmu  # noqa: E402
 from rl import recurrent_actor as ra  # noqa: E402
 from rl.assembly_env import (  # noqa: E402
     ASSEMBLY_OBS_DIM,
@@ -115,6 +116,8 @@ def _step_assembly_episode(
     push_duration_s: float = 0.0,
     dart_action_sigma: float = 0.0,
     dart_push_n: float = 0.0,
+    rescue_tilt_deg: float = 0.0,
+    rescue_steps: int = 35,
     rng: np.random.Generator | None = None,
     collect: bool = False,
 ) -> dict[str, Any]:
@@ -164,6 +167,7 @@ def _step_assembly_episode(
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
     ra.reset_any_policy_numpy(compiled)
+    rescue_rem = 0
     max_lift_mm = 0.0
     floor_drop = False
     min_pz = init_pz
@@ -212,15 +216,26 @@ def _step_assembly_episode(
         if u_teacher is not None and u_policy is not None:
             if float(beta) >= 1.0:
                 ctrl = u_teacher.copy()
-            elif float(beta) <= 0.0:
-                ctrl = u_policy.copy()
             else:
-                # Smooth convex DAgger blending (zero 100 Hz Bernoulli chatter).
-                ctrl = np.clip(
-                    float(beta) * u_teacher + (1.0 - float(beta)) * u_policy,
-                    0.0,
-                    1.0,
-                )
+                tilt_now = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+                if (
+                    float(rescue_tilt_deg) > 0.0
+                    and rescue_rem <= 0
+                    and (tilt_now > float(rescue_tilt_deg) or pz < 0.85)
+                ):
+                    rescue_rem = max(1, int(rescue_steps))
+                if rescue_rem > 0:
+                    ctrl = u_teacher.copy()
+                    rescue_rem -= 1
+                elif float(beta) <= 0.0:
+                    ctrl = u_policy.copy()
+                else:
+                    # Smooth convex DAgger blending (zero 100 Hz Bernoulli chatter).
+                    ctrl = np.clip(
+                        float(beta) * u_teacher + (1.0 - float(beta)) * u_policy,
+                        0.0,
+                        1.0,
+                    )
         elif u_teacher is not None:
             ctrl = u_teacher.copy()
         elif u_policy is not None:
@@ -406,6 +421,9 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
     mass_scale = float(payload["mass_scale"])
     dart_sigma = float(payload["dart_sigma"])
     dart_push_n = float(payload["dart_push_n"])
+    rescue_tilt_deg = float(payload.get("rescue_tilt_deg", 0.0))
+    rescue_steps = int(payload.get("rescue_steps", 35))
+    use_pose_fb = bool(payload.get("use_initial_pose_feedback", True))
     push_force_n = tuple(float(v) for v in payload.get("push_force_n", (0.0, 0.0, 0.0)))
     push_start_s = float(payload.get("push_start_s", 0.0))
     push_duration_s = float(payload.get("push_duration_s", 0.0))
@@ -433,7 +451,13 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         mon = shr.SafetyRigMonitor(m, rig_cfg)
         mon.reset()
         teacher = mpa.UnweldedModularAssemblyController(
-            m, wqp.build_coupling_topology(), data_ref=d, covering=covering, gravity_g=gravity_g, include_pin_stage=False
+            m,
+            wqp.build_coupling_topology(),
+            data_ref=d,
+            covering=covering,
+            gravity_g=gravity_g,
+            include_pin_stage=False,
+            use_initial_pose_feedback=use_pose_fb,
         )
         teacher.reset(0.05, 0.0, data=d)
         steps = min(max_steps, int(teacher.total_steps) + 20)
@@ -457,7 +481,12 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         mon = shr.SafetyRigMonitor(m, rig_cfg)
         mon.reset()
         teacher = spp.UnweldedSaplingPlantingController(
-            m, wqp.build_coupling_topology(), data_ref=d, covering=covering, gravity_g=gravity_g
+            m,
+            wqp.build_coupling_topology(),
+            data_ref=d,
+            covering=covering,
+            gravity_g=gravity_g,
+            use_initial_pose_feedback=use_pose_fb,
         )
         teacher.reset(0.05, 0.0)
         steps = min(max_steps, int(teacher.total_steps) + 20)
@@ -479,6 +508,8 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         push_duration_s=push_duration_s,
         dart_action_sigma=dart_sigma,
         dart_push_n=dart_push_n,
+        rescue_tilt_deg=rescue_tilt_deg,
+        rescue_steps=rescue_steps,
         rng=rng,
         collect=True,
     )
@@ -684,6 +715,10 @@ def distill_assembly_policy(
     gru_dim: int = 128,
     chunk_len: int = 128,
     transition_weight: float = 0.0,
+    torque_loss_weight: float = 0.0,
+    rescue_tilt_deg: float = 0.0,
+    rescue_steps: int = 35,
+    use_initial_pose_feedback: bool = True,
     select_heldout: int = 0,
     epochs: int = 90,
     batch_size: int = 512,
@@ -705,6 +740,11 @@ def distill_assembly_policy(
     m0 = mujoco.MjModel.from_xml_path(str(da.DEFAULT_PHYSICS_XML_PATH))
     f0_w = np.clip(compute_f0_loss_weights(m0).astype(np.float32), 0.6, 2.5)
     f0_w = (f0_w / float(np.mean(f0_w))).astype(np.float32)
+    torque_ops = (
+        pmu.build_muscle_torque_operator(m0)
+        if (arch == "decoupled_gru" and float(torque_loss_weight) > 0.0)
+        else None
+    )
 
     use_torch = False
     try:
@@ -744,6 +784,7 @@ def distill_assembly_policy(
 
     all_obs: list[np.ndarray] = []
     all_act: list[np.ndarray] = []
+    anchor_ep_count = 0
     cur_policy: dict[str, Any] | None = None
     best_policy: dict[str, Any] | None = None
     best_eval: dict[str, Any] | None = None
@@ -804,6 +845,9 @@ def distill_assembly_policy(
                     "push_duration_s": ep_push_dur,
                     "dart_sigma": ep_dart_sig,
                     "dart_push_n": ep_dart_push,
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "rescue_steps": int(rescue_steps),
+                    "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     "max_steps": int(max_steps),
                 }
             )
@@ -819,6 +863,8 @@ def distill_assembly_policy(
             if o_ep.shape[0] > 0:
                 all_obs.append(o_ep)
                 all_act.append(a_ep)
+        if rd == 0:
+            anchor_ep_count = len(all_obs)
 
         x_all = np.concatenate(all_obs, axis=0)
         y_all = np.concatenate(all_act, axis=0)
@@ -832,21 +878,32 @@ def distill_assembly_policy(
 
         lr_now = float(lr) * (0.90 ** rd)
         if isinstance(trainer, ra.DecoupledGRUSequenceTrainer):
+            max_ep_buf = 300
+            if len(all_obs) > max_ep_buf:
+                anchor_n = max(1, min(anchor_ep_count, max_ep_buf // 3))
+                keep_recent = max_ep_buf - anchor_n
+                win_obs = all_obs[:anchor_n] + all_obs[-keep_recent:]
+                win_act = all_act[:anchor_n] + all_act[-keep_recent:]
+            else:
+                win_obs = all_obs
+                win_act = all_act
             ep_obs_n = [
                 np.clip((o_ep - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(
                     np.float32, copy=False
                 )
-                for o_ep in all_obs
+                for o_ep in win_obs
             ]
             lb, lm = trainer.train_episodes(
                 ep_obs_n,
-                all_act,
+                win_act,
                 f0_w,
                 epochs=epochs,
-                ep_batch_size=max(4, min(32, len(ep_obs_n))),
+                ep_batch_size=max(4, min(8, len(ep_obs_n))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                torque_ops=torque_ops,
+                torque_loss_weight=float(torque_loss_weight),
                 rng=rng,
             )
             loss_info = {"loss_bal": round(lb, 6), "loss_man": round(lm, 6)}
@@ -862,9 +919,12 @@ def distill_assembly_policy(
                     "arch": arch,
                     "round": rd,
                     "total_samples": int(x_all.shape[0]),
-                    "num_episodes": len(all_obs),
+                    "num_episodes": len(ep_obs_n),
                     "gru_dim": int(gru_dim),
                     "chunk_len": int(chunk_len),
+                    "torque_loss_weight": float(torque_loss_weight),
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     **loss_info,
                 },
             )
@@ -1010,6 +1070,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--torque-loss-weight", type=float, default=0.0)
+    parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
+    parser.add_argument("--rescue-steps", type=int, default=35)
+    parser.add_argument("--no-initial-pose-feedback", action="store_true")
     parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
@@ -1034,6 +1098,10 @@ def main(argv: list[str] | None = None) -> int:
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
+        torque_loss_weight=args.torque_loss_weight,
+        rescue_tilt_deg=args.rescue_tilt_deg,
+        rescue_steps=args.rescue_steps,
+        use_initial_pose_feedback=not args.no_initial_pose_feedback,
         select_heldout=args.select_heldout,
         epochs=args.epochs,
         batch_size=args.batch_size,

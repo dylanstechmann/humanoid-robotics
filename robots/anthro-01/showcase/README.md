@@ -11,16 +11,17 @@
 
 ## Overview
 
-[`motion-clips.json`](motion-clips.json) packages ten verified floating-base
-(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-25 rollouts (`4` promoted
+[`motion-clips.json`](motion-clips.json) packages eleven verified floating-base
+(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-26 rollouts (`5` promoted
 zero-QP neural policies + `6` deterministic QP reference scenes) into a single
 pure-ASCII JSON bundle strictly under the **`<= 250 KiB` (`256,000` bytes)**
-budget (`183,752` bytes / `179.45 KiB`) for offline playback and future
+budget (`199,900` bytes / `195.21 KiB`) for offline playback and future
 `living-settlement-sim` Integration Pulse previews:
 
 | Clip ID | Milestone | Controller | Venue Tag | Props Tracked (7D Pose) |
 | :--- | :--- | :--- | :--- | :--- |
-| `bipedal_step_gru` | M25 | Promoted Recurrent GRU (`trained_bipedal_step_gru_colab.json`) | `flat_walkway` | none (floating-base `7.2 s` gait) |
+| `bipedal_step_gru` | M25 | Promoted Recurrent GRU (`trained_bipedal_step_gru_colab.json`) | `flat_walkway` | none (floating-base `7.2 s` Earth `1.000 g` gait) |
+| `bipedal_step_moon_gru` | M26 | Promoted Recurrent GRU (`trained_bipedal_step_moon_gru_colab.json`) | `lunar_regolith_walkway` | none (floating-base `7.2 s` Moon `0.165 g` gait) |
 | `soccer_goalie_save` | M21 | Promoted Neural MLP (`trained_soccer_goalie_colab.json`) | `recreation_pitch` | `soccer_ball` |
 | `tennis_rally_return` | M21 | QP Reference | `recreation_court` | `safety_tennis_racket`, `tennis_ball` |
 | `fruit_juicing_press` | M22 | QP Reference | `habitat_kitchen` | `citrus_fruit`, `juicer_lever`, `juicer_plunger_body` |
@@ -37,7 +38,7 @@ budget (`183,752` bytes / `179.45 KiB`) for offline playback and future
 - Humanoid pose stream: `qpos_i16_b64` packs `num_frames x 129` canonical
   Anthro-01 `qpos` values as little-endian signed `int16` scaled by
   `qpos_scale`, preserving **`<= 2e-4` rad/m** max quantization error (measured
-  `<= 3.5e-5` rad/m across all 10 clips).
+  `<= 3.5e-5` rad/m across all 11 clips).
 - Prop pose stream: `prop_pos_i16_b64` (`[x, y, z]`) and `prop_quat_i16_b64`
   (`[qw, qx, qy, qz]` unit quaternions scaled by `1 / 32760`) decode with zero
   third-party dependencies via `tools.anthro.export_showcase_clips.decode_clip_frames_stdlib`.

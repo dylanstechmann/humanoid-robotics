@@ -32,6 +32,9 @@ PROMOTED_STUDIO_NEURAL_POLICIES: dict[str, str] = {
     "bipedal_step": (
         "robots/anthro-01/policies/trained_bipedal_step_gru_colab.json"
     ),
+    "bipedal_step_moon": (
+        "robots/anthro-01/policies/trained_bipedal_step_moon_gru_colab.json"
+    ),
 }
 
 

@@ -665,6 +665,8 @@ class DecoupledGRUSequenceTrainer:
         chunk_len: int = 128,
         lr: float = 1.5e-3,
         transition_weight: float = 0.0,
+        torque_ops: dict[str, Any] | None = None,
+        torque_loss_weight: float = 0.0,
         rng: Any = None,
     ) -> tuple[float, float]:
         import numpy as np
@@ -694,6 +696,17 @@ class DecoupledGRUSequenceTrainer:
         w_bal = w_bal / torch.mean(w_bal)
         w_man = torch.clamp(w_all.index_select(0, man_idx), 0.8, 1.8).reshape(1, 1, -1)
         w_man = w_man / torch.mean(w_man)
+
+        t_w = max(0.0, float(torque_loss_weight))
+        bal_op_t: Any = None
+        man_op_t: Any = None
+        if t_w > 0.0 and torque_ops is not None:
+            bal_op_t = torch.from_numpy(
+                np.asarray(torque_ops["bal_op"], dtype=np.float32)
+            ).to(self.device)
+            man_op_t = torch.from_numpy(
+                np.asarray(torque_ops["man_op"], dtype=np.float32)
+            ).to(self.device)
 
         # Pre-pad all episodes into a single contiguous GPU tensor + validity mask once.
         lengths = [int(o.shape[0]) for o in ep_obs_norm]
@@ -760,12 +773,23 @@ class DecoupledGRUSequenceTrainer:
                     pb, pm, h_bal, h_man = self.model.forward_branches(
                         xb[:, t0:t1, :], h_bal, h_man
                     )
-                    lb = (mc * w_bal * (pb - ybb[:, t0:t1, :]) ** 2).sum() / (
+                    err_b = pb - ybb[:, t0:t1, :]
+                    err_m = pm - ymb[:, t0:t1, :]
+                    lb = (mc * w_bal * (err_b**2)).sum() / (
                         denom * float(yb_t.shape[2])
                     )
-                    lm = (mc * w_man * (pm - ymb[:, t0:t1, :]) ** 2).sum() / (
+                    lm = (mc * w_man * (err_m**2)).sum() / (
                         denom * float(ym_t.shape[2])
                     )
+                    if bal_op_t is not None and man_op_t is not None:
+                        tau_err_b = torch.matmul(err_b, bal_op_t)
+                        tau_err_m = torch.matmul(err_m, man_op_t)
+                        lb = lb + t_w * (mc * (tau_err_b**2)).sum() / (
+                            denom * float(bal_op_t.shape[1])
+                        )
+                        lm = lm + t_w * (mc * (tau_err_m**2)).sum() / (
+                            denom * float(man_op_t.shape[1])
+                        )
                     opt_bal.zero_grad(set_to_none=True)
                     opt_man.zero_grad(set_to_none=True)
                     lb.backward()

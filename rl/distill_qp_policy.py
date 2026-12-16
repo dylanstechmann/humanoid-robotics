@@ -49,6 +49,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rl import decoupled_actor as da  # noqa: E402
+from rl import physics_ml_utils as pmu  # noqa: E402
 from rl import recurrent_actor as ra  # noqa: E402
 from rl.export_policy import (  # noqa: E402
     ACTION_DIM,
@@ -251,23 +252,32 @@ def _collect_single_episode(job: dict[str, Any]) -> dict[str, Any]:
             friction_coeff=ctrl_mu,
         )
     elif task == "bipedal_step":
-        # Periodic 3.4 s gait cycle: 120 shift + 50 swing = 170 steps per leg -> 340 steps/cycle.
-        n_steps_walk = max(4, min(8, int(math.ceil(horizon_steps / 170.0))))
+        # Earth (1.000 g): 120 shift + 50 swing = 170 steps/leg (exact M25 schedule).
+        # Mars (0.378 g) / Moon (0.165 g): Froude-informed reduced-gravity cadence & stride
+        # matching env_covering_suite so zero-oracle GRU observes clean planetary gaits.
+        if gravity_g < 0.25:
+            first_sh, trans_sh, sw_st, st_scale = 125, 135, 60, 0.60
+        elif gravity_g < 0.50:
+            first_sh, trans_sh, sw_st, st_scale = 120, 155, 50, 0.70
+        else:
+            first_sh, trans_sh, sw_st, st_scale = 120, 120, 50, 0.75
+        step_per_leg = float(trans_sh + sw_st)
+        n_steps_walk = max(4, min(8, int(math.ceil(horizon_steps / step_per_leg))))
         teacher = bsq.UnweldedBipedalStepController(
             model,
             topology,
             data_ref=d_ref,
             num_steps=n_steps_walk,
-            stride_scale=0.75,
+            stride_scale=st_scale,
             recover_steps=max(200, horizon_steps),
             heading_frame=True,
             preserve_stance_width=True,
             gravity_scale_gains=(abs(gravity_g - 1.0) > 1e-6),
             friction_coeff=ctrl_mu,
             init_steps=40,
-            first_shift_steps=120,
-            transfer_shift_steps=120,
-            swing_steps=50,
+            first_shift_steps=first_sh,
+            transfer_shift_steps=trans_sh,
+            swing_steps=sw_st,
         )
     else:
         raise ValueError(f"Unsupported distill task {task!r}")
@@ -426,6 +436,7 @@ def _evaluate_student_closed_loop(
     dt_ctrl = float(base_model.opt.timestep) * frame_skip
 
     lengths: list[int] = []
+    collapsed_flags: list[bool] = []
     max_tilts: list[float] = []
     min_zs: list[float] = []
     fwd_progs: list[float] = []
@@ -433,10 +444,11 @@ def _evaluate_student_closed_loop(
 
     for ep in range(eval_episodes):
         g_ep, cov_ep = combos[ep % len(combos)]
+        is_planetary = abs(g_ep - 1.0) > 1e-6
         key = (g_ep, cov_ep)
         if key not in model_cache:
             m_ep = mujoco.MjModel.from_xml_path(str(physics_xml))
-            if cov_ep != "none" or abs(g_ep - 1.0) > 1e-6:
+            if cov_ep != "none" or is_planetary:
                 ecs.apply_non_bio_covering_and_gravity(
                     m_ep, covering=cov_ep, gravity_g=g_ep
                 )
@@ -445,8 +457,15 @@ def _evaluate_student_closed_loop(
         pelvis_id = int(model.body("pelvis").id)
         torso_id = int(model.body("torso").id)
         rng = np.random.default_rng(seed + 10000 + ep)
+        # Anchor ep=0 of multi-episode planetary canonical eval at exact zero noise
+        # (matching MuJoCo Studio & showcase clip initial states) so tipping never hides.
+        eval_noise = (
+            0.0
+            if (is_planetary and ep == 0 and eval_episodes >= 2 and push_force_n <= 0.0)
+            else 0.005
+        )
         _init_episode_state(
-            model, data, rig_manifest, standing_qpos, indep_adrs, rng, 0.005
+            model, data, rig_manifest, standing_qpos, indep_adrs, rng, eval_noise
         )
         ra.reset_any_policy_numpy(compiled)
         pel_y0 = float(data.body(pelvis_id).xpos[1])
@@ -485,8 +504,16 @@ def _evaluate_student_closed_loop(
             if pz < 0.45:
                 break
         lengths.append(ep_len)
+        ep_min_z_clean = ep_min_z if math.isfinite(ep_min_z) else 0.0
+        # On reduced-gravity planets (t_fall ~ 1/sqrt(g)), a late tip can remain above
+        # 0.45 m at t=7.2 s; require upright posture (min_z >= 0.80 m, tilt <= 25 deg).
+        ep_col = bool(
+            ep_len < eval_steps
+            or (is_planetary and (ep_min_z_clean < 0.80 or ep_max_tilt > 25.0))
+        )
+        collapsed_flags.append(ep_col)
         max_tilts.append(ep_max_tilt)
-        min_zs.append(ep_min_z if math.isfinite(ep_min_z) else 0.0)
+        min_zs.append(ep_min_z_clean)
         fwd_progs.append(pel_y0 - float(data.body(pelvis_id).xpos[1]))
 
     mean_len = float(np.mean(lengths)) if lengths else 0.0
@@ -496,7 +523,7 @@ def _evaluate_student_closed_loop(
         "mean_survival_steps": round(mean_len, 2),
         "mean_survival_s": round(mean_len * dt_ctrl, 3),
         "min_survival_steps": int(min(lengths)) if lengths else 0,
-        "collapsed_episodes": int(sum(1 for ep_l in lengths if ep_l < eval_steps)),
+        "collapsed_episodes": int(sum(1 for f in collapsed_flags if f)),
         "mean_max_tilt_deg": round(float(np.mean(max_tilts)), 3) if max_tilts else 0.0,
         "min_pelvis_z_m": round(float(min(min_zs)), 4) if min_zs else 0.0,
         "mean_forward_progress_m": round(float(np.mean(fwd_progs)), 4) if fwd_progs else 0.0,
@@ -856,11 +883,13 @@ def run_dagger_distillation(
     gru_dim: int = 128,
     chunk_len: int = 128,
     transition_weight: float = 0.0,
+    torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 40,
     select_heldout: int = 0,
     epochs_per_round: int = 25,
     batch_size: int = 256,
+    ep_batch_size: int = 16,
     learning_rate: float = 1e-3,
     weight_decay: float = 1e-4,
     beta_start: float = 1.0,
@@ -914,6 +943,11 @@ def run_dagger_distillation(
 
     base_model = mujoco.MjModel.from_xml_path(str(physics_xml_path))
     f0_weights = compute_f0_loss_weights(base_model, use_f0_weighting=use_f0_weighting)
+    torque_ops = (
+        pmu.build_muscle_torque_operator(base_model)
+        if (arch == "decoupled_gru" and float(torque_loss_weight) > 0.0)
+        else None
+    )
     physics_sha256 = compute_file_sha256(physics_xml_path)
 
     rng = np.random.default_rng(seed)
@@ -983,6 +1017,8 @@ def run_dagger_distillation(
             grav = float(
                 gravities[(r_idx * int(episodes_per_round) + ep_i) % len(gravities)]
             )
+            # Anchor exact zero-noise Studio initial state on ep_i < 2 for planetary walks.
+            is_zero_anchor = abs(grav - 1.0) > 1e-6 and ep_i < 2
             jobs.append(
                 {
                     "task": task,
@@ -990,9 +1026,9 @@ def run_dagger_distillation(
                     "horizon_steps": int(horizon_steps),
                     "frame_skip": int(frame_skip),
                     "beta": float(beta),
-                    "reset_noise_scale": float(reset_noise_scale),
-                    "push_max_n": float(push_max_n),
-                    "push_prob": float(push_prob),
+                    "reset_noise_scale": 0.0 if is_zero_anchor else float(reset_noise_scale),
+                    "push_max_n": 0.0 if is_zero_anchor else float(push_max_n),
+                    "push_prob": 0.0 if is_zero_anchor else float(push_prob),
                     "covering": cov,
                     "gravity_g": grav,
                     "gait_period_s": float(gait_period_s),
@@ -1078,10 +1114,12 @@ def run_dagger_distillation(
                 ep_act_buf,
                 f0_weights,
                 epochs=int(epochs_per_round),
-                ep_batch_size=max(4, min(16, len(ep_x_norm))),
+                ep_batch_size=max(4, min(int(ep_batch_size), len(ep_x_norm))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                torque_ops=torque_ops,
+                torque_loss_weight=float(torque_loss_weight),
                 rng=rng,
             )
             train_loss = 0.5 * (lb + lm)
@@ -1101,6 +1139,8 @@ def run_dagger_distillation(
                     "round": int(r_idx),
                     "gru_dim": int(gru_dim),
                     "chunk_len": int(chunk_len),
+                    "torque_loss_weight": float(torque_loss_weight),
+                    "gravities": [float(g) for g in gravities],
                     "total_teacher_samples": int(total_teacher_steps),
                     "loss_bal": round(lb, 6),
                     "loss_man": round(lm, 6),
@@ -1153,13 +1193,23 @@ def run_dagger_distillation(
         ):
             from rl import heldout_eval as he
 
-            sel_ev = he.evaluate_heldout(
-                cur_policy,
-                "bipedal_step",
-                seed=int(seed) + 5000,
-                num_trials=int(select_heldout),
-                workers=min(int(workers), int(select_heldout)),
-            )
+            if len(gravities) > 1 or abs(float(gravities[0]) - 1.0) > 1e-6:
+                per_g = max(1, int(select_heldout) // len(gravities))
+                sel_ev = he.evaluate_multigravity_bipedal_heldout(
+                    cur_policy,
+                    seed=int(seed) + 5000,
+                    gravities=gravities,
+                    trials_per_gravity=per_g,
+                    workers=min(int(workers), per_g * len(gravities)),
+                )
+            else:
+                sel_ev = he.evaluate_heldout(
+                    cur_policy,
+                    "bipedal_step",
+                    seed=int(seed) + 5000,
+                    num_trials=int(select_heldout),
+                    workers=min(int(workers), int(select_heldout)),
+                )
             sel_passed = int(sel_ev["passed_count"])
             sel_total = int(sel_ev["total_trials"])
         score = (
@@ -1287,11 +1337,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=40)
     parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--epochs-per-round", type=int, default=25)
     parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--ep-batch-size", type=int, default=16)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--beta-start", type=float, default=1.0)
@@ -1336,11 +1388,13 @@ def main(argv: list[str] | None = None) -> int:
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
+        torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,
         select_heldout=args.select_heldout,
         epochs_per_round=args.epochs_per_round,
         batch_size=args.batch_size,
+        ep_batch_size=args.ep_batch_size,
         learning_rate=args.learning_rate,
         weight_decay=args.weight_decay,
         beta_start=args.beta_start,

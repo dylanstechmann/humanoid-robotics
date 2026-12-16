@@ -160,6 +160,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_lunar_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
             "physics_unwelded_fruit_juicing_qp",
@@ -426,6 +427,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_lunar_step",
                 "Unwelded Lunar Step (0.165 g)###PresetUnweldedLunarStepBtn",
                 "One-click Moon gravity (0.165 g)\nelastomer-rubber 4-step bipedal walk.",
+            ),
+            (
+                "unwelded_lunar_step_neural",
+                "Lunar Step 7.2s (0.165 g Neural GRU)###PresetUnweldedLunarNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU 7.2s Moon (0.165 g) walk (12/12 held-out).",
             ),
             (
                 "unwelded_soccer_goalie",
@@ -1092,8 +1098,10 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     )
                 if s.play_mode in (
                     "physics_unwelded_bipedal_step_qp",
+                    "physics_unwelded_bipedal_step_neural",
                     "physics_unwelded_yaw_turn_qp",
                     "physics_unwelded_lunar_step_qp",
+                    "physics_unwelded_lunar_step_neural",
                 ):
                     st_r_clr = getattr(s, "step_r_foot_clearance_mm", None)
                     st_l_clr = getattr(s, "step_l_foot_clearance_mm", None)
@@ -1308,9 +1316,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     "physics_unwelded_bimanual_tote_qp",
                     "physics_unwelded_chained_workflow_qp",
                     "physics_unwelded_bipedal_step_qp",
+                    "physics_unwelded_bipedal_step_neural",
                     "physics_unwelded_yaw_turn_qp",
                     "physics_unwelded_loco_manip_qp",
                     "physics_unwelded_lunar_step_qp",
+                    "physics_unwelded_lunar_step_neural",
                     "physics_unwelded_soccer_goalie_qp",
                     "physics_unwelded_tennis_rally_qp",
                     "physics_unwelded_fruit_juicing_qp",
@@ -1378,6 +1388,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_lunar_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
             "physics_unwelded_fruit_juicing_qp",
@@ -1412,6 +1423,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_lunar_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
             "physics_unwelded_fruit_juicing_qp",
@@ -1486,6 +1498,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_lunar_step_neural",
         ):
             if implot.BeginPlot(
                 "Swing Foot Clearance##AnthroSwingClearancePlot",
@@ -1502,6 +1515,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_yaw_turn_qp",
             "physics_unwelded_loco_manip_qp",
             "physics_unwelded_lunar_step_qp",
+            "physics_unwelded_lunar_step_neural",
         ):
             assert self._trace_yaw_deg is not None and self._trace_stance_w is not None
             if implot.BeginPlot(

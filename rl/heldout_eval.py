@@ -52,6 +52,7 @@ SUPPORTED_HELDOUT_TASKS: tuple[str, ...] = (
     "pancake_cooking",
     "tennis_rally",
     "bipedal_step",
+    "fruit_juicing",
 )
 
 
@@ -159,7 +160,7 @@ def heldout_specs(
                     "dt_launch_s": round(prng.uniform(-0.02, 0.02), 5),
                 }
             )
-        else:  # bipedal_step
+        elif task == "bipedal_step":
             has_push = idx % 2 == 1
             specs.append(
                 {
@@ -169,6 +170,23 @@ def heldout_specs(
                     "eval_steps": 720,
                     "gait_period_s": 7.2,
                     "push_force_n": round(prng.uniform(10.0, 25.0), 3) if has_push else 0.0,
+                }
+            )
+        else:  # fruit_juicing
+            has_push = idx % 2 == 1
+            sign = 1.0 if (idx % 4 == 1) else -1.0
+            push_x = sign * prng.uniform(18.0, 35.0) if has_push else 0.0
+            specs.append(
+                {
+                    "name": name,
+                    "task": task,
+                    "trial_seed": int(seed * 100 + idx),
+                    "dx_m": round(prng.uniform(-0.003, 0.003), 6),
+                    "dy_m": round(prng.uniform(-0.003, 0.003), 6),
+                    "mass_scale": round(prng.uniform(0.92, 1.14), 4),
+                    "push_force_n": [round(push_x, 3), 0.0, 0.0],
+                    "push_start_s": round(prng.uniform(14.0, 15.2), 3) if has_push else 0.0,
+                    "push_duration_s": 0.15 if has_push else 0.0,
                 }
             )
     return specs
@@ -260,9 +278,13 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
         )
         return name, res
 
-    if task in ("laundry_handling", "pancake_cooking"):
+    if task in ("laundry_handling", "pancake_cooking", "fruit_juicing"):
         from rl.distill_domestic_policy import _step_domestic_episode
-        from tools.anthro import laundry_handling_qp as lhq, pancake_cooking_qp as pcq
+        from tools.anthro import (
+            fruit_juicing_qp as fjq,
+            laundry_handling_qp as lhq,
+            pancake_cooking_qp as pcq,
+        )
 
         cfg = shr.SafetyHarnessConfig(
             enable_tether=True,
@@ -271,6 +293,41 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
             court_protection=True,
             court_covering="elastomer_rubber",
         )
+        if task == "fruit_juicing":
+            fpos = (
+                fjq.FRUIT_STAGE_POS[0] + float(spec_item["dx_m"]),
+                fjq.FRUIT_STAGE_POS[1] + float(spec_item["dy_m"]),
+                fjq.FRUIT_STAGE_POS[2],
+            )
+            spec, _ = fjq.build_fruit_juicing_scene_spec(
+                rig_config=cfg,
+                fruit_pos_xyz=fpos,
+                fruit_mass_scale=float(spec_item["mass_scale"]),
+                lod="lod0",
+                covering="none",
+            )
+            m = spec.compile()
+            shr.apply_safety_rig_runtime(m, cfg)
+            d = mujoco.MjData(m)
+            mujoco.mj_resetDataKeyframe(m, d, 0)
+            mujoco.mj_forward(m, d)
+            mon = shr.SafetyRigMonitor(m, cfg)
+            mon.sample_substep(m, d)
+            res = _step_domestic_episode(
+                task=task,
+                model=m,
+                data=d,
+                monitor=mon,
+                compiled=compiled,
+                teacher=None,
+                beta=0.0,
+                total_steps=1860,
+                push_force_n=tuple(float(v) for v in spec_item["push_force_n"]),
+                push_start_s=float(spec_item["push_start_s"]),
+                push_duration_s=float(spec_item["push_duration_s"]),
+                collect=False,
+            )
+            return name, res
         if task == "laundry_handling":
             spec, _ = lhq.build_laundry_handling_scene_spec(
                 rig_config=cfg,
@@ -489,6 +546,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
     from rl.distill_qp_policy import _evaluate_student_closed_loop
     from rl.export_policy import DEFAULT_PHYSICS_XML_PATH
 
+    grav_g = float(spec_item.get("gravity_g", 1.0))
     ev = _evaluate_student_closed_loop(
         policy,
         task="bipedal_step",
@@ -499,15 +557,106 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
         seed=int(spec_item["trial_seed"]),
         gait_period_s=float(spec_item["gait_period_s"]),
         push_force_n=float(spec_item["push_force_n"]),
+        gravities=(grav_g,),
     )
     ok = bool(ev["all_finite"] and int(ev["collapsed_episodes"]) == 0)
+    if abs(grav_g - 1.0) > 1e-6:
+        ok = bool(
+            ok
+            and float(ev["min_pelvis_z_m"]) >= 0.80
+            and float(ev["mean_max_tilt_deg"]) <= 25.0
+        )
     return name, {
         "passed": ok,
+        "gravity_g": grav_g,
         "survival_s": float(ev["mean_survival_s"]),
         "forward_progress_m": float(ev["mean_forward_progress_m"]),
         "max_tilt_deg": float(ev["mean_max_tilt_deg"]),
         "min_pelvis_z_m": float(ev["min_pelvis_z_m"]),
         "all_finite": bool(ev["all_finite"]),
+    }
+
+
+def multigravity_bipedal_specs(
+    *,
+    seed: int = HELDOUT_SEED_DEFAULT,
+    gravities: tuple[float, ...] = (1.0, 0.378, 0.165),
+    trials_per_gravity: int = 4,
+) -> list[dict[str, Any]]:
+    """Build deterministic unseen Earth/Mars/Moon bipedal held-out specs (pure stdlib)."""
+    prng = random.Random(int(seed) * 2027 + 313)
+    specs: list[dict[str, Any]] = []
+    idx = 0
+    for grav in gravities:
+        g = float(grav)
+        g_tag = f"g{int(round(g * 1000)):04d}"
+        for local_i in range(int(trials_per_gravity)):
+            has_push = local_i % 2 == 1
+            push_n = round(prng.uniform(10.0, 25.0) * g, 3) if has_push else 0.0
+            specs.append(
+                {
+                    "name": f"heldout_bipedal_{g_tag}_{local_i:02d}",
+                    "task": "bipedal_step",
+                    "trial_seed": int(seed * 100 + idx),
+                    "gravity_g": g,
+                    "eval_steps": 720,
+                    "gait_period_s": 7.2,
+                    "push_force_n": push_n,
+                }
+            )
+            idx += 1
+    return specs
+
+
+def evaluate_multigravity_bipedal_heldout(
+    policy: dict[str, Any],
+    *,
+    seed: int = HELDOUT_SEED_DEFAULT,
+    gravities: tuple[float, ...] = (1.0, 0.378, 0.165),
+    trials_per_gravity: int = 4,
+    workers: int = 4,
+) -> dict[str, Any]:
+    """Evaluate a single zero-QP bipedal policy across Earth/Mars/Moon on float64 CPU."""
+    specs = multigravity_bipedal_specs(
+        seed=seed, gravities=gravities, trials_per_gravity=trials_per_gravity
+    )
+    payloads = [{"policy": policy, "spec": sp} for sp in specs]
+    if int(workers) > 1 and len(payloads) > 1:
+        ctx = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(
+            max_workers=min(int(workers), len(payloads)), mp_context=ctx
+        ) as ex:
+            results = list(ex.map(_eval_single_heldout_worker, payloads))
+    else:
+        results = [_eval_single_heldout_worker(p) for p in payloads]
+
+    trials_map = {name: res for name, res in results}
+    passed_count = sum(1 for res in trials_map.values() if bool(res.get("passed", False)))
+    total = len(trials_map)
+    by_gravity: dict[str, dict[str, int]] = {}
+    for g in gravities:
+        g_key = f"{float(g):.3f}g"
+        g_items = [
+            res for res in trials_map.values() if abs(float(res.get("gravity_g", 1.0)) - float(g)) < 1e-6
+        ]
+        by_gravity[g_key] = {
+            "passed": sum(1 for r in g_items if bool(r.get("passed", False))),
+            "total": len(g_items),
+        }
+    return {
+        "schema": HELDOUT_EVAL_SCHEMA,
+        "simulation_only": True,
+        "physical_operation_authorized": False,
+        "manufacturing_release": False,
+        "protective_functions_qualified": False,
+        "task": "bipedal_step_multigravity",
+        "seed": int(seed),
+        "gravities": [float(g) for g in gravities],
+        "passed_count": int(passed_count),
+        "total_trials": int(total),
+        "pass_rate": round(float(passed_count) / float(max(1, total)), 4),
+        "by_gravity": by_gravity,
+        "trials": trials_map,
     }
 
 
