@@ -343,11 +343,13 @@ class FruitJuicingObsBuilder:
 
         dt = max(0.0, float(data.time) - self._last_sim_t)
         self._last_sim_t = float(data.time)
-        f_center = data.body(self.primary_bid).xpos
+        f_xyz = data.body(self.primary_bid).xpos
+        f_up = data.body(self.primary_bid).xmat.reshape(3, 3)[:, 2]
+        f_center = f_xyz + fjq.FRUIT_HALF_CYL_M * f_up
         cup_xy = data.site_xpos[self.cup_sid][:2]
         in_cup = (
-            math.hypot(float(f_center[0] - cup_xy[0]), float(f_center[1] - cup_xy[1])) <= 0.072
-            and (compose_anthro_scene.WORKBENCH_SURFACE_Z + 0.025)
+            math.hypot(float(f_center[0] - cup_xy[0]), float(f_center[1] - cup_xy[1])) < 0.088
+            and (compose_anthro_scene.WORKBENCH_SURFACE_Z + 0.030)
             <= float(f_center[2])
             <= (compose_anthro_scene.WORKBENCH_SURFACE_Z + 0.185)
         )
@@ -370,7 +372,6 @@ class FruitJuicingObsBuilder:
                     + fjq.YIELD_ML_PER_NS * (crush - fjq.CRUSH_FORCE_THRESHOLD_N) * dt,
                 )
 
-        f_up = data.body(self.primary_bid).xmat.reshape(3, 3)[:, 2]
         prog = float(ctrl_step) / float(max(1, int(self.total_steps)))
         return denv.extract_domestic_obs(
             model,

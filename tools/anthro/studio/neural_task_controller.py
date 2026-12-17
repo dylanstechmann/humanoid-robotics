@@ -32,6 +32,9 @@ PROMOTED_STUDIO_NEURAL_POLICIES: dict[str, str] = {
     "bipedal_step": (
         "robots/anthro-01/policies/trained_bipedal_step_gru_colab.json"
     ),
+    "bipedal_step_mars": (
+        "robots/anthro-01/policies/trained_bipedal_step_mars_gru_colab.json"
+    ),
     "bipedal_step_moon": (
         "robots/anthro-01/policies/trained_bipedal_step_moon_gru_colab.json"
     ),
@@ -63,7 +66,12 @@ class NeuralTaskController:
             policy.get("policy_quality", policy.get("quality", "neural_policy"))
         )
         self.is_recurrent = bool(ra.is_recurrent_policy(policy))
-        self.controller_kind = "neural_gru" if self.is_recurrent else "neural_mlp"
+        self.is_hierarchical = bool(ra.is_hierarchical_recurrent_policy(policy))
+        self.controller_kind = (
+            "neural_hierarchical_gru"
+            if self.is_hierarchical
+            else ("neural_gru" if self.is_recurrent else "neural_mlp")
+        )
         self.compiled = ra.compile_any_policy_numpy(policy)
         self.obs_builder = neural_obs.make_task_obs_builder(
             self.task,
@@ -135,6 +143,9 @@ class NeuralTaskController:
             "ctrl_step": int(k),
             "progress_norm": round(prog, 4),
         }
+        if self.is_hierarchical:
+            info["active_skill"] = str(self.compiled.active_skill)
+            info["handoff_step"] = int(self.compiled.handoff_step)
         if self.task == "bipedal_step":
             pel_y = float(data.body(self.obs_builder.pelvis_id).xpos[1])
             com_y = float(data.body("Full Body").subtree_com[1])
@@ -194,8 +205,7 @@ class NeuralTaskController:
             "last_info": dict(self.last_info),
         }
         if self.is_recurrent:
-            state["h_bal"] = self.compiled.h_bal.copy()
-            state["h_man"] = self.compiled.h_man.copy()
+            state["policy_state"] = self.compiled.capture_state()
         return state
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -203,5 +213,7 @@ class NeuralTaskController:
         self.obs_builder.restore_state(state["obs_state"])
         self.last_info = dict(state["last_info"])
         if self.is_recurrent:
-            self.compiled.h_bal = state["h_bal"].copy()
-            self.compiled.h_man = state["h_man"].copy()
+            if "policy_state" in state:
+                self.compiled.restore_state(state["policy_state"])
+            elif "h_bal" in state and "h_man" in state:
+                self.compiled.restore_state((state["h_bal"], state["h_man"]))

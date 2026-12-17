@@ -92,8 +92,15 @@ def _step_domestic_episode(
     rescue_steps: int = 35,
     rng: np.random.Generator | None = None,
     collect: bool = False,
+    stage1_compiled: Any | None = None,
+    handoff_step: int | None = None,
+    collect_range: tuple[int, int] | None = None,
+    stop_step: int | None = None,
+    stage1_end_jitter_sigma: float = 0.0,
+    flip_window_weight: float = 1.0,
+    handoff_weight: float = 1.0,
 ) -> dict[str, Any]:
-    """Run one domestic episode (teacher/DAgger collection or pure zero-QP neural eval)."""
+    """Run one domestic episode (teacher/DAgger collection, hybrid, or pure zero-QP eval)."""
     pelvis_id = int(model.body("pelvis").id)
     torso_id = int(model.body("torso").id)
     dt_sub = float(model.opt.timestep)
@@ -116,9 +123,15 @@ def _step_domestic_episode(
 
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
+    weight_list: list[float] = []
     ra.reset_any_policy_numpy(compiled)
+    ra.reset_any_policy_numpy(stage1_compiled)
     end_tilt = 0.0
     rescue_rem = 0
+    effective_stop = (
+        min(int(total_steps), int(stop_step)) if stop_step is not None else int(total_steps)
+    )
+    c_lo, c_hi = collect_range if collect_range is not None else (0, int(total_steps))
 
     # Task-specific handles & accumulators
     if task == "fruit_juicing":
@@ -203,7 +216,7 @@ def _step_domestic_episode(
         end_in_basket = 0.0
         cur_gm = init_gm
 
-    for step_k in range(int(total_steps)):
+    for step_k in range(effective_stop):
         prog = float(step_k) / max(1.0, float(total_steps))
         if task == "fruit_juicing":
             f_up = data.body(primary_bid).xmat.reshape(3, 3)[:, 2]
@@ -257,44 +270,94 @@ def _step_domestic_episode(
                 progress_norm=prog,
             )
 
+        in_frozen_s1 = bool(
+            stage1_compiled is not None
+            and handoff_step is not None
+            and step_k < int(handoff_step)
+        )
         u_teacher: np.ndarray | None = None
-        if teacher is not None:
-            u_teacher, _ = teacher.compute_ctrl(model, data)
-            if collect:
-                obs_list.append(obs)
-                act_list.append(np.asarray(u_teacher, dtype=np.float32))
-
-        if compiled is not None and teacher is None:
-            ctrl = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64)
-        elif compiled is not None and float(beta) < 1.0:
-            u_stu = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64)
-            assert u_teacher is not None
-            tilt_now = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
-            pz_now = float(data.body(pelvis_id).xpos[2])
+        if in_frozen_s1:
+            ctrl = np.asarray(ra.step_any_policy_numpy(stage1_compiled, obs), dtype=np.float64)
             if (
-                float(rescue_tilt_deg) > 0.0
-                and rescue_rem <= 0
-                and (tilt_now > float(rescue_tilt_deg) or pz_now < 0.85)
+                float(stage1_end_jitter_sigma) > 0.0
+                and rng is not None
+                and handoff_step is not None
+                and step_k >= int(handoff_step) - 50
             ):
-                rescue_rem = max(1, int(rescue_steps))
-            if rescue_rem > 0:
-                ctrl = u_teacher
-                rescue_rem -= 1
-            else:
-                # Smooth convex DAgger blending (zero 100 Hz Bernoulli chatter!).
-                ctrl = float(beta) * u_teacher + (1.0 - float(beta)) * u_stu
-        else:
-            assert u_teacher is not None
-            ctrl = u_teacher
-            if float(dart_action_sigma) > 0.0 and rng is not None:
                 ctrl = np.clip(
-                    u_teacher + rng.normal(0.0, float(dart_action_sigma), size=u_teacher.shape),
+                    ctrl + rng.normal(0.0, float(stage1_end_jitter_sigma), size=ctrl.shape),
                     0.0,
                     1.0,
                 )
+        else:
+            if (
+                stage1_compiled is not None
+                and handoff_step is not None
+                and step_k == int(handoff_step)
+            ):
+                if teacher is not None and hasattr(teacher, "_step_k"):
+                    teacher._step_k = int(handoff_step)
+                ra.reset_any_policy_numpy(compiled)
+                rescue_rem = 0
+
+            t_info: dict[str, Any] | None = None
+            if teacher is not None:
+                u_teacher, t_info = teacher.compute_ctrl(model, data)
+                if collect and c_lo <= step_k < c_hi:
+                    obs_list.append(obs)
+                    act_list.append(np.asarray(u_teacher, dtype=np.float32))
+                    step_w = 1.0
+                    if task == "pancake_cooking" and float(flip_window_weight) > 1.0:
+                        t_phase = str((t_info or {}).get("phase", ""))
+                        if t_phase == "s2_spatula_flip_invert":
+                            step_w = float(flip_window_weight)
+                        elif t_phase.startswith("s2_spatula_"):
+                            step_w = max(1.0, 0.65 * float(flip_window_weight))
+                    elif (
+                        task == "fruit_juicing"
+                        and handoff_step is not None
+                        and step_k >= int(handoff_step)
+                        and float(handoff_weight) > 1.0
+                    ):
+                        s2_loc = step_k - int(handoff_step)
+                        if s2_loc < 30:
+                            step_w = float(handoff_weight)
+                        elif 150 <= s2_loc < 650:
+                            step_w = max(1.0, 0.67 * float(handoff_weight))
+                    weight_list.append(float(step_w))
+
+            if compiled is not None and teacher is None:
+                ctrl = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64)
+            elif compiled is not None and float(beta) < 1.0:
+                u_stu = np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64)
+                assert u_teacher is not None
+                tilt_now = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+                pz_now = float(data.body(pelvis_id).xpos[2])
+                if (
+                    float(rescue_tilt_deg) > 0.0
+                    and rescue_rem <= 0
+                    and (tilt_now > float(rescue_tilt_deg) or pz_now < 0.85)
+                ):
+                    rescue_rem = max(1, int(rescue_steps))
+                if rescue_rem > 0:
+                    ctrl = u_teacher
+                    rescue_rem -= 1
+                else:
+                    # Smooth convex DAgger blending (zero 100 Hz Bernoulli chatter!).
+                    ctrl = float(beta) * u_teacher + (1.0 - float(beta)) * u_stu
+            else:
+                assert u_teacher is not None
+                ctrl = u_teacher
+                if float(dart_action_sigma) > 0.0 and rng is not None:
+                    ctrl = np.clip(
+                        u_teacher
+                        + rng.normal(0.0, float(dart_action_sigma), size=u_teacher.shape),
+                        0.0,
+                        1.0,
+                    )
 
         active_dart_push: np.ndarray | None = None
-        if dart_pushes:
+        if dart_pushes and not in_frozen_s1:
             for ps0, ps1, pvec in dart_pushes:
                 if ps0 <= step_k < ps1:
                     active_dart_push = pvec
@@ -303,7 +366,7 @@ def _step_domestic_episode(
         data.ctrl[:ACTION_DIM] = ctrl
         # Anchor teacher smoothness state to actual executed ctrl during DAgger/DART
         # so _a_prev never diverges into an unexecuted parallel trajectory (zero phase lag!).
-        if teacher is not None:
+        if teacher is not None and not in_frozen_s1:
             st1 = getattr(teacher, "stage1", None)
             if st1 is not None:
                 sb1 = getattr(st1, "stand_balance", None)
@@ -433,6 +496,7 @@ def _step_domestic_episode(
                 if len(obs_list) > 5:
                     del obs_list[-5:]
                     del act_list[-5:]
+                    del weight_list[-5:]
                 break
 
     rig_sum = monitor.summary()
@@ -523,6 +587,11 @@ def _step_domestic_episode(
             if act_list
             else np.zeros((0, ACTION_DIM), dtype=np.float32)
         )
+        out["step_weights"] = (
+            np.asarray(weight_list, dtype=np.float32)
+            if weight_list
+            else np.zeros((0,), dtype=np.float32)
+        )
     return out
 
 
@@ -537,7 +606,19 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
     rescue_steps = int(job.get("rescue_steps", 35))
     use_pose_fb = bool(job.get("use_initial_pose_feedback", True))
     policy_dict = job["policy_dict"]
+    stage1_policy_dict = job.get("stage1_policy_dict")
+    handoff_step = job.get("handoff_step")
+    collect_range = job.get("collect_range")
+    stop_step = job.get("stop_step")
+    stage1_end_jitter_sigma = float(job.get("stage1_end_jitter_sigma", 0.0))
+    flip_window_weight = float(job.get("flip_window_weight", 1.0))
+    handoff_weight = float(job.get("handoff_weight", 1.0))
     compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
+    stage1_compiled = (
+        ra.compile_any_policy_numpy(stage1_policy_dict)
+        if stage1_policy_dict is not None
+        else None
+    )
     rng = np.random.default_rng(seed)
 
     cfg = shr.SafetyHarnessConfig(
@@ -677,6 +758,17 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         rescue_steps=rescue_steps,
         rng=rng,
         collect=True,
+        stage1_compiled=stage1_compiled,
+        handoff_step=(int(handoff_step) if handoff_step is not None else None),
+        collect_range=(
+            (int(collect_range[0]), int(collect_range[1]))
+            if collect_range is not None
+            else None
+        ),
+        stop_step=(int(stop_step) if stop_step is not None else None),
+        stage1_end_jitter_sigma=stage1_end_jitter_sigma,
+        flip_window_weight=flip_window_weight,
+        handoff_weight=handoff_weight,
     )
 
 
@@ -814,6 +906,133 @@ def evaluate_domestic_policy_float64(
         "passed_count": passed_count,
         "total_trials": total,
         "passed": bool(passed_count == total and total > 0),
+        "trials": trials,
+    }
+
+
+def _eval_fruit_juicing_stage1_hybrid_worker(
+    payload: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """Evaluate (Skill-1 GRU -> Stage-2 QP teacher) on one fruit_juicing trial."""
+    stage1_pol = payload["stage1_policy"]
+    handoff_step = int(payload["handoff_step"])
+    use_pose_fb = bool(payload["use_initial_pose_feedback"])
+    name = str(payload["name"])
+    dx = float(payload["dx_m"])
+    dy = float(payload["dy_m"])
+    m_scale = float(payload["mass_scale"])
+    pf = tuple(float(v) for v in payload["push_force_n"])
+    pt = float(payload["push_start_s"])
+    pd = float(payload["push_duration_s"])
+    total_steps = int(payload["total_steps"])
+
+    cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=False,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    fpos = (
+        fjq.FRUIT_STAGE_POS[0] + dx,
+        fjq.FRUIT_STAGE_POS[1] + dy,
+        fjq.FRUIT_STAGE_POS[2],
+    )
+    spec, _ = fjq.build_fruit_juicing_scene_spec(
+        rig_config=cfg,
+        fruit_pos_xyz=fpos,
+        fruit_mass_scale=m_scale,
+        lod="lod0",
+        covering="none",
+    )
+    m = spec.compile()
+    shr.apply_safety_rig_runtime(m, cfg)
+    d = mujoco.MjData(m)
+    mujoco.mj_resetDataKeyframe(m, d, 0)
+    mujoco.mj_forward(m, d)
+    topo = wqp.build_coupling_topology()
+    teacher = fjq.UnweldedFruitJuicingController(
+        m, topo, data_ref=d, use_initial_pose_feedback=use_pose_fb
+    )
+    teacher.reset(0.05, float(d.time))
+    mon = shr.SafetyRigMonitor(m, cfg)
+    mon.sample_substep(m, d)
+    s1_comp = ra.compile_any_policy_numpy(stage1_pol)
+    res = _step_domestic_episode(
+        task="fruit_juicing",
+        model=m,
+        data=d,
+        monitor=mon,
+        compiled=None,
+        teacher=teacher,
+        beta=1.0,
+        total_steps=total_steps,
+        push_force_n=pf,
+        push_start_s=pt,
+        push_duration_s=pd,
+        collect=False,
+        stage1_compiled=s1_comp,
+        handoff_step=handoff_step,
+    )
+    return name, res
+
+
+def evaluate_fruit_juicing_stage1_hybrid(
+    stage1_policy: dict[str, Any],
+    *,
+    handoff_step: int,
+    use_initial_pose_feedback: bool = True,
+    specs: list[dict[str, Any]] | None = None,
+    workers: int = 4,
+) -> dict[str, Any]:
+    """Verify Skill-1 GRU handoff contract by continuing Stage 2 with the QP teacher."""
+    if specs is None:
+        jobs = [
+            {
+                "name": st.name,
+                "stage1_policy": stage1_policy,
+                "handoff_step": int(handoff_step),
+                "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                "dx_m": float(st.fruit_dx_m),
+                "dy_m": float(st.fruit_dy_m),
+                "mass_scale": float(st.fruit_mass_scale),
+                "push_force_n": list(st.push_force_n),
+                "push_start_s": float(st.push_start_s),
+                "push_duration_s": float(st.push_duration_s),
+                "total_steps": 1860,
+            }
+            for st in fjq.build_default_fruit_juicing_trials()[:3]
+        ]
+    else:
+        jobs = [
+            {
+                "name": str(sp["name"]),
+                "stage1_policy": stage1_policy,
+                "handoff_step": int(handoff_step),
+                "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                "dx_m": float(sp["dx_m"]),
+                "dy_m": float(sp["dy_m"]),
+                "mass_scale": float(sp["mass_scale"]),
+                "push_force_n": list(sp["push_force_n"]),
+                "push_start_s": float(sp["push_start_s"]),
+                "push_duration_s": float(sp["push_duration_s"]),
+                "total_steps": 1860,
+            }
+            for sp in specs
+        ]
+    if int(workers) > 1 and len(jobs) > 1:
+        ctx = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=min(int(workers), len(jobs)), mp_context=ctx) as ex:
+            pairs = list(ex.map(_eval_fruit_juicing_stage1_hybrid_worker, jobs))
+    else:
+        pairs = [_eval_fruit_juicing_stage1_hybrid_worker(j) for j in jobs]
+    trials = dict(pairs)
+    passed_count = sum(1 for r in trials.values() if bool(r.get("passed", False)))
+    return {
+        "task": "fruit_juicing",
+        "passed_count": int(passed_count),
+        "total_trials": len(trials),
+        "passed": bool(passed_count == len(trials) and len(trials) > 0),
         "trials": trials,
     }
 
@@ -1040,6 +1259,7 @@ def distill_domestic_policy(
     gru_dim: int = 128,
     chunk_len: int = 128,
     transition_weight: float = 0.0,
+    flip_window_weight: float = 1.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 35,
@@ -1048,15 +1268,49 @@ def distill_domestic_policy(
     epochs: int = 90,
     batch_size: int = 512,
     lr: float = 1.5e-3,
+    lr_decay: float = 0.90,
+    beta_min: float = 0.0,
     workers: int = 4,
     device: str = "auto",
     out_path: Path | None = None,
     parity_out_path: Path | None = None,
     seed: int = 22,
+    hierarchical: bool = False,
+    stage1_rounds: int | None = None,
+    stage2_rounds: int | None = None,
+    stage2_gru_dim: int | None = None,
 ) -> dict[str, Any]:
     """Run F0-weighted beta-annealed DAgger distillation for a Milestone 22 domestic task."""
     if task not in SUPPORTED_DOMESTIC_TASKS:
         raise ValueError(f"Unsupported domestic task {task!r}")
+    if hierarchical:
+        if task != "fruit_juicing":
+            raise ValueError("--hierarchical domestic distillation is currently only for fruit_juicing")
+        if arch != "decoupled_gru":
+            raise ValueError("--hierarchical requires --arch decoupled_gru")
+        return _distill_hierarchical_fruit_juicing(
+            gru_dim=int(gru_dim),
+            stage2_gru_dim=int(stage2_gru_dim) if stage2_gru_dim is not None else int(gru_dim),
+            stage1_rounds=int(stage1_rounds) if stage1_rounds is not None else int(rounds),
+            stage2_rounds=int(stage2_rounds) if stage2_rounds is not None else int(rounds),
+            episodes_per_round=int(episodes_per_round),
+            chunk_len=int(chunk_len),
+            transition_weight=float(transition_weight),
+            torque_loss_weight=float(torque_loss_weight),
+            rescue_tilt_deg=float(rescue_tilt_deg),
+            rescue_steps=int(rescue_steps),
+            use_initial_pose_feedback=bool(use_initial_pose_feedback),
+            select_heldout=int(select_heldout),
+            epochs=int(epochs),
+            lr=float(lr),
+            lr_decay=float(lr_decay),
+            beta_min=float(beta_min),
+            workers=int(workers),
+            device=str(device),
+            out_path=out_path,
+            parity_out_path=parity_out_path,
+            seed=int(seed),
+        )
     t_start = time.monotonic()
 
     # Compute isometric F0 muscle loss weights on canonical model.
@@ -1100,6 +1354,7 @@ def distill_domestic_policy(
 
     all_obs: list[np.ndarray] = []
     all_act: list[np.ndarray] = []
+    all_weights: list[np.ndarray] = []
     anchor_ep_count = 0
     obs_mean: np.ndarray | None = None
     obs_std: np.ndarray | None = None
@@ -1157,7 +1412,7 @@ def distill_domestic_policy(
     dart_push_task = 14.0 if task == "fruit_juicing" else 18.0
 
     for r_idx in range(int(rounds)):
-        base_beta = 1.0 if r_idx == 0 else max(0.0, 0.72 * (0.72 ** (r_idx - 1)))
+        base_beta = 1.0 if r_idx == 0 else max(float(beta_min), 0.72 * (0.72 ** (r_idx - 1)))
         n_eps_round = (
             max(int(episodes_per_round), 10)
             if (r_idx == 0 and int(rounds) > 1 and int(episodes_per_round) >= 4)
@@ -1192,6 +1447,7 @@ def distill_domestic_policy(
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "rescue_steps": int(rescue_steps),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                    "flip_window_weight": float(flip_window_weight),
                     "policy_dict": current_policy,
                 }
             )
@@ -1210,11 +1466,13 @@ def distill_domestic_policy(
                 continue
             all_obs.append(ep["obs"])
             all_act.append(ep["act"])
+            all_weights.append(ep["step_weights"])
         if r_idx == 0 and not all_obs:
             for ep in eps:
                 if ep["obs"].shape[0] > 0:
                     all_obs.append(ep["obs"])
                     all_act.append(ep["act"])
+                    all_weights.append(ep["step_weights"])
         if r_idx == 0:
             anchor_ep_count = len(all_obs)
 
@@ -1226,7 +1484,7 @@ def distill_domestic_policy(
             obs_std = np.maximum(np.std(x_all, axis=0, dtype=np.float64), 1e-2).astype(np.float32)
         x_norm = np.clip((x_all - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT)
 
-        lr_now = float(lr) * (0.90 ** r_idx)
+        lr_now = float(lr) * (float(lr_decay) ** r_idx)
         if isinstance(mlp, ra.DecoupledGRUSequenceTrainer):
             max_ep_buf = 300
             if len(all_obs) > max_ep_buf:
@@ -1234,9 +1492,11 @@ def distill_domestic_policy(
                 keep_recent = max_ep_buf - anchor_n
                 win_obs = all_obs[:anchor_n] + all_obs[-keep_recent:]
                 win_act = all_act[:anchor_n] + all_act[-keep_recent:]
+                win_w = all_weights[:anchor_n] + all_weights[-keep_recent:]
             else:
                 win_obs = all_obs
                 win_act = all_act
+                win_w = all_weights
             ep_obs_n = [
                 np.clip((o_ep - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(
                     np.float32, copy=False
@@ -1253,6 +1513,11 @@ def distill_domestic_policy(
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                ep_step_weights=(
+                    win_w
+                    if (task == "pancake_cooking" and float(flip_window_weight) > 1.0)
+                    else None
+                ),
                 torque_ops=torque_ops,
                 torque_loss_weight=float(torque_loss_weight),
                 rng=train_rng,
@@ -1421,6 +1686,449 @@ def distill_domestic_policy(
     }
 
 
+def _distill_hierarchical_fruit_juicing(
+    *,
+    gru_dim: int,
+    stage2_gru_dim: int,
+    stage1_rounds: int,
+    stage2_rounds: int,
+    episodes_per_round: int,
+    chunk_len: int,
+    transition_weight: float,
+    torque_loss_weight: float,
+    rescue_tilt_deg: float,
+    rescue_steps: int,
+    use_initial_pose_feedback: bool,
+    select_heldout: int,
+    epochs: int,
+    lr: float,
+    lr_decay: float,
+    beta_min: float,
+    workers: int,
+    device: str,
+    out_path: Path | None,
+    parity_out_path: Path | None,
+    seed: int,
+) -> dict[str, Any]:
+    """Two-stage handoff-aware hierarchical GRU distillation for 18.6 s fruit_juicing."""
+    import torch
+
+    from rl import heldout_eval as he
+
+    t_start = time.monotonic()
+    handoff_step = sum(int(v) for v in fjq.STAGE1_PHASE_STEPS.values())
+    total_steps = 1860
+    torch_dev = (
+        "cuda"
+        if (device == "cuda" or (device == "auto" and torch.cuda.is_available()))
+        else "cpu"
+    )
+    cfg0 = shr.SafetyHarnessConfig()
+    spec0, _ = fjq.build_fruit_juicing_scene_spec(rig_config=cfg0, lod="lod0", covering="none")
+    m0 = spec0.compile()
+    f0_weights = compute_f0_loss_weights(m0, min_weight=0.6, max_weight=2.5)
+    torque_ops = (
+        pmu.build_muscle_torque_operator(m0) if float(torque_loss_weight) > 0.0 else None
+    )
+    ctx = multiprocessing.get_context("spawn")
+    train_rng = np.random.default_rng(int(seed) + 1000)
+    sel_specs = (
+        he.heldout_specs("fruit_juicing", seed=int(seed) + 5000, num_trials=int(select_heldout))
+        if int(select_heldout) > 0
+        else []
+    )
+
+    # ---------------- Phase 1: Skill 1 (0..handoff_step-1) ----------------
+    s1_trainer = ra.DecoupledGRUSequenceTrainer(
+        DOMESTIC_OBS_DIM,
+        bal_dim=int(gru_dim),
+        man_dim=int(gru_dim),
+        seed=int(seed),
+        device=torch_dev,
+        weight_decay=1e-5,
+    )
+    s1_obs: list[np.ndarray] = []
+    s1_act: list[np.ndarray] = []
+    s1_anchor_n = 0
+    s1_mean: np.ndarray | None = None
+    s1_std: np.ndarray | None = None
+    cur_s1: dict[str, Any] | None = None
+    best_s1: dict[str, Any] | None = None
+    best_s1_rank: tuple[int, int, int, int, float, float] = (-1, -1, -1, -1, -1e9, -1e9)
+    s1_logs: list[dict[str, Any]] = []
+
+    for r_idx in range(int(stage1_rounds)):
+        base_beta = 1.0 if r_idx == 0 else max(float(beta_min), 0.72 * (0.74 ** (r_idx - 1)))
+        n_eps = max(int(episodes_per_round), 10) if (r_idx == 0 and int(stage1_rounds) > 1) else int(episodes_per_round)
+        jobs = []
+        for ep_i in range(n_eps):
+            if r_idx == 0:
+                ep_beta, use_dart = 1.0, (ep_i >= 3)
+            elif ep_i % 4 == 0:
+                ep_beta, use_dart = 1.0, True
+            elif ep_i % 4 == 3:
+                ep_beta, use_dart = 0.0, False
+            else:
+                ep_beta, use_dart = base_beta, False
+            jobs.append(
+                {
+                    "task": "fruit_juicing",
+                    "seed": int(seed * 1000 + r_idx * 100 + ep_i),
+                    "beta": float(ep_beta),
+                    "dart_action_sigma": float(0.010 if use_dart else 0.0),
+                    "dart_push_n": float(14.0 if use_dart else 0.0),
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "rescue_steps": int(rescue_steps),
+                    "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                    "policy_dict": cur_s1,
+                    "collect_range": (0, handoff_step),
+                    "stop_step": handoff_step,
+                }
+            )
+        if int(workers) > 1 and len(jobs) > 1:
+            with ProcessPoolExecutor(max_workers=min(int(workers), len(jobs)), mp_context=ctx) as ex:
+                eps = list(ex.map(_collect_domestic_episode, jobs))
+        else:
+            eps = [_collect_domestic_episode(j) for j in jobs]
+        for ep in eps:
+            if ep["obs"].shape[0] > 0:
+                s1_obs.append(ep["obs"])
+                s1_act.append(ep["act"])
+        if r_idx == 0:
+            s1_anchor_n = len(s1_obs)
+        x_cat = np.concatenate(s1_obs, axis=0).astype(np.float32, copy=False)[-240000:]
+        if s1_mean is None or s1_std is None:
+            s1_mean = np.mean(x_cat, axis=0, dtype=np.float64).astype(np.float32)
+            s1_std = np.maximum(np.std(x_cat, axis=0, dtype=np.float64), 1e-2).astype(np.float32)
+        max_buf = 260
+        if len(s1_obs) > max_buf:
+            an = max(1, min(s1_anchor_n, max_buf // 3))
+            kr = max_buf - an
+            w_obs = s1_obs[:an] + s1_obs[-kr:]
+            w_act = s1_act[:an] + s1_act[-kr:]
+        else:
+            w_obs, w_act = s1_obs, s1_act
+        ep_x = [
+            np.clip((o - s1_mean) / s1_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32, copy=False)
+            for o in w_obs
+        ]
+        lr_now = float(lr) * (float(lr_decay) ** r_idx)
+        lb, lm = s1_trainer.train_episodes(
+            ep_x,
+            w_act,
+            f0_weights,
+            epochs=int(epochs),
+            ep_batch_size=max(4, min(8, len(ep_x))),
+            chunk_len=int(chunk_len),
+            lr=lr_now,
+            transition_weight=float(transition_weight),
+            torque_ops=torque_ops,
+            torque_loss_weight=float(torque_loss_weight),
+            rng=train_rng,
+        )
+        tloss = 0.5 * (lb + lm)
+        cur_s1 = ra.build_recurrent_policy_dict(
+            task="fruit_juicing",
+            task_family="domestic",
+            obs_dim=DOMESTIC_OBS_DIM,
+            branches=s1_trainer.export_branches(),
+            obs_mean=s1_mean,
+            obs_std=s1_std,
+            obs_clip=OBS_CLIP_DEFAULT,
+            policy_quality="distilled_qp_fruit_juicing_stage1_gru",
+            training_metadata={
+                "stage": "stage1",
+                "handoff_step": int(handoff_step),
+                "round": r_idx + 1,
+                "gru_dim": int(gru_dim),
+                "loss_bal": round(lb, 6),
+                "loss_man": round(lm, 6),
+            },
+        )
+        ev1 = evaluate_fruit_juicing_stage1_hybrid(
+            cur_s1,
+            handoff_step=handoff_step,
+            use_initial_pose_feedback=use_initial_pose_feedback,
+            workers=min(int(workers), 3),
+        )
+        tvals = list(ev1["trials"].values())
+        up_cnt = sum(
+            1
+            for tv in tvals
+            if float(tv.get("tether_peak_tension_n", 999.0)) <= 1e-6
+            and float(tv.get("min_pelvis_z_m") or 0.0) >= 0.80
+        )
+        max_tet = max(float(tv.get("tether_peak_tension_n", 0.0)) for tv in tvals)
+        sel_p, sel_t = 0, 0
+        if sel_specs and (ev1["passed"] or up_cnt >= int(ev1["total_trials"])):
+            sev1 = evaluate_fruit_juicing_stage1_hybrid(
+                cur_s1,
+                handoff_step=handoff_step,
+                use_initial_pose_feedback=use_initial_pose_feedback,
+                specs=sel_specs,
+                workers=min(int(workers), len(sel_specs)),
+            )
+            sel_p = int(sev1["passed_count"])
+            sel_t = int(sev1["total_trials"])
+        rank1 = (
+            1 if bool(ev1["passed"]) else 0,
+            int(ev1["passed_count"]) + sel_p,
+            sel_p,
+            up_cnt,
+            -max_tet,
+            -tloss,
+        )
+        if rank1 > best_s1_rank:
+            best_s1_rank = rank1
+            best_s1 = cur_s1
+            if out_path is not None:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                write_json_ascii(out_path.with_name(f"{out_path.stem}_stage1.json"), best_s1)
+        s1_logs.append(
+            {
+                "stage": "stage1",
+                "round": r_idx + 1,
+                "beta": round(base_beta, 4),
+                "samples": int(x_cat.shape[0]),
+                "mse": round(tloss, 6),
+                "hybrid_canon": f"{ev1['passed_count']}/{ev1['total_trials']}",
+                "hybrid_sel": f"{sel_p}/{sel_t}" if sel_t > 0 else "0/0",
+            }
+        )
+        print(
+            f"[fruit_juicing:S1] round {r_idx + 1}/{stage1_rounds} beta={base_beta:.2f} "
+            f"eps={len(w_obs)} mse={tloss:.6f} hybrid_canon={ev1['passed_count']}/{ev1['total_trials']} "
+            f"up={up_cnt}/{ev1['total_trials']} sel={sel_p}/{sel_t} tet={max_tet:.1f}N",
+            flush=True,
+        )
+        sel_ok1 = (sel_t == 0) or (sel_p >= int(math.ceil(0.85 * sel_t)))
+        if ev1["passed"] and sel_ok1 and r_idx >= 3:
+            break
+
+    assert best_s1 is not None
+
+    # ---------------- Phase 2: Skill 2 (handoff_step..total_steps-1) on Skill-1 states ----------------
+    s2_trainer = ra.DecoupledGRUSequenceTrainer(
+        DOMESTIC_OBS_DIM,
+        bal_dim=int(stage2_gru_dim),
+        man_dim=int(stage2_gru_dim),
+        seed=int(seed) + 202,
+        device=torch_dev,
+        weight_decay=1e-5,
+    )
+    s2_obs: list[np.ndarray] = []
+    s2_act: list[np.ndarray] = []
+    s2_w: list[np.ndarray] = []
+    s2_anchor_n = 0
+    s2_mean: np.ndarray | None = None
+    s2_std: np.ndarray | None = None
+    cur_s2: dict[str, Any] | None = None
+    best_hier: dict[str, Any] | None = None
+    best_eval: dict[str, Any] | None = None
+    best_rank2: tuple[int, int, int, int, float, float] = (-1, -1, -1, -1, -1e9, -1e9)
+    s2_logs: list[dict[str, Any]] = []
+
+    for r_idx in range(int(stage2_rounds)):
+        base_beta = 1.0 if r_idx == 0 else max(float(beta_min), 0.72 * (0.74 ** (r_idx - 1)))
+        n_eps = max(int(episodes_per_round), 10) if (r_idx == 0 and int(stage2_rounds) > 1) else int(episodes_per_round)
+        jobs = []
+        for ep_i in range(n_eps):
+            if r_idx == 0:
+                ep_beta, use_dart = 1.0, (ep_i >= 3)
+            elif ep_i % 4 == 0:
+                ep_beta, use_dart = 1.0, True
+            elif ep_i % 4 == 3:
+                ep_beta, use_dart = 0.0, False
+            else:
+                ep_beta, use_dart = base_beta, False
+            s1_jit = 0.004 if (ep_i >= 3 and ep_i % 4 == 1) else 0.0
+            jobs.append(
+                {
+                    "task": "fruit_juicing",
+                    "seed": int(seed * 1000 + 50000 + r_idx * 100 + ep_i),
+                    "beta": float(ep_beta),
+                    "dart_action_sigma": float(0.010 if use_dart else 0.0),
+                    "dart_push_n": float(14.0 if use_dart else 0.0),
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "rescue_steps": int(rescue_steps),
+                    "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                    "policy_dict": cur_s2,
+                    "stage1_policy_dict": best_s1,
+                    "handoff_step": int(handoff_step),
+                    "collect_range": (handoff_step, total_steps),
+                    "stage1_end_jitter_sigma": float(s1_jit),
+                    "handoff_weight": 3.0,
+                }
+            )
+        if int(workers) > 1 and len(jobs) > 1:
+            with ProcessPoolExecutor(max_workers=min(int(workers), len(jobs)), mp_context=ctx) as ex:
+                eps = list(ex.map(_collect_domestic_episode, jobs))
+        else:
+            eps = [_collect_domestic_episode(j) for j in jobs]
+        for ep in eps:
+            if ep["obs"].shape[0] > 0:
+                s2_obs.append(ep["obs"])
+                s2_act.append(ep["act"])
+                s2_w.append(ep["step_weights"])
+        if not s2_obs:
+            raise RuntimeError("Stage-2 fruit_juicing collected zero valid episodes after Stage-1 handoff")
+        if r_idx == 0:
+            s2_anchor_n = len(s2_obs)
+        x_cat2 = np.concatenate(s2_obs, axis=0).astype(np.float32, copy=False)[-240000:]
+        if s2_mean is None or s2_std is None:
+            s2_mean = np.mean(x_cat2, axis=0, dtype=np.float64).astype(np.float32)
+            s2_std = np.maximum(np.std(x_cat2, axis=0, dtype=np.float64), 1e-2).astype(np.float32)
+        max_buf = 260
+        if len(s2_obs) > max_buf:
+            an = max(1, min(s2_anchor_n, max_buf // 3))
+            kr = max_buf - an
+            w_obs = s2_obs[:an] + s2_obs[-kr:]
+            w_act = s2_act[:an] + s2_act[-kr:]
+            w_sw = s2_w[:an] + s2_w[-kr:]
+        else:
+            w_obs, w_act, w_sw = s2_obs, s2_act, s2_w
+        ep_x2 = [
+            np.clip((o - s2_mean) / s2_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32, copy=False)
+            for o in w_obs
+        ]
+        lr_now = float(lr) * (float(lr_decay) ** r_idx)
+        lb, lm = s2_trainer.train_episodes(
+            ep_x2,
+            w_act,
+            f0_weights,
+            epochs=int(epochs),
+            ep_batch_size=max(4, min(8, len(ep_x2))),
+            chunk_len=int(chunk_len),
+            lr=lr_now,
+            transition_weight=float(transition_weight),
+            ep_step_weights=w_sw,
+            torque_ops=torque_ops,
+            torque_loss_weight=float(torque_loss_weight),
+            rng=train_rng,
+        )
+        tloss = 0.5 * (lb + lm)
+        cur_s2 = ra.build_recurrent_policy_dict(
+            task="fruit_juicing",
+            task_family="domestic",
+            obs_dim=DOMESTIC_OBS_DIM,
+            branches=s2_trainer.export_branches(),
+            obs_mean=s2_mean,
+            obs_std=s2_std,
+            obs_clip=OBS_CLIP_DEFAULT,
+            policy_quality="distilled_qp_fruit_juicing_stage2_gru",
+            training_metadata={
+                "stage": "stage2",
+                "handoff_step": int(handoff_step),
+                "round": r_idx + 1,
+                "gru_dim": int(stage2_gru_dim),
+                "loss_bal": round(lb, 6),
+                "loss_man": round(lm, 6),
+            },
+        )
+        hier_pol = ra.build_hierarchical_recurrent_policy_dict(
+            task="fruit_juicing",
+            task_family="domestic",
+            handoff_step=int(handoff_step),
+            stage1_policy=best_s1,
+            stage2_policy=cur_s2,
+            policy_quality="distilled_qp_domestic_hierarchical_gru",
+            training_metadata={
+                "algorithm": "hierarchical_2skill_handoff_dagger_gru",
+                "handoff_step": int(handoff_step),
+                "stage1_gru_dim": int(gru_dim),
+                "stage2_gru_dim": int(stage2_gru_dim),
+                "stage2_round": r_idx + 1,
+                "loss_bal_s2": round(lb, 6),
+                "loss_man_s2": round(lm, 6),
+                "device": torch_dev,
+            },
+        )
+        ev2 = evaluate_domestic_policy_float64(hier_pol, task="fruit_juicing")
+        tvals = list(ev2["trials"].values())
+        up_cnt = sum(
+            1
+            for tv in tvals
+            if float(tv.get("tether_peak_tension_n", 999.0)) <= 1e-6
+            and float(tv.get("min_pelvis_z_m") or 0.0) >= 0.80
+        )
+        max_tet = max(float(tv.get("tether_peak_tension_n", 0.0)) for tv in tvals)
+        sel_p, sel_t = 0, 0
+        if int(select_heldout) > 0 and (ev2["passed"] or up_cnt >= int(ev2["total_trials"])):
+            sev2 = he.evaluate_heldout(
+                hier_pol,
+                "fruit_juicing",
+                seed=int(seed) + 5000,
+                num_trials=int(select_heldout),
+                workers=min(int(workers), int(select_heldout)),
+            )
+            sel_p = int(sev2["passed_count"])
+            sel_t = int(sev2["total_trials"])
+        rank2 = (
+            1 if bool(ev2["passed"]) else 0,
+            int(ev2["passed_count"]) + sel_p,
+            sel_p,
+            up_cnt,
+            -max_tet,
+            -tloss,
+        )
+        if rank2 > best_rank2:
+            best_rank2 = rank2
+            best_hier = hier_pol
+            best_eval = ev2
+            if out_path is not None:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                write_json_ascii(out_path, best_hier)
+        s2_logs.append(
+            {
+                "stage": "stage2",
+                "round": r_idx + 1,
+                "beta": round(base_beta, 4),
+                "samples": int(x_cat2.shape[0]),
+                "mse": round(tloss, 6),
+                "eval_passed": f"{ev2['passed_count']}/{ev2['total_trials']}",
+                "sel_heldout": f"{sel_p}/{sel_t}" if sel_t > 0 else "0/0",
+            }
+        )
+        print(
+            f"[fruit_juicing:S2] round {r_idx + 1}/{stage2_rounds} beta={base_beta:.2f} "
+            f"eps={len(w_obs)} mse={tloss:.6f} e2e_canon={ev2['passed_count']}/{ev2['total_trials']} "
+            f"up={up_cnt}/{ev2['total_trials']} sel={sel_p}/{sel_t} tet={max_tet:.1f}N",
+            flush=True,
+        )
+        sel_ok2 = (int(select_heldout) <= 0) or (sel_t > 0 and sel_p >= int(math.ceil(0.85 * sel_t)))
+        if ev2["passed"] and sel_ok2 and r_idx >= 2:
+            par_chk = ra.verify_hierarchical_recurrent_policy_parity(hier_pol, seq_steps=16, seed=int(seed))
+            if par_chk["passed"]:
+                best_hier = hier_pol
+                best_eval = ev2
+                if out_path is not None:
+                    write_json_ascii(out_path, best_hier)
+                break
+
+    assert best_hier is not None and best_eval is not None
+    parity = ra.verify_hierarchical_recurrent_policy_parity(best_hier, seq_steps=16, seed=int(seed))
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_ascii(out_path, best_hier)
+    if parity_out_path is not None:
+        parity_out_path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_ascii(parity_out_path, parity)
+    return {
+        "task": "fruit_juicing",
+        "hierarchical": True,
+        "handoff_step": int(handoff_step),
+        "elapsed_s": round(time.monotonic() - t_start, 2),
+        "stage1_rounds": s1_logs,
+        "stage2_rounds": s2_logs,
+        "best_eval": best_eval,
+        "parity": {
+            "passed": parity["passed"],
+            "max_abs_diff_stdlib_vs_numpy": parity["max_abs_diff_stdlib_vs_numpy"],
+        },
+        "passed": bool(best_eval["passed"] and parity["passed"]),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Milestone 22 Track D domestic DAgger distiller.")
     parser.add_argument("--task", choices=SUPPORTED_DOMESTIC_TASKS, required=True)
@@ -1431,6 +2139,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--flip-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=35)
@@ -1439,6 +2148,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1.5e-3)
+    parser.add_argument("--lr-decay", type=float, default=0.90)
+    parser.add_argument("--beta-min", type=float, default=0.0)
+    parser.add_argument("--hierarchical", action="store_true")
+    parser.add_argument("--stage1-rounds", type=int, default=None)
+    parser.add_argument("--stage2-rounds", type=int, default=None)
+    parser.add_argument("--stage2-gru-dim", type=int, default=None)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", choices=("auto", "cuda", "torch_cpu", "numpy"), default="auto")
     parser.add_argument("--out", type=Path, required=True)
@@ -1456,6 +2171,7 @@ def main(argv: list[str] | None = None) -> int:
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
+        flip_window_weight=args.flip_window_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,
@@ -1464,11 +2180,17 @@ def main(argv: list[str] | None = None) -> int:
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
+        lr_decay=args.lr_decay,
+        beta_min=args.beta_min,
         workers=args.workers,
         device=args.device,
         out_path=args.out,
         parity_out_path=args.parity_out,
         seed=args.seed,
+        hierarchical=bool(args.hierarchical),
+        stage1_rounds=args.stage1_rounds,
+        stage2_rounds=args.stage2_rounds,
+        stage2_gru_dim=args.stage2_gru_dim,
     )
     print(json.dumps(rep, indent=2, sort_keys=True))
     return 0 if rep["passed"] else 1

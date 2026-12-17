@@ -883,6 +883,7 @@ def run_dagger_distillation(
     gru_dim: int = 128,
     chunk_len: int = 128,
     transition_weight: float = 0.0,
+    late_window_weight: float = 1.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 40,
@@ -891,6 +892,7 @@ def run_dagger_distillation(
     batch_size: int = 256,
     ep_batch_size: int = 16,
     learning_rate: float = 1e-3,
+    lr_decay: float = 0.90,
     weight_decay: float = 1e-4,
     beta_start: float = 1.0,
     beta_decay: float = 0.5,
@@ -1017,15 +1019,18 @@ def run_dagger_distillation(
             grav = float(
                 gravities[(r_idx * int(episodes_per_round) + ep_i) % len(gravities)]
             )
-            # Anchor exact zero-noise Studio initial state on ep_i < 2 for planetary walks.
-            is_zero_anchor = abs(grav - 1.0) > 1e-6 and ep_i < 2
+            # Anchor exact zero-noise Studio initial state on ep_i < 2 for planetary walks,
+            # and keep 20% clean beta=1.0 teacher episodes every round to prevent late drift.
+            is_planetary_g = abs(grav - 1.0) > 1e-6
+            is_zero_anchor = is_planetary_g and ep_i < 2
+            ep_beta = 1.0 if (is_planetary_g and r_idx > 0 and ep_i % 5 == 0) else float(beta)
             jobs.append(
                 {
                     "task": task,
                     "seed": int(seed + r_idx * 1000 + ep_i),
                     "horizon_steps": int(horizon_steps),
                     "frame_skip": int(frame_skip),
-                    "beta": float(beta),
+                    "beta": float(ep_beta),
                     "reset_noise_scale": 0.0 if is_zero_anchor else float(reset_noise_scale),
                     "push_max_n": 0.0 if is_zero_anchor else float(push_max_n),
                     "push_prob": 0.0 if is_zero_anchor else float(push_prob),
@@ -1099,7 +1104,9 @@ def run_dagger_distillation(
         ).astype(np.float32)
 
         t_tr0 = time.perf_counter()
-        lr_now = float(learning_rate) * (0.90**r_idx if arch == "decoupled_gru" else 0.85**r_idx)
+        lr_now = float(learning_rate) * (
+            float(lr_decay) ** r_idx if arch == "decoupled_gru" else 0.85**r_idx
+        )
         if isinstance(trainer, ra.DecoupledGRUSequenceTrainer):
             ep_x_norm = [
                 np.clip(
@@ -1109,6 +1116,16 @@ def run_dagger_distillation(
                 ).astype(np.float32)
                 for o_ep in ep_obs_buf
             ]
+            ep_w_buf: list[np.ndarray] | None = None
+            if float(late_window_weight) > 1.0:
+                late_start = int(0.62 * int(horizon_steps))
+                lw = float(late_window_weight)
+                ep_w_buf = []
+                for o_ep in ep_x_norm:
+                    w_arr = np.ones((int(o_ep.shape[0]),), dtype=np.float32)
+                    if late_start < w_arr.shape[0]:
+                        w_arr[late_start:] = lw
+                    ep_w_buf.append(w_arr)
             lb, lm = trainer.train_episodes(
                 ep_x_norm,
                 ep_act_buf,
@@ -1118,6 +1135,7 @@ def run_dagger_distillation(
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                ep_step_weights=ep_w_buf,
                 torque_ops=torque_ops,
                 torque_loss_weight=float(torque_loss_weight),
                 rng=rng,
@@ -1139,6 +1157,7 @@ def run_dagger_distillation(
                     "round": int(r_idx),
                     "gru_dim": int(gru_dim),
                     "chunk_len": int(chunk_len),
+                    "lr_decay": float(lr_decay),
                     "torque_loss_weight": float(torque_loss_weight),
                     "gravities": [float(g) for g in gravities],
                     "total_teacher_samples": int(total_teacher_steps),
@@ -1337,6 +1356,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--late-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=40)
@@ -1345,6 +1365,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--ep-batch-size", type=int, default=16)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument("--lr-decay", type=float, default=0.90)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--beta-start", type=float, default=1.0)
     parser.add_argument("--beta-decay", type=float, default=0.5)
@@ -1388,6 +1409,7 @@ def main(argv: list[str] | None = None) -> int:
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
+        late_window_weight=args.late_window_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,
@@ -1396,6 +1418,7 @@ def main(argv: list[str] | None = None) -> int:
         batch_size=args.batch_size,
         ep_batch_size=args.ep_batch_size,
         learning_rate=args.learning_rate,
+        lr_decay=args.lr_decay,
         weight_decay=args.weight_decay,
         beta_start=args.beta_start,
         beta_decay=args.beta_decay,

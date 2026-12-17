@@ -56,6 +56,7 @@ DEFAULT_SHOWCASE_PATH = (
 
 REQUIRED_CLIP_IDS: tuple[str, ...] = (
     "bipedal_step_gru",
+    "bipedal_step_mars_gru",
     "bipedal_step_moon_gru",
     "soccer_goalie_save",
     "tennis_rally_return",
@@ -1588,6 +1589,109 @@ def _record_bipedal_step_gru(num_frames: int) -> dict[str, Any]:
     )
 
 
+def _record_bipedal_step_mars_gru(num_frames: int) -> dict[str, Any]:
+    import mujoco
+    import numpy as np
+
+    from rl import neural_obs, recurrent_actor as ra
+    from rl.export_policy import DEFAULT_PHYSICS_XML_PATH
+    from rl.reference_gait import (
+        DEFAULT_RIG_MANIFEST_PATH,
+        build_standing_qpos,
+        load_rig_manifest,
+    )
+    from tools.anthro import (
+        env_covering_suite as ecs,
+        stand_balance_qp as sbq,
+        workbench_reach_qp as wqp,
+    )
+
+    pol_rel = "robots/anthro-01/policies/trained_bipedal_step_mars_gru_colab.json"
+    pol = json.loads((REPO_ROOT / pol_rel).read_text(encoding="ascii"))
+    compiled = ra.compile_any_policy_numpy(pol)
+    ra.reset_any_policy_numpy(compiled)
+
+    model = mujoco.MjModel.from_xml_path(str(DEFAULT_PHYSICS_XML_PATH))
+    ecs.apply_non_bio_covering_and_gravity(model, covering="none", gravity_g=0.378)
+    data = mujoco.MjData(model)
+    rig_manifest = load_rig_manifest(DEFAULT_RIG_MANIFEST_PATH)
+    standing_qpos = np.asarray(build_standing_qpos(rig_manifest), dtype=np.float64)
+    mujoco.mj_resetData(model, data)
+    data.qpos[:ANTHRO_NQ] = standing_qpos
+    data.qvel[:] = 0.0
+    data.act[: wqp.ANTHRO_NU] = 0.05
+    data.ctrl[: wqp.ANTHRO_NU] = 0.05
+    mujoco.mj_forward(model, data)
+
+    obs_builder = neural_obs.BipedalObsBuilder(
+        model, data, gait_period_s=7.2, frame_skip=5, total_steps=720
+    )
+    pelvis_id = int(model.body("pelvis").id)
+    pel_y0 = float(data.body(pelvis_id).xpos[1])
+
+    frame_skip = 5
+    step_dt = float(model.opt.timestep) * frame_skip
+    total_steps = int(obs_builder.total_steps)
+    sample_set = set(_select_sample_indices(total_steps, num_frames))
+
+    qpos_seq: list[list[float]] = []
+    prop_pos_seq: list[list[list[float]]] = []
+    prop_quat_seq: list[list[list[float]]] = []
+    min_pz = math.inf
+    max_tilt = 0.0
+    all_finite = True
+
+    for k in range(total_steps):
+        obs = obs_builder.build(model, data, None, k)
+        u = ra.step_any_policy_numpy(compiled, obs)
+        data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
+        for _ in range(frame_skip):
+            mujoco.mj_step(model, data)
+            if not wqp.pick_place_state_is_finite(data):
+                all_finite = False
+                break
+        if not all_finite:
+            break
+        pz = float(data.body(pelvis_id).xpos[2])
+        tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+        min_pz = min(min_pz, pz)
+        max_tilt = max(max_tilt, tilt)
+        if k in sample_set:
+            _capture_sample(model, data, [], qpos_seq, prop_pos_seq, prop_quat_seq)
+
+    fwd_m = pel_y0 - float(data.body(pelvis_id).xpos[1])
+    passed = bool(
+        all_finite
+        and len(qpos_seq) == int(num_frames)
+        and min_pz >= 0.80
+        and max_tilt <= 20.0
+        and fwd_m >= 0.15
+    )
+    return _pack_clip_record(
+        clip_id="bipedal_step_mars_gru",
+        title="Martian 0.378 g 7.2s Gait Cycle (Promoted Zero-QP Recurrent GRU)",
+        milestone="M27",
+        task_family="locomotion",
+        venue_tag="martian_regolith_walkway",
+        controller_type="neural_decoupled_gru",
+        policy_relpath=pol_rel,
+        covering="none",
+        gravity_g=0.378,
+        duration_s=total_steps * step_dt,
+        qpos_seq=qpos_seq,
+        prop_names=[],
+        prop_pos_seq=prop_pos_seq,
+        prop_quat_seq=prop_quat_seq,
+        metrics={
+            "passed": passed,
+            "survival_s": round(total_steps * step_dt, 2),
+            "forward_progress_m": round(float(fwd_m), 4),
+            "min_pelvis_z_m": round(float(min_pz), 4),
+            "max_pelvis_tilt_deg": round(float(max_tilt), 2),
+        },
+    )
+
+
 def _record_bipedal_step_moon_gru(num_frames: int) -> dict[str, Any]:
     import mujoco
     import numpy as np
@@ -1712,10 +1816,11 @@ def export_showcase_clips_bundle(
     frames_per_clip: int = DEFAULT_FRAMES_PER_CLIP,
     prefer_promoted_neural: bool = True,
 ) -> dict[str, Any]:
-    """Record all 11 M21-M26 floating-base showcase clips and write validated ASCII JSON."""
+    """Record all 12 M21-M27 floating-base showcase clips and write validated ASCII JSON."""
     _ = prefer_promoted_neural
     clips = [
         _record_bipedal_step_gru(frames_per_clip),
+        _record_bipedal_step_mars_gru(frames_per_clip),
         _record_bipedal_step_moon_gru(frames_per_clip),
         _record_soccer_goalie_save(frames_per_clip),
         _record_tennis_rally_return(frames_per_clip),

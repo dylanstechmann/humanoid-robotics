@@ -196,9 +196,11 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
     launch_step = int(round(launch_time_s / (float(model.opt.timestep) * frame_skip)))
     rescue_tilt_deg = float(job.get("rescue_tilt_deg", 0.0) or 0.0)
     rescue_steps = int(job.get("rescue_steps", 35) or 35)
+    strike_window_weight = float(job.get("strike_window_weight", 1.0) or 1.0)
     rescue_rem = 0
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
+    weight_list: list[float] = []
     ball_launched = False
 
     for step_k in range(horizon_steps):
@@ -224,10 +226,21 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
             monitor=monitor,
             phase_code=phase_code,
         )
-        u_teacher, _ = teacher.compute_ctrl(model, data)
+        u_teacher, t_info = teacher.compute_ctrl(model, data)
         u_teacher = np.clip(np.asarray(u_teacher[:ACTION_DIM], dtype=np.float32), 0.0, 1.0)
         obs_list.append(obs)
         act_list.append(u_teacher)
+        step_w = 1.0
+        if task == "tennis_rally" and strike_window_weight > 1.0:
+            t_phase = str((t_info or {}).get("phase", "ready"))
+            t_side = str((t_info or {}).get("stroke_side", "forehand"))
+            if t_phase == "strike":
+                step_w = strike_window_weight * (1.2 if t_side == "backhand" else 1.0)
+            elif t_phase in ("backswing", "follow_through"):
+                step_w = max(1.0, 0.5 * strike_window_weight)
+            elif t_phase == "recover":
+                step_w = max(1.0, 0.3 * strike_window_weight)
+        weight_list.append(float(step_w))
 
         pel_z_now = float(data.body(pelvis_id).xpos[2])
         tilt_now = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
@@ -291,11 +304,17 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
             if len(obs_list) > 3:
                 del obs_list[-3:]
                 del act_list[-3:]
+                del weight_list[-3:]
             break
 
     return {
         "obs": np.stack(obs_list, axis=0) if obs_list else np.zeros((0, SPORTS_OBS_DIM), dtype=np.float32),
         "act": np.stack(act_list, axis=0) if act_list else np.zeros((0, ACTION_DIM), dtype=np.float32),
+        "step_weights": (
+            np.asarray(weight_list, dtype=np.float32)
+            if weight_list
+            else np.zeros((0,), dtype=np.float32)
+        ),
         "steps": len(obs_list),
     }
 
@@ -479,34 +498,46 @@ def evaluate_neural_tennis_rally(
     )
     results: dict[str, dict[str, Any]] = {}
     canonical_passed = 0
+    if not trials:
+        return {
+            "canonical_passed": 0,
+            "canonical_total": 0,
+            "total_passed": 0,
+            "total_shots": 0,
+            "all_canonical_passed": False,
+            "trials": results,
+        }
+
+    spec, _ = tr.build_tennis_rally_scene_spec(
+        rig_config=cfg, ball_spawn_xyz=trials[0].feeds[0].start_pos_m, lod="lod0"
+    )
+    model = spec.compile()
+    shr.apply_safety_rig_runtime(model, cfg)
+    data = mujoco.MjData(model)
+    ball_bid = int(model.body(tr.TENNIS_BALL_BODY_NAME).id)
+    ball_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_BALL_GEOM_NAME))
+    ball_jid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "tennis_ball_freejoint"))
+    ball_qadr = int(model.jnt_qposadr[ball_jid])
+    ball_vadr = int(model.jnt_dofadr[ball_jid])
+    racket_gids = frozenset(
+        int(gid)
+        for gid in range(int(model.ngeom))
+        if (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid) or "").startswith("racket_")
+    )
+    net_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_NET_GEOM_NAME))
+    floor_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "floor"))
+    pelvis_id = int(model.body("pelvis").id)
 
     for trial in trials:
         feed = trial.feeds[0]
-        spec, _ = tr.build_tennis_rally_scene_spec(
-            rig_config=cfg, ball_spawn_xyz=feed.start_pos_m, lod="lod0"
-        )
-        model = spec.compile()
-        shr.apply_safety_rig_runtime(model, cfg)
-        data = mujoco.MjData(model)
         mujoco.mj_resetDataKeyframe(model, data, 0)
+        data.qpos[ball_qadr : ball_qadr + 3] = feed.start_pos_m
+        data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+        data.qvel[ball_vadr : ball_vadr + 6] = 0.0
         mujoco.mj_forward(model, data)
         monitor = shr.SafetyRigMonitor(model, cfg)
         monitor.sample_substep(model, data)
         ra.reset_any_policy_numpy(compiled)
-
-        ball_bid = int(model.body(tr.TENNIS_BALL_BODY_NAME).id)
-        ball_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_BALL_GEOM_NAME))
-        ball_jid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "tennis_ball_freejoint"))
-        ball_qadr = int(model.jnt_qposadr[ball_jid])
-        ball_vadr = int(model.jnt_dofadr[ball_jid])
-        racket_gids = frozenset(
-            int(gid)
-            for gid in range(int(model.ngeom))
-            if (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid) or "").startswith("racket_")
-        )
-        net_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_NET_GEOM_NAME))
-        floor_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "floor"))
-        pelvis_id = int(model.body("pelvis").id)
 
         step_dt = float(model.opt.timestep) * tr.TENNIS_FRAME_SKIP
         total_steps = max(1, int(round(float(trial.duration_s) / step_dt)))
@@ -629,6 +660,7 @@ def run_sports_dagger_distillation(
     gru_dim: int = 192,
     chunk_len: int = 128,
     transition_weight: float = 0.0,
+    strike_window_weight: float = 1.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 35,
@@ -639,7 +671,9 @@ def run_sports_dagger_distillation(
     net_arch: list[int] | None = None,
     epochs_per_round: int = 30,
     batch_size: int = 256,
+    ep_batch_size: int = 8,
     learning_rate: float = 1e-3,
+    lr_decay: float = 0.90,
     weight_decay: float = 1e-4,
     beta_start: float = 1.0,
     beta_decay: float = 0.55,
@@ -709,6 +743,7 @@ def run_sports_dagger_distillation(
     act_buf: np.ndarray | None = None
     ep_obs_buf: list[np.ndarray] = []
     ep_act_buf: list[np.ndarray] = []
+    ep_w_buf: list[np.ndarray] = []
     anchor_ep_count = 0
     obs_mean: np.ndarray | None = None
     obs_std: np.ndarray | None = None
@@ -746,6 +781,7 @@ def run_sports_dagger_distillation(
                 "dart_push_n": float(dart_push if ep_i >= 3 else 0.0),
                 "rescue_tilt_deg": float(rescue_tilt_deg),
                 "rescue_steps": int(rescue_steps),
+                "strike_window_weight": float(strike_window_weight),
             }
             for ep_i in range(int(episodes_per_round))
         ]
@@ -760,6 +796,7 @@ def run_sports_dagger_distillation(
         valid_eps = [e for e in eps if e["steps"] > 0]
         ep_obs_buf.extend([e["obs"] for e in valid_eps])
         ep_act_buf.extend([e["act"] for e in valid_eps])
+        ep_w_buf.extend([e["step_weights"] for e in valid_eps])
         if r_idx == 0:
             anchor_ep_count = len(valid_eps)
         max_ep_buf = 400
@@ -767,6 +804,7 @@ def run_sports_dagger_distillation(
             keep_recent = max_ep_buf - anchor_ep_count
             ep_obs_buf = ep_obs_buf[:anchor_ep_count] + ep_obs_buf[-keep_recent:]
             ep_act_buf = ep_act_buf[:anchor_ep_count] + ep_act_buf[-keep_recent:]
+            ep_w_buf = ep_w_buf[:anchor_ep_count] + ep_w_buf[-keep_recent:]
         new_obs = np.concatenate([e["obs"] for e in valid_eps], axis=0)
         new_act = np.concatenate([e["act"] for e in valid_eps], axis=0)
         if obs_buf is None:
@@ -788,7 +826,9 @@ def run_sports_dagger_distillation(
         assert obs_mean is not None and obs_std is not None
         x_norm = np.clip((obs_buf - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32)
 
-        lr_now = float(learning_rate) * (0.90 ** r_idx if arch == "decoupled_gru" else 0.85 ** r_idx)
+        lr_now = float(learning_rate) * (
+            float(lr_decay) ** r_idx if arch == "decoupled_gru" else 0.85 ** r_idx
+        )
         if isinstance(trainer, ra.DecoupledGRUSequenceTrainer):
             ep_x_norm = [
                 np.clip((o_ep - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(
@@ -801,10 +841,11 @@ def run_sports_dagger_distillation(
                 ep_act_buf,
                 f0_weights,
                 epochs=int(epochs_per_round),
-                ep_batch_size=max(4, min(8, len(ep_x_norm))),
+                ep_batch_size=max(4, min(int(ep_batch_size), len(ep_x_norm))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                ep_step_weights=(ep_w_buf if float(strike_window_weight) > 1.0 else None),
                 torque_ops=torque_ops,
                 torque_loss_weight=float(torque_loss_weight),
                 rng=rng,
@@ -827,8 +868,10 @@ def run_sports_dagger_distillation(
                     "gru_dim": int(gru_dim),
                     "chunk_len": int(chunk_len),
                     "transition_weight": float(transition_weight),
+                    "strike_window_weight": float(strike_window_weight),
                     "torque_loss_weight": float(torque_loss_weight),
                     "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "lr_decay": float(lr_decay),
                     "backend": backend,
                     "device": resolved_device,
                     "seed": int(seed),
@@ -979,6 +1022,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gru-dim", type=int, default=192)
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--strike-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=35)
@@ -989,9 +1033,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--net-arch", type=str, default="256,256")
     parser.add_argument("--epochs-per-round", type=int, default=35)
     parser.add_argument("--batch-size", type=int, default=256)
+    parser.add_argument("--ep-batch-size", type=int, default=8)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument("--lr-decay", type=float, default=0.90)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--beta-decay", type=float, default=0.55)
+    parser.add_argument("--beta-min", type=float, default=0.0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--backend", choices=("numpy", "torch"), default="numpy")
     parser.add_argument("--device", type=str, default="auto")
@@ -1008,6 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
+        strike_window_weight=args.strike_window_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,
@@ -1018,9 +1066,12 @@ def main(argv: list[str] | None = None) -> int:
         net_arch=arch_dims,
         epochs_per_round=args.epochs_per_round,
         batch_size=args.batch_size,
+        ep_batch_size=args.ep_batch_size,
         learning_rate=args.learning_rate,
+        lr_decay=args.lr_decay,
         weight_decay=args.weight_decay,
         beta_decay=args.beta_decay,
+        beta_min=args.beta_min,
         seed=args.seed,
         backend=args.backend,
         device=args.device,

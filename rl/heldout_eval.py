@@ -194,11 +194,23 @@ def heldout_specs(
 
 def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """Run one unseen held-out float64 CPU trial (multiprocessing spawn-safe)."""
+    import time
+
     import mujoco
     import numpy as np
 
     from rl import recurrent_actor as ra
     from tools.anthro import env_covering_suite as ecs, safety_harness_rig as shr
+
+    def _compile_retry(spec_obj: Any) -> Any:
+        for attempt in range(4):
+            try:
+                return spec_obj.compile()
+            except ValueError:
+                if attempt == 3:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+        raise RuntimeError("unreachable")
 
     policy = payload["policy"]
     spec_item = payload["spec"]
@@ -246,7 +258,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
             steps = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values()) + s2_steps + 30
             slack = 0.30
 
-        m = spec.compile()
+        m = _compile_retry(spec)
         ecs.apply_non_bio_covering_and_gravity(m, covering=cov, gravity_g=g)
         d = mujoco.MjData(m)
         mujoco.mj_resetDataKeyframe(m, d, 0)
@@ -306,7 +318,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
                 lod="lod0",
                 covering="none",
             )
-            m = spec.compile()
+            m = _compile_retry(spec)
             shr.apply_safety_rig_runtime(m, cfg)
             d = mujoco.MjData(m)
             mujoco.mj_resetDataKeyframe(m, d, 0)
@@ -338,7 +350,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
                 lod="lod0",
                 covering="none",
             )
-            m = spec.compile()
+            m = _compile_retry(spec)
             shr.apply_safety_rig_runtime(m, cfg)
             d = mujoco.MjData(m)
             mujoco.mj_resetDataKeyframe(m, d, 0)
@@ -367,7 +379,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
             lod="lod0",
             covering="none",
         )
-        m = spec.compile()
+        m = _compile_retry(spec)
         shr.apply_safety_rig_runtime(m, cfg)
         d = mujoco.MjData(m)
         mujoco.mj_resetDataKeyframe(m, d, 0)
@@ -417,7 +429,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
         spec, _ = tr.build_tennis_rally_scene_spec(
             rig_config=cfg, ball_spawn_xyz=start_pos, lod="lod0"
         )
-        model = spec.compile()
+        model = _compile_retry(spec)
         shr.apply_safety_rig_runtime(model, cfg)
         data = mujoco.MjData(model)
         mujoco.mj_resetDataKeyframe(model, data, 0)

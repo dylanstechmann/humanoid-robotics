@@ -50,7 +50,12 @@ MIN_NCONMAX = 64
 MIN_NJMAX = 512
 FLOAT32_ROUNDING_FACTOR = 8.0
 DEFAULT_CONTACT_DIST_TOLERANCE = 1e-5
-EXPORTED_CONTACT_TYPES = int(ContactType.CONSTRAINT | ContactType.PASSIVE)
+_PASSIVE_OR_SPECULATIVE_CONTACT = getattr(
+    ContactType,
+    "PASSIVE",
+    getattr(ContactType, "SPECULATIVE", ContactType.CONSTRAINT),
+)
+EXPORTED_CONTACT_TYPES = int(ContactType.CONSTRAINT | _PASSIVE_OR_SPECULATIVE_CONTACT)
 TOUCH_SENSOR_NAMES: tuple[str, ...] = ("r_foot", "r_toes", "l_foot", "l_toes")
 REQUIRED_REPORTED_FIELDS: tuple[str, ...] = (
     "xpos",

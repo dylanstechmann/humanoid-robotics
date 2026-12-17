@@ -319,6 +319,53 @@ verification:
 
 ---
 
+## Milestone 27: Mars (0.378 g) Bipedal Triad Completion, Window-Weighted BPTT & Hierarchical 2-Skill Architecture -- Completed (Simulation Only)
+
+> **Status (2026-12-17, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0`
+> (`ep_step_weights` + `humanoid-robotics/anthro-hierarchical-recurrent-policy/1`
+> in `rl/recurrent_actor.py`, window-weighted distillers across
+> `distill_qp_policy.py`, `distill_sports_policy.py`, `distill_domestic_policy.py`,
+> and `distill_assembly_policy.py`, `FruitJuicingObsBuilder` cup-bounds alignment
+> in `rl/neural_obs.py`, `_compile_retry` in `rl/heldout_eval.py`, `27` MuJoCo
+> Studio presets including `unwelded_martian_step_neural` with `0.000e+00`
+> `SimHistory` scrub/resume parity, `12/12` showcase clips in
+> `robots/anthro-01/showcase/motion-clips.json` at `210.99 KiB <= 250 KiB`, and
+> `30` CI unit test modules). Colab **Tesla T4 High-RAM** GPU campaigns
+> (`16.04 CU` account balance delta from `2,378.64` to `2,362.60 CU`, including
+> `~1.5 CU` from a concurrent unrelated session on the shared account; `~14.5 CU`
+> M27 runtime spend, strictly under the `45 CU` cap with `0` active sessions
+> verified) promoted the **Martian (`0.378 g`) zero-QP `7.2 s` floating-base
+> 416-muscle bipedal walking GRU**, completing the Earth (`1.000 g`, `12/12`,
+> M25) / Mars (`0.378 g`, `9/12`, M27) / Moon (`0.165 g`, `10/12`, M26) neural
+> bipedal walking triad:
+> `robots/anthro-01/policies/trained_bipedal_step_mars_gru_colab.json`
+> (`256+256`, `3/3` canonical `7.20 s` / `0` collapses / `5.482 deg` mean max
+> tilt / `min_pz = 0.9279 m` / `+0.2874 m`, Studio `ep=0` `5.31 deg` /
+> `+0.355 m`, **`9/12` (`75.0% >= 9/12`) unseen `seed=9001` held-out** under
+> the tightened planetary uprightness gate, `5.126e-6` 16-step parity). Honest
+> non-promoted advances: `pancake_cooking` `--flip-window-weight 4.0` jumped to
+> **`4/12` (`33.3%`) unseen `seed=9001`** (`2/3` canonical, `3/3` upright
+> `0.0 N` tether, `1.973e-6` parity; teacher ceiling `8/12`); `tennis_rally`
+> strike-weighted (`v8`) and full-BPTT `chunk_len=300` (`v10`) lifted backhand
+> from `0/4 -> 2/4` plus canonical backhand pass (`6/12` unseen `seed=9001`,
+> `12/12` struck, `12/12` `0.0 N` tether, `2/3` canonical; missed forehands
+> `5-73 cm` wide in `+x`); hierarchical 2-skill (`handoff_step=1070`) unlocked
+> `3/3` upright Stage-1 on `fruit_juicing` (`2.91-4.36 deg`, `0.0 N` tether,
+> `2.79e-6` parity) and `2/3` full `16.5 s` (`1,650`-step) end-to-end upright
+> crouch+tamp on `sapling_planting` (`5.63 deg`, `0.0 N` tether, `4.77e-6`
+> cross-handoff parity; single-hand left-finger pinch missed `2.8 cm` stem by
+> `~2-3 cm`). Next direction (M28): center-box aiming margin / closed-loop
+> residual RL for `tennis_rally` forehand width (`6/12 -> >= 9/12`), wrist/torso
+> tilt-compensated pinch targeting for hierarchical `fruit_juicing` &
+> `sapling_planting`, `pancake_cooking` adaptive-teacher ceiling expansion, and
+> an explicit cross-repo Integration Pulse to preview the `12`-clip showcase
+> bundle (full Earth/Mars/Moon neural triad + sports/domestic/assembly suite)
+> in `living-settlement-sim`. All safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP

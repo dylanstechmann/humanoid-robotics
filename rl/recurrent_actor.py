@@ -49,6 +49,10 @@ from rl.export_policy import (
 
 RECURRENT_POLICY_SCHEMA = "humanoid-robotics/anthro-recurrent-policy/1"
 RECURRENT_PARITY_FIXTURE_SCHEMA = "humanoid-robotics/anthro-recurrent-policy-parity/1"
+HIERARCHICAL_RECURRENT_POLICY_SCHEMA = "humanoid-robotics/anthro-hierarchical-recurrent-policy/1"
+HIERARCHICAL_RECURRENT_PARITY_FIXTURE_SCHEMA = (
+    "humanoid-robotics/anthro-hierarchical-recurrent-policy-parity/1"
+)
 ROBOT_ID = "anthro-01"
 
 
@@ -87,6 +91,9 @@ def _matvec_add_stdlib(
 
 def validate_recurrent_policy_dict(policy: dict[str, Any]) -> None:
     """Validate structure, dimensions, finiteness, and safety flags (pure stdlib)."""
+    if policy.get("schema") == HIERARCHICAL_RECURRENT_POLICY_SCHEMA:
+        validate_hierarchical_recurrent_policy_dict(policy)
+        return
     if policy.get("schema") != RECURRENT_POLICY_SCHEMA:
         raise ValueError(
             f"Unsupported recurrent policy schema {policy.get('schema')!r} "
@@ -340,18 +347,171 @@ class CompiledRecurrentPolicyNumpy:
         return np.clip(out, np.float32(0.0), np.float32(1.0))
 
 
+def is_hierarchical_recurrent_policy(policy: dict[str, Any] | None) -> bool:
+    """Return True if ``policy`` uses ``humanoid-robotics/anthro-hierarchical-recurrent-policy/1``."""
+    return (
+        isinstance(policy, dict)
+        and policy.get("schema") == HIERARCHICAL_RECURRENT_POLICY_SCHEMA
+    )
+
+
+def validate_hierarchical_recurrent_policy_dict(policy: dict[str, Any]) -> None:
+    """Validate a 2-skill hierarchical recurrent policy dict (pure stdlib)."""
+    if policy.get("schema") != HIERARCHICAL_RECURRENT_POLICY_SCHEMA:
+        raise ValueError(
+            f"Unsupported hierarchical recurrent policy schema {policy.get('schema')!r} "
+            f"(expected {HIERARCHICAL_RECURRENT_POLICY_SCHEMA!r})"
+        )
+    if policy.get("robot_id") != ROBOT_ID:
+        raise ValueError(f"Unexpected robot_id {policy.get('robot_id')!r}")
+    if policy.get("simulation_only") is not True:
+        raise ValueError("Hierarchical recurrent policy must set simulation_only=True")
+    if policy.get("physical_operation_authorized") is not False:
+        raise ValueError("Hierarchical recurrent policy must set physical_operation_authorized=False")
+    if policy.get("manufacturing_release") is not False:
+        raise ValueError("Hierarchical recurrent policy must set manufacturing_release=False")
+    if policy.get("protective_functions_qualified") is not False:
+        raise ValueError("Hierarchical recurrent policy must set protective_functions_qualified=False")
+
+    obs_dim = int(policy["obs_dim"])
+    action_dim = int(policy["action_dim"])
+    if obs_dim not in (OBS_DIM, OBS_DIM + 16):
+        raise ValueError(f"Unexpected obs_dim {obs_dim}; expected {OBS_DIM} or {OBS_DIM + 16}")
+    if action_dim != ACTION_DIM:
+        raise ValueError(f"Expected action_dim={ACTION_DIM}, got {action_dim}")
+
+    handoff_step = int(policy["handoff_step"])
+    if handoff_step < 1:
+        raise ValueError(f"handoff_step must be >= 1, got {handoff_step}")
+
+    skills = policy.get("skills")
+    if not isinstance(skills, dict) or set(skills.keys()) != {"stage1", "stage2"}:
+        raise ValueError("Hierarchical recurrent policy must define exact 'stage1' and 'stage2' skills")
+    for sname in ("stage1", "stage2"):
+        sk = skills[sname]
+        if not isinstance(sk, dict) or sk.get("schema") != RECURRENT_POLICY_SCHEMA:
+            raise ValueError(f"Skill {sname!r} must use {RECURRENT_POLICY_SCHEMA!r}")
+        validate_recurrent_policy_dict(sk)
+        if int(sk["obs_dim"]) != obs_dim or int(sk["action_dim"]) != action_dim:
+            raise ValueError(
+                f"Skill {sname!r} dims ({sk['obs_dim']}, {sk['action_dim']}) "
+                f"mismatch outer ({obs_dim}, {action_dim})"
+            )
+
+
+def init_hierarchical_recurrent_state_stdlib(
+    policy: dict[str, Any],
+    *,
+    start_step: int = 0,
+) -> dict[str, Any]:
+    """Return fresh zero-initialized hidden states + step counter for 2-skill policy."""
+    skills = policy["skills"]
+    return {
+        "step_idx": int(start_step),
+        "stage1": init_recurrent_hidden_stdlib(skills["stage1"]),
+        "stage2": init_recurrent_hidden_stdlib(skills["stage2"]),
+    }
+
+
+def infer_hierarchical_recurrent_step_stdlib(
+    policy: dict[str, Any],
+    obs: Sequence[float],
+    state: dict[str, Any] | None = None,
+) -> tuple[list[float], dict[str, Any]]:
+    """Run one deterministic 2-skill hierarchical recurrent step in pure stdlib Python."""
+    cur = init_hierarchical_recurrent_state_stdlib(policy) if state is None else state
+    step_idx = int(cur["step_idx"])
+    handoff_step = int(policy["handoff_step"])
+    skills = policy["skills"]
+    if step_idx < handoff_step:
+        act, h1 = infer_recurrent_step_stdlib(skills["stage1"], obs, cur["stage1"])
+        nxt = {
+            "step_idx": step_idx + 1,
+            "stage1": h1,
+            "stage2": {
+                "balance": list(cur["stage2"]["balance"]),
+                "manip": list(cur["stage2"]["manip"]),
+            },
+        }
+    else:
+        act, h2 = infer_recurrent_step_stdlib(skills["stage2"], obs, cur["stage2"])
+        nxt = {
+            "step_idx": step_idx + 1,
+            "stage1": {
+                "balance": list(cur["stage1"]["balance"]),
+                "manip": list(cur["stage1"]["manip"]),
+            },
+            "stage2": h2,
+        }
+    return act, nxt
+
+
+class CompiledHierarchicalRecurrentPolicyNumpy:
+    """Fast NumPy float32 runtime for 2-skill hierarchical ``DecoupledAnthroGRU`` policies."""
+
+    def __init__(self, policy: dict[str, Any]) -> None:
+        validate_hierarchical_recurrent_policy_dict(policy)
+        self.obs_dim = int(policy["obs_dim"])
+        self.action_dim = int(policy["action_dim"])
+        self.handoff_step = int(policy["handoff_step"])
+        self.stage1 = CompiledRecurrentPolicyNumpy(policy["skills"]["stage1"])
+        self.stage2 = CompiledRecurrentPolicyNumpy(policy["skills"]["stage2"])
+        self.step_idx: int = 0
+
+    @property
+    def active_skill(self) -> str:
+        return "stage1" if self.step_idx < self.handoff_step else "stage2"
+
+    def reset(self, start_step: int = 0) -> None:
+        self.stage1.reset()
+        self.stage2.reset()
+        self.step_idx = int(start_step)
+
+    def capture_state(self) -> dict[str, Any]:
+        return {
+            "step_idx": int(self.step_idx),
+            "stage1": self.stage1.capture_state(),
+            "stage2": self.stage2.capture_state(),
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        self.step_idx = int(state["step_idx"])
+        self.stage1.restore_state(state["stage1"])
+        self.stage2.restore_state(state["stage2"])
+
+    def step(self, obs: Any) -> Any:
+        if self.step_idx < self.handoff_step:
+            act = self.stage1.step(obs)
+        else:
+            act = self.stage2.step(obs)
+        self.step_idx += 1
+        return act
+
+
+def compile_hierarchical_recurrent_policy_numpy(
+    policy: dict[str, Any],
+) -> CompiledHierarchicalRecurrentPolicyNumpy:
+    """Compile a ``humanoid-robotics/anthro-hierarchical-recurrent-policy/1`` JSON dict."""
+    return CompiledHierarchicalRecurrentPolicyNumpy(policy)
+
+
 def compile_recurrent_policy_numpy(policy: dict[str, Any]) -> CompiledRecurrentPolicyNumpy:
     """Compile a ``humanoid-robotics/anthro-recurrent-policy/1`` JSON dict for fast rollout."""
     return CompiledRecurrentPolicyNumpy(policy)
 
 
 def is_recurrent_policy(policy: dict[str, Any] | None) -> bool:
-    """Return True if ``policy`` uses ``humanoid-robotics/anthro-recurrent-policy/1``."""
-    return isinstance(policy, dict) and policy.get("schema") == RECURRENT_POLICY_SCHEMA
+    """Return True if ``policy`` uses single-skill or hierarchical recurrent GRU schema."""
+    return isinstance(policy, dict) and policy.get("schema") in (
+        RECURRENT_POLICY_SCHEMA,
+        HIERARCHICAL_RECURRENT_POLICY_SCHEMA,
+    )
 
 
 def compile_any_policy_numpy(policy: dict[str, Any]) -> Any:
-    """Compile either a stateless MLP policy or a recurrent GRU policy for NumPy rollout."""
+    """Compile a stateless MLP, single recurrent GRU, or hierarchical 2-skill GRU policy."""
+    if is_hierarchical_recurrent_policy(policy):
+        return compile_hierarchical_recurrent_policy_numpy(policy)
     if is_recurrent_policy(policy):
         return compile_recurrent_policy_numpy(policy)
     from rl.export_policy import compile_policy_numpy
@@ -424,6 +584,144 @@ def build_recurrent_policy_dict(
     return payload
 
 
+def build_hierarchical_recurrent_policy_dict(
+    *,
+    task: str,
+    task_family: str,
+    handoff_step: int,
+    stage1_policy: dict[str, Any],
+    stage2_policy: dict[str, Any],
+    policy_quality: str = "distilled_qp_hierarchical_gru",
+    physics_xml_path: Path = DEFAULT_PHYSICS_XML_PATH,
+    training_metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Assemble and validate a pure-ASCII 2-skill ``anthro-hierarchical-recurrent-policy/1`` dict."""
+    validate_recurrent_policy_dict(stage1_policy)
+    validate_recurrent_policy_dict(stage2_policy)
+    obs_dim = int(stage1_policy["obs_dim"])
+    if int(stage2_policy["obs_dim"]) != obs_dim:
+        raise ValueError(
+            f"Stage-1 obs_dim {obs_dim} != Stage-2 obs_dim {stage2_policy['obs_dim']}"
+        )
+    payload: dict[str, Any] = {
+        "schema": HIERARCHICAL_RECURRENT_POLICY_SCHEMA,
+        "simulation_only": True,
+        "physical_operation_authorized": False,
+        "manufacturing_release": False,
+        "protective_functions_qualified": False,
+        "wood_used": False,
+        "bioprinted_skin_used": False,
+        "robot_id": ROBOT_ID,
+        "physics_xml_sha256": compute_file_sha256(physics_xml_path),
+        "task_family": str(task_family),
+        "task": str(task),
+        "policy_quality": str(policy_quality),
+        "obs_dim": obs_dim,
+        "base_obs_dim": OBS_DIM,
+        "extra_obs_dim": obs_dim - OBS_DIM,
+        "action_dim": ACTION_DIM,
+        "action_range": [0.0, 1.0],
+        "action_squash": "clip_0_1",
+        "handoff_step": int(handoff_step),
+        "skills": {
+            "stage1": stage1_policy,
+            "stage2": stage2_policy,
+        },
+        "training_metadata": dict(training_metadata) if training_metadata else {},
+        "disclaimer": (
+            "SIMULATION ONLY: Experimental hierarchical 2-skill recurrent decoupled policy for the "
+            "Anthro-01 digital concept. Not qualified for physical robot operation, protective "
+            "functions, or manufacturing release."
+        ),
+    }
+    validate_hierarchical_recurrent_policy_dict(payload)
+    return payload
+
+
+def verify_hierarchical_recurrent_policy_parity(
+    policy: dict[str, Any],
+    *,
+    seq_steps: int = 16,
+    seed: int = 27,
+) -> dict[str, Any]:
+    """Verify 16-step stdlib-vs-NumPy float32 parity spanning the Stage-1 -> Stage-2 handoff."""
+    import numpy as np
+
+    validate_hierarchical_recurrent_policy_dict(policy)
+    obs_dim = int(policy["obs_dim"])
+    handoff_step = int(policy["handoff_step"])
+    n_steps = max(2, int(seq_steps))
+    start_step = max(0, handoff_step - (n_steps // 2))
+
+    compiled = compile_hierarchical_recurrent_policy_numpy(policy)
+    compiled.reset(start_step=start_step)
+    state_std = init_hierarchical_recurrent_state_stdlib(policy, start_step=start_step)
+
+    rng = np.random.default_rng(int(seed))
+    max_abs_diff = 0.0
+    step_records: list[dict[str, Any]] = []
+    for t in range(n_steps):
+        cur_step = start_step + t
+        active_skill = "stage1" if cur_step < handoff_step else "stage2"
+        obs = rng.normal(0.0, 0.5, size=(obs_dim,)).astype(np.float32)
+        act_np = compiled.step(obs)
+        act_std_list, state_std = infer_hierarchical_recurrent_step_stdlib(
+            policy, obs.tolist(), state_std
+        )
+        act_std = np.asarray(act_std_list, dtype=np.float32)
+        diff = float(np.max(np.abs(act_np - act_std)))
+        max_abs_diff = max(max_abs_diff, diff)
+        step_records.append(
+            {
+                "step": int(cur_step),
+                "active_skill": active_skill,
+                "obs_f32_b64": encode_f32_b64(obs.tolist()),
+                "action_f32_b64": encode_f32_b64(act_np.tolist()),
+                "max_abs_diff_stdlib_vs_numpy": diff,
+            }
+        )
+
+    return {
+        "schema": HIERARCHICAL_RECURRENT_PARITY_FIXTURE_SCHEMA,
+        "simulation_only": True,
+        "physical_operation_authorized": False,
+        "manufacturing_release": False,
+        "protective_functions_qualified": False,
+        "task": str(policy.get("task", "")),
+        "obs_dim": obs_dim,
+        "action_dim": ACTION_DIM,
+        "handoff_step": handoff_step,
+        "start_step": int(start_step),
+        "seq_steps": int(n_steps),
+        "max_abs_diff_stdlib_vs_numpy": float(max_abs_diff),
+        "passed": bool(max_abs_diff < 1e-5),
+        "steps": step_records,
+    }
+
+
+def verify_hierarchical_recurrent_parity_fixture_stdlib(
+    policy: dict[str, Any],
+    fixture: dict[str, Any],
+) -> float:
+    """Re-execute a saved cross-handoff hierarchical parity fixture in pure stdlib Python."""
+    validate_hierarchical_recurrent_policy_dict(policy)
+    obs_dim = int(policy["obs_dim"])
+    start_step = int(fixture.get("start_step", 0))
+    state = init_hierarchical_recurrent_state_stdlib(policy, start_step=start_step)
+    max_err = 0.0
+    for rec in fixture["steps"]:
+        obs = decode_f32_b64(rec["obs_f32_b64"], obs_dim)
+        expected = decode_f32_b64(rec["action_f32_b64"], ACTION_DIM)
+        out, state = infer_hierarchical_recurrent_step_stdlib(policy, obs, state)
+        for a, b in zip(out, expected, strict=True):
+            if not (math.isfinite(a) and 0.0 <= a <= 1.0):
+                raise ValueError(f"Non-finite or out-of-range action {a}")
+            err = abs(a - float(b))
+            if err > max_err:
+                max_err = err
+    return float(max_err)
+
+
 def verify_recurrent_policy_parity(
     policy: dict[str, Any],
     *,
@@ -431,6 +729,10 @@ def verify_recurrent_policy_parity(
     seed: int = 24,
 ) -> dict[str, Any]:
     """Verify sequential multi-step float32 stdlib-vs-NumPy parity over ``seq_steps``."""
+    if is_hierarchical_recurrent_policy(policy):
+        return verify_hierarchical_recurrent_policy_parity(
+            policy, seq_steps=seq_steps, seed=seed
+        )
     import numpy as np
 
     validate_recurrent_policy_dict(policy)
@@ -479,6 +781,8 @@ def verify_recurrent_parity_fixture_stdlib(
     fixture: dict[str, Any],
 ) -> float:
     """Re-execute a saved multi-step parity fixture in pure stdlib Python (zero deps)."""
+    if is_hierarchical_recurrent_policy(policy):
+        return verify_hierarchical_recurrent_parity_fixture_stdlib(policy, fixture)
     validate_recurrent_policy_dict(policy)
     obs_dim = int(policy["obs_dim"])
     state = init_recurrent_hidden_stdlib(policy)
@@ -665,6 +969,7 @@ class DecoupledGRUSequenceTrainer:
         chunk_len: int = 128,
         lr: float = 1.5e-3,
         transition_weight: float = 0.0,
+        ep_step_weights: Sequence[Any] | None = None,
         torque_ops: dict[str, Any] | None = None,
         torque_loss_weight: float = 0.0,
         rng: Any = None,
@@ -715,6 +1020,10 @@ class DecoupledGRUSequenceTrainer:
         x_pad = np.zeros((n_eps, max_len, obs_dim), dtype=np.float32)
         y_pad = np.zeros((n_eps, max_len, ACTION_DIM), dtype=np.float32)
         m_pad = np.zeros((n_eps, max_len, 1), dtype=np.float32)
+        if ep_step_weights is not None and len(ep_step_weights) != n_eps:
+            raise ValueError(
+                f"ep_step_weights len {len(ep_step_weights)} != n_eps {n_eps}"
+            )
         tw = max(0.0, float(transition_weight))
         for i, (o_ep, a_ep) in enumerate(zip(ep_obs_norm, ep_act, strict=True)):
             t_len = int(o_ep.shape[0])
@@ -733,6 +1042,13 @@ class DecoupledGRUSequenceTrainer:
                 m_pad[i, :t_len, 0] = w_time.astype(np.float32, copy=False)
             else:
                 m_pad[i, :t_len, 0] = 1.0
+            if ep_step_weights is not None:
+                sw = np.asarray(ep_step_weights[i], dtype=np.float32).reshape(-1)
+                if int(sw.shape[0]) != t_len:
+                    raise ValueError(
+                        f"ep_step_weights[{i}] len {sw.shape[0]} != episode len {t_len}"
+                    )
+                m_pad[i, :t_len, 0] *= np.maximum(sw, np.float32(0.0))
 
         x_t = torch.from_numpy(x_pad).to(self.device)
         y_t = torch.from_numpy(y_pad).to(self.device)
@@ -859,4 +1175,35 @@ def make_synthetic_recurrent_policy_stdlib(
         obs_mean=[0.0] * obs_dim,
         obs_std=[1.0] * obs_dim,
         policy_quality="unit_test_recurrent",
+    )
+
+
+def make_synthetic_hierarchical_recurrent_policy_stdlib(
+    *,
+    obs_dim: int = OBS_DIM + 16,
+    handoff_step: int = 1070,
+    bal_dim: int = 16,
+    man_dim: int = 16,
+    task: str = "fruit_juicing",
+    task_family: str = "domestic",
+    seed: int = 27,
+) -> dict[str, Any]:
+    """Create a small deterministic pure-stdlib 2-skill hierarchical recurrent policy."""
+    s1 = make_synthetic_recurrent_policy_stdlib(
+        obs_dim=obs_dim, bal_dim=bal_dim, man_dim=man_dim, seed=int(seed)
+    )
+    s2 = make_synthetic_recurrent_policy_stdlib(
+        obs_dim=obs_dim, bal_dim=bal_dim, man_dim=man_dim, seed=int(seed) + 101
+    )
+    s1["task"] = str(task)
+    s1["task_family"] = str(task_family)
+    s2["task"] = str(task)
+    s2["task_family"] = str(task_family)
+    return build_hierarchical_recurrent_policy_dict(
+        task=task,
+        task_family=task_family,
+        handoff_step=int(handoff_step),
+        stage1_policy=s1,
+        stage2_policy=s2,
+        policy_quality="unit_test_hierarchical_recurrent",
     )
