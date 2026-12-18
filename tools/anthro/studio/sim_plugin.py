@@ -891,6 +891,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         return mode in (
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_tennis_rally_neural",
         )
 
     @staticmethod
@@ -899,6 +900,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_bipedal_step_neural",
             "physics_unwelded_lunar_step_neural",
             "physics_unwelded_martian_step_neural",
+            "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_neural",
         )
@@ -937,6 +939,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_martian_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
@@ -971,6 +974,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_martian_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
@@ -2671,7 +2675,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         return ctrl
 
     def _sports_dt_ctrl(self, model: mujoco.MjModel) -> float:
-        if self.play_mode == "physics_unwelded_tennis_rally_qp":
+        if self.play_mode in (
+            "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_tennis_rally_neural",
+        ):
             return float(model.opt.timestep) * 10
         return float(model.opt.timestep) * max(1, int(self.policy_frame_skip))
 
@@ -2720,6 +2727,20 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self._sp_controller = sp_mod.UnweldedSoccerGoalieController(
                     model, self._qp_topology, data_ref=d_ref
                 )
+            elif self.play_mode == "physics_unwelded_tennis_rally_neural":
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES["tennis_rally"]
+                self._sp_controller = ntc.NeuralTaskController(
+                    model,
+                    d_ref,
+                    task="tennis_rally",
+                    policy_path=REPO_ROOT / pol_rel,
+                    gravity_g=1.0,
+                    total_steps=350,
+                )
+                feed0 = sp_mod.build_default_tennis_trials()[0].feeds[0]
+                self._sp_controller.obs_builder.launch_time_s = float(feed0.launch_time_s)
             else:
                 self._sp_controller = sp_mod.UnweldedTennisRallyController(
                     model, self._qp_topology, data_ref=d_ref
@@ -2748,9 +2769,52 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 entry for entry in self._sp_ctrl_history if entry[0] <= sim_t + 1e-9
             ]
         if self._sp_ctrl_history:
-            grid_t, ctrl_h, _st_b, st_a, _lb, la = self._sp_ctrl_history[-1]
+            grid_t, ctrl_h, _st_b, st_a, lb, la = self._sp_ctrl_history[-1]
             if sim_t < grid_t + dt_ctrl - 1e-9:
+                if sim_t <= grid_t + 1e-9 and (not lb):
+                    # On-grid scrub at or before ball launch: replay the exact
+                    # tee-hold or ball-launch kinematics before reusing ctrl_h.
+                    sp_mod = (
+                        _get_fresh_soccer()[0]
+                        if self.play_mode == "physics_unwelded_soccer_goalie_qp"
+                        else _get_fresh_tennis()[0]
+                    )
+                    if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+                        shot0 = sp_mod.build_default_soccer_shots()[0]
+                        bjid = int(
+                            mujoco.mj_name2id(
+                                model, mujoco.mjtObj.mjOBJ_JOINT, "soccer_ball_freejoint"
+                            )
+                        )
+                        start_pos = shot0.start_pos_m
+                        launch_vel = shot0.launch_vel_mps
+                    else:
+                        feed0 = sp_mod.build_default_tennis_trials()[0].feeds[0]
+                        bjid = int(
+                            mujoco.mj_name2id(
+                                model, mujoco.mjtObj.mjOBJ_JOINT, "tennis_ball_freejoint"
+                            )
+                        )
+                        start_pos = feed0.start_pos_m
+                        launch_vel = feed0.launch_vel_mps
+                    if bjid >= 0:
+                        qadr = int(model.jnt_qposadr[bjid])
+                        vadr = int(model.jnt_dofadr[bjid])
+                        data.qpos[qadr : qadr + 3] = start_pos
+                        data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                        if la:
+                            data.qvel[vadr : vadr + 3] = launch_vel
+                            data.qvel[vadr + 3 : vadr + 6] = 0.0
+                            mujoco.mj_forward(model, data)
+                        else:
+                            data.qvel[vadr : vadr + 6] = 0.0
                 self._sp_controller.restore_state(st_a)
+                if (
+                    self._sp_monitor is not None
+                    and isinstance(st_a, dict)
+                    and "_monitor_last_step" in st_a
+                ):
+                    self._sp_monitor.last_step = dict(st_a["_monitor_last_step"])
                 self._sp_launched = bool(la)
                 self._last_policy_ctrl = ctrl_h.copy()
                 self._last_policy_ctrl_time = float(grid_t)
@@ -2758,6 +2822,12 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 return
             if sim_t <= grid_t + dt_ctrl + 1e-9:
                 self._sp_controller.restore_state(st_a)
+                if (
+                    self._sp_monitor is not None
+                    and isinstance(st_a, dict)
+                    and "_monitor_last_step" in st_a
+                ):
+                    self._sp_monitor.last_step = dict(st_a["_monitor_last_step"])
                 self._sp_launched = bool(la)
                 self._last_policy_ctrl = None
                 self._last_policy_ctrl_time = None
@@ -2783,7 +2853,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         else:
             side = str(info.get("stroke_side", "forehand"))
             self._sp_ball_contacted = bool(
-                getattr(self._sp_controller, "_stroke_done_for_feed", False)
+                info.get(
+                    "ball_contacted",
+                    getattr(self._sp_controller, "_stroke_done_for_feed", False),
+                )
             )
             self._sp_shot_outcome = (
                 f"{side}_struck" if self._sp_ball_contacted else side
@@ -2834,8 +2907,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 data.qvel[vadr : vadr + 6] = 0.0
 
         state_before = controller.capture_state()
-        ctrl, info = controller.compute_ctrl(model, data)
+        is_neural = self._is_neural_task_mode(self.play_mode)
+        if is_neural and isinstance(state_before, dict):
+            state_before["_monitor_last_step"] = dict(monitor.last_step)
+        if is_neural:
+            ctrl, info = controller.compute_ctrl(
+                model, data, monitor=monitor, ctrl_step=ctrl_step, dt_ctrl=dt_ctrl
+            )
+            info["stroke_side"] = "forehand"
+        else:
+            ctrl, info = controller.compute_ctrl(model, data)
         state_after = controller.capture_state()
+        if is_neural and isinstance(state_after, dict):
+            state_after["_monitor_last_step"] = dict(monitor.last_step)
         launched_after = bool(self._sp_launched)
         if self._sp_ctrl_history is None:
             self._sp_ctrl_history = []
@@ -2848,7 +2932,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if len(self._sp_ctrl_history) > 2500:
             del self._sp_ctrl_history[: len(self._sp_ctrl_history) - 2500]
 
-        rig_snap = monitor.sample_substep(model, data)
+        rig_snap = (
+            dict(monitor.last_step) if is_neural else monitor.sample_substep(model, data)
+        )
         self._update_sports_telemetry(info, rig_snap)
         return ctrl
 
@@ -3620,6 +3706,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if (
             self.play_mode
             in (
+                "physics_unwelded_tennis_rally_neural",
                 "physics_unwelded_laundry_handling_neural",
                 "physics_unwelded_modular_assembly_neural",
             )
@@ -4589,6 +4676,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_soccer_goalie"
         elif self.play_mode == "physics_unwelded_tennis_rally_qp":
             target_preset = "unwelded_tennis_rally"
+        elif self.play_mode == "physics_unwelded_tennis_rally_neural":
+            target_preset = "unwelded_tennis_rally_neural"
         elif self.play_mode == "physics_unwelded_fruit_juicing_qp":
             target_preset = "unwelded_fruit_juicing"
         elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
@@ -4847,6 +4936,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
         if self._stepped_this_tick:
             if (
+                self.play_mode == "physics_unwelded_tennis_rally_neural"
+                and self._sp_monitor is not None
+            ):
+                self._sp_monitor.sample_substep(event.model, event.data)
+            elif (
                 self.play_mode == "physics_unwelded_laundry_handling_neural"
                 and self._dom_monitor is not None
             ):

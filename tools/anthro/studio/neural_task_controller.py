@@ -38,6 +38,9 @@ PROMOTED_STUDIO_NEURAL_POLICIES: dict[str, str] = {
     "bipedal_step_moon": (
         "robots/anthro-01/policies/trained_bipedal_step_moon_gru_colab.json"
     ),
+    "tennis_rally": (
+        "robots/anthro-01/policies/sports/trained_tennis_rally_gru_colab.json"
+    ),
 }
 
 
@@ -146,6 +149,11 @@ class NeuralTaskController:
         if self.is_hierarchical:
             info["active_skill"] = str(self.compiled.active_skill)
             info["handoff_step"] = int(self.compiled.handoff_step)
+        if self.task == "tennis_rally":
+            info["stroke_side"] = "forehand"
+            info["ball_contacted"] = bool(
+                getattr(self.obs_builder, "ball_contacted", False)
+            )
         if self.task == "bipedal_step":
             pel_y = float(data.body(self.obs_builder.pelvis_id).xpos[1])
             com_y = float(data.body("Full Body").subtree_com[1])

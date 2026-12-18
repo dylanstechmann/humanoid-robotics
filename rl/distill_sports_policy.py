@@ -124,18 +124,18 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
             launch_vel = base_feed.launch_vel_mps
             launch_time_s = float(base_feed.launch_time_s)
         elif ep_idx_opt is not None:
-            # Balance forehand (2 trials) vs cross-body backhand (1 trial) ~50/50
-            # across randomized episodes so the backhand swing gets equal gradient share.
-            t_slot = (0, 1, 2, 2)[(int(ep_idx_opt) - len(trials)) % 4]
+            # Balanced 1/3 FH-ST, 1/3 FH-CC, 1/3 BH randomized sampling matching heldout_eval
+            # (dx in [-0.032, +0.032], dt in [-0.022, +0.022], zero uncalibrated velocity drift).
+            t_slot = (int(ep_idx_opt) - len(trials)) % len(trials)
             base_feed = trials[t_slot].feeds[0]
-            dx = float(rng.uniform(-0.03, 0.03))
+            dx = float(rng.uniform(-0.032, 0.032))
             start_pos = (
                 base_feed.start_pos_m[0] + dx,
                 base_feed.start_pos_m[1],
                 base_feed.start_pos_m[2],
             )
             launch_vel = base_feed.launch_vel_mps
-            launch_time_s = float(base_feed.launch_time_s + rng.uniform(-0.02, 0.02))
+            launch_time_s = float(base_feed.launch_time_s + rng.uniform(-0.022, 0.022))
         elif seed % 2 == 0:
             base_feed = trials[(seed // 2) % len(trials)].feeds[0]
             start_pos = base_feed.start_pos_m
@@ -170,7 +170,12 @@ def _collect_sports_episode(job: dict[str, Any]) -> dict[str, Any]:
     if task == "soccer_goalie":
         teacher: Any = sg.UnweldedSoccerGoalieController(model, topology, data_ref=data)
     else:
-        teacher = tr.UnweldedTennisRallyController(model, topology, data_ref=data)
+        teacher = tr.UnweldedTennisRallyController(
+            model,
+            topology,
+            data_ref=data,
+            aim_center_court=bool(job.get("aim_center_court", False)),
+        )
     teacher.reset(0.05, float(data.time))
     monitor = shr.SafetyRigMonitor(model, cfg)
     monitor.sample_substep(model, data)
@@ -661,6 +666,7 @@ def run_sports_dagger_distillation(
     chunk_len: int = 128,
     transition_weight: float = 0.0,
     strike_window_weight: float = 1.0,
+    aim_center_court: bool = False,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 35,
@@ -769,22 +775,30 @@ def run_sports_dagger_distillation(
         else:
             dart_sig = 0.0
             dart_push = 0.0
-        jobs = [
-            {
-                "task": task,
-                "ep_idx": int(ep_i),
-                "seed": int(seed + r_idx * 1000 + ep_i),
-                "beta": float(beta),
-                "horizon_steps": int(horizon_steps),
-                "policy_dict": cur_policy,
-                "dart_action_sigma": float(dart_sig if ep_i >= 3 else 0.0),
-                "dart_push_n": float(dart_push if ep_i >= 3 else 0.0),
-                "rescue_tilt_deg": float(rescue_tilt_deg),
-                "rescue_steps": int(rescue_steps),
-                "strike_window_weight": float(strike_window_weight),
-            }
-            for ep_i in range(int(episodes_per_round))
-        ]
+        jobs = []
+        for ep_i in range(int(episodes_per_round)):
+            # Keep ALL 3 canonical strokes (ep_i in 0,1,2) plus 1 randomized anchor (ep_i==3)
+            # at clean beta=1.0 (~20% of 18-20 episodes) so FH-ST, FH-CC & BH all stay anchored!
+            is_clean_anchor = bool(task == "tennis_rally" and (r_idx == 0 or ep_i < 4))
+            ep_beta = 1.0 if is_clean_anchor else float(beta)
+            ep_dart_sig = 0.0 if (ep_i < 4 and task == "tennis_rally") or ep_i < 3 else float(dart_sig)
+            ep_dart_push = 0.0 if (ep_i < 4 and task == "tennis_rally") or ep_i < 3 else float(dart_push)
+            jobs.append(
+                {
+                    "task": task,
+                    "ep_idx": int(ep_i),
+                    "seed": int(seed + r_idx * 1000 + ep_i),
+                    "beta": float(ep_beta),
+                    "horizon_steps": int(horizon_steps),
+                    "policy_dict": cur_policy,
+                    "dart_action_sigma": float(ep_dart_sig),
+                    "dart_push_n": float(ep_dart_push),
+                    "rescue_tilt_deg": float(rescue_tilt_deg),
+                    "rescue_steps": int(rescue_steps),
+                    "strike_window_weight": float(strike_window_weight),
+                    "aim_center_court": bool(aim_center_court),
+                }
+            )
         if int(workers) > 1 and len(jobs) > 1:
             mp_method = "spawn" if (backend == "torch" or not sys.platform.startswith("linux")) else "fork"
             ctx = multiprocessing.get_context(mp_method)
@@ -869,6 +883,7 @@ def run_sports_dagger_distillation(
                     "chunk_len": int(chunk_len),
                     "transition_weight": float(transition_weight),
                     "strike_window_weight": float(strike_window_weight),
+                    "aim_center_court": bool(aim_center_court),
                     "torque_loss_weight": float(torque_loss_weight),
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "lr_decay": float(lr_decay),
@@ -972,7 +987,8 @@ def run_sports_dagger_distillation(
         sel_ok = (int(select_heldout) <= 0) or (
             sel_total > 0 and sel_passed >= sel_total
         )
-        if ev["all_canonical_passed"] and sel_ok and r_idx >= 2 and eval_shots_limit is None:
+        min_stop_round = min(5, max(2, int(rounds) // 3))
+        if ev["all_canonical_passed"] and sel_ok and r_idx >= min_stop_round and eval_shots_limit is None:
             par_chk = (
                 ra.verify_recurrent_policy_parity(cur_policy, seq_steps=16, seed=seed)
                 if ra.is_recurrent_policy(cur_policy)
@@ -1023,6 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
     parser.add_argument("--strike-window-weight", type=float, default=1.0)
+    parser.add_argument("--aim-center-court", action="store_true")
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=35)
@@ -1056,6 +1073,7 @@ def main(argv: list[str] | None = None) -> int:
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
         strike_window_weight=args.strike_window_weight,
+        aim_center_court=bool(args.aim_center_court),
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,

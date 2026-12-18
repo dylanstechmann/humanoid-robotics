@@ -60,6 +60,7 @@ REQUIRED_CLIP_IDS: tuple[str, ...] = (
     "bipedal_step_moon_gru",
     "soccer_goalie_save",
     "tennis_rally_return",
+    "tennis_rally_gru",
     "fruit_juicing_press",
     "pancake_cooking_flip",
     "laundry_handling_fold",
@@ -628,6 +629,176 @@ def _record_tennis_rally_return(num_frames: int) -> dict[str, Any]:
         metrics={
             "passed": passed,
             "returned_across_net": returned_across_net,
+            "racket_floor_scrapes": int(rig_sum["racket_floor_scrapes"]),
+            "tether_peak_tension_n": round(float(rig_sum["tether_peak_tension_n"]), 3),
+            "min_pelvis_z_m": round(float(rig_sum["min_pelvis_z_m"] or 0.0), 4),
+            "end_pelvis_tilt_deg": round(float(end_tilt), 2),
+        },
+    )
+
+
+def _record_tennis_rally_gru(num_frames: int) -> dict[str, Any]:
+    import mujoco
+    import numpy as np
+
+    from rl import neural_obs, recurrent_actor as ra
+    from tools.anthro import (
+        safety_harness_rig as shr,
+        stand_balance_qp as sbq,
+        tennis_rally_qp as tr,
+        workbench_reach_qp as wqp,
+    )
+
+    pol_rel = "robots/anthro-01/policies/sports/trained_tennis_rally_gru_colab.json"
+    pol = json.loads((REPO_ROOT / pol_rel).read_text(encoding="ascii"))
+    compiled = ra.compile_any_policy_numpy(pol)
+    ra.reset_any_policy_numpy(compiled)
+
+    trial = tr.build_default_tennis_trials()[0]  # forehand_straight_return
+    feed = trial.feeds[0]
+    cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=True,
+        racket_weld_enabled=True,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    spec, _ = tr.build_tennis_rally_scene_spec(
+        rig_config=cfg, ball_spawn_xyz=feed.start_pos_m, lod="lod0"
+    )
+    model = spec.compile()
+    shr.apply_safety_rig_runtime(model, cfg)
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    monitor = shr.SafetyRigMonitor(model, cfg)
+    monitor.sample_substep(model, data)
+
+    step_dt = float(model.opt.timestep) * int(tr.TENNIS_FRAME_SKIP)
+    total_steps = max(1, int(round(float(trial.duration_s) / step_dt)))
+    launch_step = max(1, int(round(float(feed.launch_time_s) / step_dt)))
+    obs_builder = neural_obs.TennisObsBuilder(
+        model, data, launch_time_s=float(feed.launch_time_s), total_steps=total_steps
+    )
+
+    bjid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "tennis_ball_freejoint"))
+    qadr, vadr = int(model.jnt_qposadr[bjid]), int(model.jnt_dofadr[bjid])
+    ball_bid = int(model.body(tr.TENNIS_BALL_BODY_NAME).id)
+    ball_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_BALL_GEOM_NAME))
+    racket_gids = frozenset(
+        int(gid)
+        for gid in range(int(model.ngeom))
+        if (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid) or "").startswith("racket_")
+    )
+    net_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_NET_GEOM_NAME))
+    floor_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "floor"))
+    pelvis_id = int(model.body("pelvis").id)
+    prop_names = ["safety_tennis_racket", "tennis_ball"]
+    prop_bids = [int(model.body(n).id) for n in prop_names]
+    sample_set = set(_select_sample_indices(total_steps, num_frames))
+
+    qpos_seq: list[list[float]] = []
+    prop_pos_seq: list[list[list[float]]] = []
+    prop_quat_seq: list[list[list[float]]] = []
+
+    launched = False
+    struck = False
+    hit_net = False
+    crossed_net = False
+    net_cross_z: float | None = None
+    landed_xy: tuple[float, float] | None = None
+    prev_y = float(feed.start_pos_m[1])
+    fbuf = np.zeros(6, dtype=np.float64)
+
+    for k in range(total_steps):
+        if not launched:
+            if k == launch_step:
+                data.qpos[qadr : qadr + 3] = feed.start_pos_m
+                data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                data.qvel[vadr : vadr + 3] = feed.launch_vel_mps
+                data.qvel[vadr + 3 : vadr + 6] = 0.0
+                mujoco.mj_forward(model, data)
+                launched = True
+            else:
+                data.qpos[qadr : qadr + 3] = feed.start_pos_m
+                data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                data.qvel[vadr : vadr + 6] = 0.0
+
+        obs = obs_builder.build(model, data, monitor, k)
+        u = ra.step_any_policy_numpy(compiled, obs)
+        data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
+        for _ in range(int(tr.TENNIS_FRAME_SKIP)):
+            mujoco.mj_step(model, data)
+            monitor.sample_substep(model, data)
+            if launched:
+                bp = data.body(ball_bid).xpos
+                for cid in range(int(data.ncon)):
+                    con = data.contact[cid]
+                    g1, g2 = int(con.geom1), int(con.geom2)
+                    if g1 != ball_gid and g2 != ball_gid:
+                        continue
+                    og = g2 if g1 == ball_gid else g1
+                    fbuf.fill(0.0)
+                    mujoco.mj_contactForce(model, data, cid, fbuf)
+                    fn = abs(float(fbuf[0]))
+                    if og in racket_gids and fn > 1e-3:
+                        struck = True
+                    elif struck and og == net_gid and fn > 1e-3:
+                        hit_net = True
+                    elif struck and og == floor_gid and landed_xy is None and fn > 1e-3:
+                        if float(bp[1]) <= tr.TENNIS_NET_Y_M:
+                            landed_xy = (float(bp[0]), float(bp[1]))
+                if struck and not crossed_net and prev_y > tr.TENNIS_NET_Y_M >= float(bp[1]):
+                    crossed_net = True
+                    net_cross_z = float(bp[2])
+                prev_y = float(bp[1])
+        if k in sample_set:
+            _capture_sample(model, data, prop_bids, qpos_seq, prop_pos_seq, prop_quat_seq)
+
+    rig_sum = monitor.summary()
+    end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+    in_box = bool(
+        landed_xy is not None
+        and tr.OPPONENT_BOX_X_MIN <= landed_xy[0] <= tr.OPPONENT_BOX_X_MAX
+        and tr.OPPONENT_BOX_Y_MIN <= landed_xy[1] <= tr.OPPONENT_BOX_Y_MAX
+    )
+    passed = bool(
+        rig_sum["nan_free"]
+        and struck
+        and crossed_net
+        and not hit_net
+        and (net_cross_z or 0.0) > tr.TENNIS_NET_HEIGHT_M
+        and in_box
+        and rig_sum["racket_floor_scrapes"] == 0
+        and rig_sum["non_rubber_floor_contacts"] == 0
+        and rig_sum["tether_peak_tension_n"] <= 1e-6
+        and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.80
+        and end_tilt <= 16.0
+    )
+    return _pack_clip_record(
+        clip_id="tennis_rally_gru",
+        title="Tennis Forehand Rally Return (Promoted Zero-QP Recurrent GRU)",
+        milestone="M28",
+        task_family="sports",
+        venue_tag="recreation_court",
+        controller_type="neural_decoupled_gru",
+        policy_relpath=pol_rel,
+        covering="elastomer_rubber",
+        gravity_g=1.0,
+        duration_s=total_steps * step_dt,
+        qpos_seq=qpos_seq,
+        prop_names=prop_names,
+        prop_pos_seq=prop_pos_seq,
+        prop_quat_seq=prop_quat_seq,
+        metrics={
+            "passed": passed,
+            "struck": struck,
+            "crossed_net": crossed_net,
+            "net_cross_z_m": None if net_cross_z is None else round(float(net_cross_z), 3),
+            "landed_xy_m": None if landed_xy is None else [round(landed_xy[0], 3), round(landed_xy[1], 3)],
+            "in_box": in_box,
             "racket_floor_scrapes": int(rig_sum["racket_floor_scrapes"]),
             "tether_peak_tension_n": round(float(rig_sum["tether_peak_tension_n"]), 3),
             "min_pelvis_z_m": round(float(rig_sum["min_pelvis_z_m"] or 0.0), 4),
@@ -1816,7 +1987,7 @@ def export_showcase_clips_bundle(
     frames_per_clip: int = DEFAULT_FRAMES_PER_CLIP,
     prefer_promoted_neural: bool = True,
 ) -> dict[str, Any]:
-    """Record all 12 M21-M27 floating-base showcase clips and write validated ASCII JSON."""
+    """Record all 13 M21-M28 floating-base showcase clips and write validated ASCII JSON."""
     _ = prefer_promoted_neural
     clips = [
         _record_bipedal_step_gru(frames_per_clip),
@@ -1824,6 +1995,7 @@ def export_showcase_clips_bundle(
         _record_bipedal_step_moon_gru(frames_per_clip),
         _record_soccer_goalie_save(frames_per_clip),
         _record_tennis_rally_return(frames_per_clip),
+        _record_tennis_rally_gru(frames_per_clip),
         _record_fruit_juicing_press(frames_per_clip),
         _record_pancake_cooking_flip(frames_per_clip, neural_policy_relpath=None),
         _record_laundry_handling_fold(frames_per_clip, neural_policy_relpath=None),

@@ -1002,6 +1002,7 @@ def run_dagger_distillation(
     obs_std: np.ndarray | None = None
     cur_policy: dict[str, Any] | None = None
     best_policy: dict[str, Any] | None = None
+    best_eval_report: dict[str, Any] | None = None
     best_score: tuple[int, int, float, float] = (-1, -1, -1.0, -1e9)
     total_teacher_steps = 0
     round_logs: list[dict[str, Any]] = []
@@ -1240,6 +1241,7 @@ def run_dagger_distillation(
         if score >= best_score:
             best_score = score
             best_policy = cur_policy
+            best_eval_report = eval_rep
             if out_policy_path is not None:
                 out_policy_path.parent.mkdir(parents=True, exist_ok=True)
                 write_json_ascii(out_policy_path, best_policy)
@@ -1324,7 +1326,17 @@ def run_dagger_distillation(
         "total_teacher_samples": int(total_teacher_steps),
         "elapsed_s": round(float(time.perf_counter() - t_start), 2),
         "max_stdlib_vs_numpy_err": float(max_parity_err),
-        "best_eval": max(round_logs, key=lambda r: (r["eval"]["mean_survival_steps"], -r["eval"]["mean_max_tilt_deg"]))["eval"],
+        "best_eval": (
+            best_eval_report
+            if best_eval_report is not None
+            else max(
+                round_logs,
+                key=lambda r: (
+                    r["eval"]["mean_survival_steps"],
+                    -r["eval"]["mean_max_tilt_deg"],
+                ),
+            )["eval"]
+        ),
         "rounds": round_logs,
         "policy": best_policy if out_policy_path is None else out_policy_path.name,
     }

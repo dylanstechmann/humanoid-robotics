@@ -408,9 +408,10 @@ class TennisObsBuilder:
         model: Any,
         data_ref: Any,
         *,
-        launch_time_s: float = 0.55,
-        total_steps: int = 280,
+        launch_time_s: float = 0.80,
+        total_steps: int = 350,
     ) -> None:
+        import mujoco
         from tools.anthro import tennis_rally_qp as tr
 
         del data_ref
@@ -418,11 +419,17 @@ class TennisObsBuilder:
         self.launch_time_s = float(launch_time_s)
         self.total_steps = int(total_steps)
         self.ball_bid = int(model.body(tr.TENNIS_BALL_BODY_NAME).id)
+        bjid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "tennis_ball_freejoint")
+        )
+        self.ball_vadr = int(model.jnt_dofadr[bjid]) if bjid >= 0 else -1
         self._launched = False
+        self.ball_contacted = False
 
     def reset(self, model: Any, data: Any) -> None:
         del model, data
         self._launched = False
+        self.ball_contacted = False
 
     def build(self, model: Any, data: Any, monitor: Any, ctrl_step: int) -> Any:
         del ctrl_step
@@ -430,6 +437,9 @@ class TennisObsBuilder:
 
         if float(data.time) >= self.launch_time_s - 1e-6:
             self._launched = True
+        if self._launched and self.ball_vadr >= 0:
+            if float(data.qvel[self.ball_vadr + 1]) < -0.5:
+                self.ball_contacted = True
         return senv.extract_sports_obs(
             model,
             data,
@@ -443,12 +453,14 @@ class TennisObsBuilder:
         return {
             "launch_time_s": float(self.launch_time_s),
             "launched": bool(self._launched),
+            "ball_contacted": bool(self.ball_contacted),
             "total_steps": int(self.total_steps),
         }
 
     def restore_state(self, state: dict[str, Any]) -> None:
         self.launch_time_s = float(state["launch_time_s"])
         self._launched = bool(state["launched"])
+        self.ball_contacted = bool(state.get("ball_contacted", False))
         self.total_steps = int(state["total_steps"])
 
 
@@ -549,7 +561,8 @@ def make_task_obs_builder(
         return TennisObsBuilder(
             model,
             data_ref,
-            total_steps=280 if total_steps is None else int(total_steps),
+            launch_time_s=0.80,
+            total_steps=350 if total_steps is None else int(total_steps),
         )
     if task == "bipedal_step":
         return BipedalObsBuilder(

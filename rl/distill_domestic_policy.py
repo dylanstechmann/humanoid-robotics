@@ -98,6 +98,7 @@ def _step_domestic_episode(
     stop_step: int | None = None,
     stage1_end_jitter_sigma: float = 0.0,
     flip_window_weight: float = 1.0,
+    pinch_window_weight: float = 1.0,
     handoff_weight: float = 1.0,
 ) -> dict[str, Any]:
     """Run one domestic episode (teacher/DAgger collection, hybrid, or pure zero-QP eval)."""
@@ -309,10 +310,20 @@ def _step_domestic_episode(
                     step_w = 1.0
                     if task == "pancake_cooking" and float(flip_window_weight) > 1.0:
                         t_phase = str((t_info or {}).get("phase", ""))
-                        if t_phase == "s2_spatula_flip_invert":
+                        if t_phase in ("s2_spatula_flip_invert", "s2_spatula_slide_under"):
                             step_w = float(flip_window_weight)
                         elif t_phase.startswith("s2_spatula_"):
-                            step_w = max(1.0, 0.65 * float(flip_window_weight))
+                            step_w = max(1.0, 0.70 * float(flip_window_weight))
+                    elif (
+                        task == "fruit_juicing"
+                        and float(pinch_window_weight) > 1.0
+                        and (handoff_step is None or step_k < int(handoff_step))
+                    ):
+                        # Up-weight Stage-1 pre_grasp / pinch_close / lift (160..610) & place (850..1070)
+                        if 160 <= step_k < 610:
+                            step_w = float(pinch_window_weight)
+                        elif 850 <= step_k < 1070:
+                            step_w = max(1.0, 0.75 * float(pinch_window_weight))
                     elif (
                         task == "fruit_juicing"
                         and handoff_step is not None
@@ -612,6 +623,7 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
     stop_step = job.get("stop_step")
     stage1_end_jitter_sigma = float(job.get("stage1_end_jitter_sigma", 0.0))
     flip_window_weight = float(job.get("flip_window_weight", 1.0))
+    pinch_window_weight = float(job.get("pinch_window_weight", 1.0))
     handoff_weight = float(job.get("handoff_weight", 1.0))
     compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
     stage1_compiled = (
@@ -768,6 +780,7 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         stop_step=(int(stop_step) if stop_step is not None else None),
         stage1_end_jitter_sigma=stage1_end_jitter_sigma,
         flip_window_weight=flip_window_weight,
+        pinch_window_weight=pinch_window_weight,
         handoff_weight=handoff_weight,
     )
 
@@ -1260,6 +1273,7 @@ def distill_domestic_policy(
     chunk_len: int = 128,
     transition_weight: float = 0.0,
     flip_window_weight: float = 1.0,
+    pinch_window_weight: float = 1.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 35,
@@ -1267,6 +1281,7 @@ def distill_domestic_policy(
     select_heldout: int = 0,
     epochs: int = 90,
     batch_size: int = 512,
+    ep_batch_size: int = 8,
     lr: float = 1.5e-3,
     lr_decay: float = 0.90,
     beta_min: float = 0.0,
@@ -1278,7 +1293,9 @@ def distill_domestic_policy(
     hierarchical: bool = False,
     stage1_rounds: int | None = None,
     stage2_rounds: int | None = None,
+    stage1_gru_dim: int | None = None,
     stage2_gru_dim: int | None = None,
+    stage1_gate_min: int = 0,
 ) -> dict[str, Any]:
     """Run F0-weighted beta-annealed DAgger distillation for a Milestone 22 domestic task."""
     if task not in SUPPORTED_DOMESTIC_TASKS:
@@ -1289,18 +1306,21 @@ def distill_domestic_policy(
         if arch != "decoupled_gru":
             raise ValueError("--hierarchical requires --arch decoupled_gru")
         return _distill_hierarchical_fruit_juicing(
-            gru_dim=int(gru_dim),
+            gru_dim=int(stage1_gru_dim) if stage1_gru_dim is not None else int(gru_dim),
             stage2_gru_dim=int(stage2_gru_dim) if stage2_gru_dim is not None else int(gru_dim),
             stage1_rounds=int(stage1_rounds) if stage1_rounds is not None else int(rounds),
             stage2_rounds=int(stage2_rounds) if stage2_rounds is not None else int(rounds),
             episodes_per_round=int(episodes_per_round),
+            ep_batch_size=int(ep_batch_size),
             chunk_len=int(chunk_len),
             transition_weight=float(transition_weight),
+            pinch_window_weight=float(pinch_window_weight),
             torque_loss_weight=float(torque_loss_weight),
             rescue_tilt_deg=float(rescue_tilt_deg),
             rescue_steps=int(rescue_steps),
             use_initial_pose_feedback=bool(use_initial_pose_feedback),
             select_heldout=int(select_heldout),
+            stage1_gate_min=int(stage1_gate_min),
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
@@ -1426,12 +1446,15 @@ def distill_domestic_policy(
                 # in-envelope DART disturbances so MLP learns stabilizing feedback gradients.
                 use_dart = ep_i >= 3
             else:
-                # 25% DART teacher episodes keep full-horizon recovery coverage; 50% convex
-                # blended DAgger + 25% pure-student episodes close distribution shift.
-                if ep_i % 4 == 0:
+                # Keep canonical geometries (ep_i in 0,1,2) as clean beta=1.0 teacher anchors
+                # (~19% of 16 eps), plus ~19% DART recovery, ~43% blended DAgger, ~19% pure-student.
+                if ep_i < 3:
+                    ep_beta = 1.0
+                    use_dart = False
+                elif ep_i % 5 == 1:
                     ep_beta = 1.0
                     use_dart = True
-                elif ep_i % 4 == 3:
+                elif ep_i % 5 == 4:
                     ep_beta = 0.0
                     use_dart = False
                 else:
@@ -1448,6 +1471,7 @@ def distill_domestic_policy(
                     "rescue_steps": int(rescue_steps),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     "flip_window_weight": float(flip_window_weight),
+                    "pinch_window_weight": float(pinch_window_weight),
                     "policy_dict": current_policy,
                 }
             )
@@ -1457,12 +1481,16 @@ def distill_domestic_policy(
         else:
             eps = [_collect_domestic_episode(j) for j in jobs]
 
-        for ep in eps:
+        for job, ep in zip(jobs, eps, strict=True):
             if ep["obs"].shape[0] <= 0:
                 continue
-            # Filter out unrecoverable/failed teacher demonstrations on Round 0 when
-            # pose-feedback teacher is active so failed flips never pollute the anchor buffer!
-            if r_idx == 0 and task == "pancake_cooking" and not bool(ep.get("passed", False)):
+            # Filter out failed clean-teacher demonstrations for pancake_cooking so failed
+            # flips never pollute the anchor buffer!
+            if (
+                task == "pancake_cooking"
+                and (r_idx == 0 or (job["beta"] >= 0.999 and job["dart_action_sigma"] <= 0.0))
+                and not bool(ep.get("passed", False))
+            ):
                 continue
             all_obs.append(ep["obs"])
             all_act.append(ep["act"])
@@ -1509,13 +1537,16 @@ def distill_domestic_policy(
                 ep_act_w,
                 f0_weights,
                 epochs=int(epochs),
-                ep_batch_size=max(4, min(8, len(ep_obs_n))),
+                ep_batch_size=max(4, min(int(ep_batch_size), len(ep_obs_n))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
                 ep_step_weights=(
                     win_w
-                    if (task == "pancake_cooking" and float(flip_window_weight) > 1.0)
+                    if (
+                        (task == "pancake_cooking" and float(flip_window_weight) > 1.0)
+                        or (task == "fruit_juicing" and float(pinch_window_weight) > 1.0)
+                    )
                     else None
                 ),
                 torque_ops=torque_ops,
@@ -1644,9 +1675,10 @@ def distill_domestic_policy(
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 write_json_ascii(out_path, best_policy)
         sel_ok = (int(select_heldout) <= 0) or (
-            sel_total > 0 and sel_passed >= int(math.ceil(0.75 * sel_total))
+            sel_total > 0 and sel_passed >= int(math.ceil(0.85 * sel_total))
         )
-        if ev["passed"] and sel_ok and r_idx >= 1:
+        min_stop_r = min(5, max(1, int(rounds) // 3))
+        if ev["passed"] and sel_ok and r_idx >= min_stop_r:
             par_chk = (
                 ra.verify_recurrent_policy_parity(current_policy)
                 if ra.is_recurrent_policy(current_policy)
@@ -1693,13 +1725,16 @@ def _distill_hierarchical_fruit_juicing(
     stage1_rounds: int,
     stage2_rounds: int,
     episodes_per_round: int,
+    ep_batch_size: int,
     chunk_len: int,
     transition_weight: float,
+    pinch_window_weight: float,
     torque_loss_weight: float,
     rescue_tilt_deg: float,
     rescue_steps: int,
     use_initial_pose_feedback: bool,
     select_heldout: int,
+    stage1_gate_min: int,
     epochs: int,
     lr: float,
     lr_decay: float,
@@ -1749,11 +1784,14 @@ def _distill_hierarchical_fruit_juicing(
     )
     s1_obs: list[np.ndarray] = []
     s1_act: list[np.ndarray] = []
+    s1_w: list[np.ndarray] = []
     s1_anchor_n = 0
     s1_mean: np.ndarray | None = None
     s1_std: np.ndarray | None = None
     cur_s1: dict[str, Any] | None = None
     best_s1: dict[str, Any] | None = None
+    best_s1_canon = 0
+    best_s1_eval: dict[str, Any] | None = None
     best_s1_rank: tuple[int, int, int, int, float, float] = (-1, -1, -1, -1, -1e9, -1e9)
     s1_logs: list[dict[str, Any]] = []
 
@@ -1764,9 +1802,11 @@ def _distill_hierarchical_fruit_juicing(
         for ep_i in range(n_eps):
             if r_idx == 0:
                 ep_beta, use_dart = 1.0, (ep_i >= 3)
-            elif ep_i % 4 == 0:
+            elif ep_i % 5 == 0:
+                ep_beta, use_dart = 1.0, False
+            elif ep_i % 5 == 1:
                 ep_beta, use_dart = 1.0, True
-            elif ep_i % 4 == 3:
+            elif ep_i % 5 == 4:
                 ep_beta, use_dart = 0.0, False
             else:
                 ep_beta, use_dart = base_beta, False
@@ -1780,6 +1820,7 @@ def _distill_hierarchical_fruit_juicing(
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "rescue_steps": int(rescue_steps),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                    "pinch_window_weight": float(pinch_window_weight),
                     "policy_dict": cur_s1,
                     "collect_range": (0, handoff_step),
                     "stop_step": handoff_step,
@@ -1794,6 +1835,7 @@ def _distill_hierarchical_fruit_juicing(
             if ep["obs"].shape[0] > 0:
                 s1_obs.append(ep["obs"])
                 s1_act.append(ep["act"])
+                s1_w.append(ep["step_weights"])
         if r_idx == 0:
             s1_anchor_n = len(s1_obs)
         x_cat = np.concatenate(s1_obs, axis=0).astype(np.float32, copy=False)[-240000:]
@@ -1806,8 +1848,9 @@ def _distill_hierarchical_fruit_juicing(
             kr = max_buf - an
             w_obs = s1_obs[:an] + s1_obs[-kr:]
             w_act = s1_act[:an] + s1_act[-kr:]
+            w_sw1 = s1_w[:an] + s1_w[-kr:]
         else:
-            w_obs, w_act = s1_obs, s1_act
+            w_obs, w_act, w_sw1 = s1_obs, s1_act, s1_w
         ep_x = [
             np.clip((o - s1_mean) / s1_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32, copy=False)
             for o in w_obs
@@ -1818,10 +1861,11 @@ def _distill_hierarchical_fruit_juicing(
             w_act,
             f0_weights,
             epochs=int(epochs),
-            ep_batch_size=max(4, min(8, len(ep_x))),
+            ep_batch_size=max(4, min(int(ep_batch_size), len(ep_x))),
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
+            ep_step_weights=(w_sw1 if float(pinch_window_weight) > 1.0 else None),
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
             rng=train_rng,
@@ -1881,6 +1925,8 @@ def _distill_hierarchical_fruit_juicing(
         if rank1 > best_s1_rank:
             best_s1_rank = rank1
             best_s1 = cur_s1
+            best_s1_canon = int(ev1["passed_count"])
+            best_s1_eval = ev1
             if out_path is not None:
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 write_json_ascii(out_path.with_name(f"{out_path.stem}_stage1.json"), best_s1)
@@ -1906,6 +1952,24 @@ def _distill_hierarchical_fruit_juicing(
             break
 
     assert best_s1 is not None
+    if int(stage1_gate_min) > 0 and best_s1_canon < int(stage1_gate_min):
+        print(
+            f"[fruit_juicing:S1] GATE STOP: best hybrid_canon={best_s1_canon} < gate={stage1_gate_min}; skipping Stage-2.",
+            flush=True,
+        )
+        return {
+            "task": "fruit_juicing",
+            "hierarchical": True,
+            "handoff_step": int(handoff_step),
+            "stage1_gate_failed": True,
+            "best_s1_canon": int(best_s1_canon),
+            "elapsed_s": round(time.monotonic() - t_start, 2),
+            "stage1_rounds": s1_logs,
+            "stage2_rounds": [],
+            "best_eval": best_s1_eval or {"passed": False, "passed_count": 0, "total_trials": 3},
+            "parity": {"passed": False, "max_abs_diff_stdlib_vs_numpy": 1.0},
+            "passed": False,
+        }
 
     # ---------------- Phase 2: Skill 2 (handoff_step..total_steps-1) on Skill-1 states ----------------
     s2_trainer = ra.DecoupledGRUSequenceTrainer(
@@ -1935,9 +1999,11 @@ def _distill_hierarchical_fruit_juicing(
         for ep_i in range(n_eps):
             if r_idx == 0:
                 ep_beta, use_dart = 1.0, (ep_i >= 3)
-            elif ep_i % 4 == 0:
+            elif ep_i % 5 == 0:
+                ep_beta, use_dart = 1.0, False
+            elif ep_i % 5 == 1:
                 ep_beta, use_dart = 1.0, True
-            elif ep_i % 4 == 3:
+            elif ep_i % 5 == 4:
                 ep_beta, use_dart = 0.0, False
             else:
                 ep_beta, use_dart = base_beta, False
@@ -1997,7 +2063,7 @@ def _distill_hierarchical_fruit_juicing(
             w_act,
             f0_weights,
             epochs=int(epochs),
-            ep_batch_size=max(4, min(8, len(ep_x2))),
+            ep_batch_size=max(4, min(int(ep_batch_size), len(ep_x2))),
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
@@ -2140,6 +2206,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
     parser.add_argument("--flip-window-weight", type=float, default=1.0)
+    parser.add_argument("--pinch-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=35)
@@ -2147,13 +2214,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
+    parser.add_argument("--ep-batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1.5e-3)
     parser.add_argument("--lr-decay", type=float, default=0.90)
     parser.add_argument("--beta-min", type=float, default=0.0)
     parser.add_argument("--hierarchical", action="store_true")
     parser.add_argument("--stage1-rounds", type=int, default=None)
     parser.add_argument("--stage2-rounds", type=int, default=None)
+    parser.add_argument("--stage1-gru-dim", type=int, default=None)
     parser.add_argument("--stage2-gru-dim", type=int, default=None)
+    parser.add_argument("--stage1-gate-min", type=int, default=0)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", choices=("auto", "cuda", "torch_cpu", "numpy"), default="auto")
     parser.add_argument("--out", type=Path, required=True)
@@ -2172,6 +2242,7 @@ def main(argv: list[str] | None = None) -> int:
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
         flip_window_weight=args.flip_window_weight,
+        pinch_window_weight=args.pinch_window_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,
@@ -2179,6 +2250,7 @@ def main(argv: list[str] | None = None) -> int:
         select_heldout=args.select_heldout,
         epochs=args.epochs,
         batch_size=args.batch_size,
+        ep_batch_size=args.ep_batch_size,
         lr=args.lr,
         lr_decay=args.lr_decay,
         beta_min=args.beta_min,
@@ -2190,7 +2262,9 @@ def main(argv: list[str] | None = None) -> int:
         hierarchical=bool(args.hierarchical),
         stage1_rounds=args.stage1_rounds,
         stage2_rounds=args.stage2_rounds,
+        stage1_gru_dim=args.stage1_gru_dim,
         stage2_gru_dim=args.stage2_gru_dim,
+        stage1_gate_min=args.stage1_gate_min,
     )
     print(json.dumps(rep, indent=2, sort_keys=True))
     return 0 if rep["passed"] else 1

@@ -15,14 +15,15 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, twenty-seven one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, twenty-eight one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
   `unwelded_bimanual_tote`, `unwelded_chained_workflow`, `unwelded_bipedal_step`,
   `unwelded_bipedal_step_neural`, `unwelded_yaw_turn`, `unwelded_walk_and_pick`,
   `unwelded_martian_step_neural`, `unwelded_lunar_step`, `unwelded_lunar_step_neural`,
-  `unwelded_soccer_goalie`, `unwelded_tennis_rally`, `unwelded_fruit_juicing`,
+  `unwelded_soccer_goalie`, `unwelded_tennis_rally`,
+  `unwelded_tennis_rally_neural`, `unwelded_fruit_juicing`,
   `unwelded_pancake_cooking`, `unwelded_laundry_handling`,
   `unwelded_laundry_handling_neural`, `unwelded_modular_assembly`,
   `unwelded_modular_assembly_neural`, `unwelded_sapling_planting`),
@@ -344,3 +345,20 @@ neural bipedal walking triad while preserving all `26` M14-M26 presets,
   `humanoid-robotics/anthro-hierarchical-recurrent-policy/1` policies with
   `active_skill` / `handoff_step` telemetry and cross-handoff
   `capture_state`/`restore_state` parity.
+
+## Milestone 28 Preset: Zero-QP Tennis Rally Recurrent GRU Playback (`28` Total Presets)
+
+One additional Milestone 28 floating-base (`pelvis_weld_stand=False`) zero-QP
+sports recurrent preset extends the studio workspace to `28` presets while
+preserving all `27` M14-M27 presets, `OBS_DIM=1515`, `SIMULATION ONLY / smoke_untrained`
+status clarity, and `smoke_untrained.json` index-0 policy discovery order:
+
+- `unwelded_tennis_rally_neural` -> `physics_unwelded_tennis_rally_neural`:
+  zero-QP promoted `192+192` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/sports/trained_tennis_rally_gru_colab.json`)
+  executing floating-base 416-muscle forehand tennis return with anchored racket
+  and court protection (`3/3` canonical, `9/12` unseen `seed=9001` held-out,
+  Studio `3.50 s` rollout `net_cross_z = 1.629 m`, `landed = [1.658, -4.658]`,
+  `0.0 N` tether, `0` scrapes, live `forehand_struck` telemetry, and
+  `0.000e+00` pre-launch, launch-step, post-launch on-grid, and mid-hold
+  `SimHistory` scrub/resume parity).

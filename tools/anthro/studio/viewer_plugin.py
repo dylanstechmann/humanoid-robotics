@@ -164,6 +164,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_martian_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
@@ -448,6 +449,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_tennis_rally",
                 "Unwelded Tennis Rally###PresetUnweldedTennisRallyBtn",
                 "One-click floating-base tennis rally\nwith anchored racket & court protection.",
+            ),
+            (
+                "unwelded_tennis_rally_neural",
+                "Tennis Rally (Neural GRU)###PresetUnweldedTennisNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU tennis rally (9/12 held-out, 0 scrapes).",
             ),
             (
                 "unwelded_fruit_juicing",
@@ -1206,6 +1212,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 if s.play_mode in (
                     "physics_unwelded_soccer_goalie_qp",
                     "physics_unwelded_tennis_rally_qp",
+                    "physics_unwelded_tennis_rally_neural",
                 ):
                     telemetry_rows.append(
                         ("Sports Phase", str(getattr(s, "sports_phase", "") or "-"))
@@ -1399,6 +1406,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_martian_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
@@ -1435,6 +1443,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_martian_step_neural",
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_laundry_handling_qp",
@@ -1488,6 +1497,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         if self.state.play_mode in (
             "physics_unwelded_soccer_goalie_qp",
             "physics_unwelded_tennis_rally_qp",
+            "physics_unwelded_tennis_rally_neural",
         ):
             assert self._trace_tether_n is not None and self._trace_court_shear_n is not None
             if implot.BeginPlot(

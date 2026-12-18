@@ -125,6 +125,7 @@ def _step_assembly_episode(
     collect_range: tuple[int, int] | None = None,
     stop_step: int | None = None,
     stage1_end_jitter_sigma: float = 0.0,
+    pinch_window_weight: float = 1.0,
     handoff_weight: float = 1.0,
 ) -> dict[str, Any]:
     """Run one Milestone 23 episode (teacher/DAgger collection, hybrid, or pure zero-QP eval)."""
@@ -298,6 +299,15 @@ def _step_assembly_episode(
                 act_list.append(u_teacher.astype(np.float32))
                 step_w = 1.0
                 if (
+                    task == "sapling_planting"
+                    and float(pinch_window_weight) > 1.0
+                    and k < s1_steps_ref
+                ):
+                    if 160 <= k < 610:
+                        step_w = float(pinch_window_weight)
+                    elif 850 <= k < 1070:
+                        step_w = max(1.0, 0.75 * float(pinch_window_weight))
+                elif (
                     task == "sapling_planting"
                     and handoff_step is not None
                     and k >= int(handoff_step)
@@ -500,6 +510,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
     collect_range = payload.get("collect_range")
     stop_step = payload.get("stop_step")
     stage1_end_jitter_sigma = float(payload.get("stage1_end_jitter_sigma", 0.0))
+    pinch_window_weight = float(payload.get("pinch_window_weight", 1.0))
     handoff_weight = float(payload.get("handoff_weight", 1.0))
 
     rng = np.random.default_rng(ep_seed)
@@ -599,6 +610,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         ),
         stop_step=(int(stop_step) if stop_step is not None else None),
         stage1_end_jitter_sigma=stage1_end_jitter_sigma,
+        pinch_window_weight=pinch_window_weight,
         handoff_weight=handoff_weight,
     )
     obs = res.pop("obs")
@@ -933,6 +945,7 @@ def distill_assembly_policy(
     gru_dim: int = 128,
     chunk_len: int = 128,
     transition_weight: float = 0.0,
+    pinch_window_weight: float = 1.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 35,
@@ -940,6 +953,7 @@ def distill_assembly_policy(
     select_heldout: int = 0,
     epochs: int = 90,
     batch_size: int = 512,
+    ep_batch_size: int = 8,
     lr: float = 1.5e-3,
     lr_decay: float = 0.90,
     beta_min: float = 0.05,
@@ -952,7 +966,9 @@ def distill_assembly_policy(
     hierarchical: bool = False,
     stage1_rounds: int | None = None,
     stage2_rounds: int | None = None,
+    stage1_gru_dim: int | None = None,
     stage2_gru_dim: int | None = None,
+    stage1_gate_min: int = 0,
 ) -> dict[str, Any]:
     """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23/24 task."""
     if task not in SUPPORTED_ASSEMBLY_TASKS:
@@ -965,18 +981,21 @@ def distill_assembly_policy(
         if arch != "decoupled_gru":
             raise ValueError("--hierarchical requires --arch decoupled_gru")
         return _distill_hierarchical_sapling_planting(
-            gru_dim=int(gru_dim),
+            gru_dim=int(stage1_gru_dim) if stage1_gru_dim is not None else int(gru_dim),
             stage2_gru_dim=int(stage2_gru_dim) if stage2_gru_dim is not None else int(gru_dim),
             stage1_rounds=int(stage1_rounds) if stage1_rounds is not None else int(rounds),
             stage2_rounds=int(stage2_rounds) if stage2_rounds is not None else int(rounds),
             episodes_per_round=int(episodes_per_round),
+            ep_batch_size=int(ep_batch_size),
             chunk_len=int(chunk_len),
             transition_weight=float(transition_weight),
+            pinch_window_weight=float(pinch_window_weight),
             torque_loss_weight=float(torque_loss_weight),
             rescue_tilt_deg=float(rescue_tilt_deg),
             rescue_steps=int(rescue_steps),
             use_initial_pose_feedback=bool(use_initial_pose_feedback),
             select_heldout=int(select_heldout),
+            stage1_gate_min=int(stage1_gate_min),
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
@@ -1333,13 +1352,16 @@ def _distill_hierarchical_sapling_planting(
     stage1_rounds: int,
     stage2_rounds: int,
     episodes_per_round: int,
+    ep_batch_size: int,
     chunk_len: int,
     transition_weight: float,
+    pinch_window_weight: float,
     torque_loss_weight: float,
     rescue_tilt_deg: float,
     rescue_steps: int,
     use_initial_pose_feedback: bool,
     select_heldout: int,
+    stage1_gate_min: int,
     epochs: int,
     lr: float,
     lr_decay: float,
@@ -1408,11 +1430,14 @@ def _distill_hierarchical_sapling_planting(
     )
     s1_obs: list[np.ndarray] = []
     s1_act: list[np.ndarray] = []
+    s1_w: list[np.ndarray] = []
     s1_anchor_n = 0
     s1_mean: np.ndarray | None = None
     s1_std: np.ndarray | None = None
     cur_s1: dict[str, Any] | None = None
     best_s1: dict[str, Any] | None = None
+    best_s1_canon = 0
+    best_s1_eval: dict[str, Any] | None = None
     best_s1_score = -1e9
     s1_hist: list[dict[str, Any]] = []
 
@@ -1424,11 +1449,21 @@ def _distill_hierarchical_sapling_planting(
         jobs = []
         for ep in range(n_eps):
             dx, dy, ms, pf, pt, pd = _sapling_job_geometry(ep, rd)
+            if rd == 0:
+                ep_beta, use_dart = 1.0, (ep >= 3)
+            elif ep % 5 == 0:
+                ep_beta, use_dart = 1.0, False
+            elif ep % 5 == 1:
+                ep_beta, use_dart = 1.0, True
+            elif ep % 5 == 4:
+                ep_beta, use_dart = 0.0, False
+            else:
+                ep_beta, use_dart = float(beta), False
             jobs.append(
                 {
                     "task": "sapling_planting",
                     "seed": int(seed * 1000 + rd * 100 + ep),
-                    "beta": float(beta),
+                    "beta": float(ep_beta),
                     "policy_dict": cur_s1,
                     "gravity_g": 1.0,
                     "covering": "elastomer_rubber",
@@ -1438,11 +1473,12 @@ def _distill_hierarchical_sapling_planting(
                     "push_force_n": pf,
                     "push_start_s": pt,
                     "push_duration_s": pd,
-                    "dart_sigma": float(dart_sig if ep >= 3 else 0.0),
-                    "dart_push_n": float(dart_push if ep >= 3 else 0.0),
+                    "dart_sigma": float(dart_sig if (use_dart and ep >= 3) else 0.0),
+                    "dart_push_n": float(dart_push if (use_dart and ep >= 3) else 0.0),
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "rescue_steps": int(rescue_steps),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                    "pinch_window_weight": float(pinch_window_weight),
                     "max_steps": int(max_steps),
                     "collect_range": (0, handoff_step),
                     "stop_step": handoff_step,
@@ -1453,10 +1489,11 @@ def _distill_hierarchical_sapling_planting(
                 batch = list(ex.map(_collect_worker, jobs))
         else:
             batch = [_collect_worker(j) for j in jobs]
-        for o_ep, a_ep, _ in batch:
+        for o_ep, a_ep, res_ep in batch:
             if o_ep.shape[0] > 0:
                 s1_obs.append(o_ep)
                 s1_act.append(a_ep)
+                s1_w.append(res_ep["step_weights"])
         if rd == 0:
             s1_anchor_n = len(s1_obs)
         x_cat = np.concatenate(s1_obs, axis=0)
@@ -1469,8 +1506,9 @@ def _distill_hierarchical_sapling_planting(
             kr = max_buf - an
             w_obs = s1_obs[:an] + s1_obs[-kr:]
             w_act = s1_act[:an] + s1_act[-kr:]
+            w_sw1 = s1_w[:an] + s1_w[-kr:]
         else:
-            w_obs, w_act = s1_obs, s1_act
+            w_obs, w_act, w_sw1 = s1_obs, s1_act, s1_w
         ep_x = [
             np.clip((o - s1_mean) / s1_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32, copy=False)
             for o in w_obs
@@ -1481,10 +1519,11 @@ def _distill_hierarchical_sapling_planting(
             w_act,
             f0_w,
             epochs=int(epochs),
-            ep_batch_size=max(4, min(8, len(ep_x))),
+            ep_batch_size=max(4, min(int(ep_batch_size), len(ep_x))),
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
+            ep_step_weights=(w_sw1 if float(pinch_window_weight) > 1.0 else None),
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
             rng=rng,
@@ -1533,6 +1572,8 @@ def _distill_hierarchical_sapling_planting(
         if score1 > best_s1_score or best_s1 is None:
             best_s1_score = score1
             best_s1 = cur_s1
+            best_s1_canon = int(ev1["passed_count"])
+            best_s1_eval = ev1
             if out_path is not None:
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 write_json_ascii(out_path.with_name(f"{out_path.stem}_stage1.json"), best_s1)
@@ -1554,6 +1595,30 @@ def _distill_hierarchical_sapling_planting(
             break
 
     assert best_s1 is not None
+    if int(stage1_gate_min) > 0 and best_s1_canon < int(stage1_gate_min):
+        print(
+            json.dumps(
+                {
+                    "stage": "stage1_gate_stop",
+                    "best_s1_canon": int(best_s1_canon),
+                    "stage1_gate_min": int(stage1_gate_min),
+                }
+            ),
+            flush=True,
+        )
+        return {
+            "task": "sapling_planting",
+            "arch": "hierarchical_decoupled_gru",
+            "hierarchical": True,
+            "handoff_step": int(handoff_step),
+            "stage1_gate_failed": True,
+            "best_s1_canon": int(best_s1_canon),
+            "elapsed_s": round(time.monotonic() - t_start, 2),
+            "stage1_history": s1_hist,
+            "stage2_history": [],
+            "best_eval": best_s1_eval or {"passed": False, "passed_count": 0, "total_trials": 3},
+            "parity": {"passed": False, "max_abs_diff_stdlib_vs_numpy": 1.0},
+        }
 
     # ---------------- Phase 2: Skill 2 (handoff_step..total_steps-1) on Skill-1 states ----------------
     s2_trainer = ra.DecoupledGRUSequenceTrainer(
@@ -1584,11 +1649,21 @@ def _distill_hierarchical_sapling_planting(
         for ep in range(n_eps):
             dx, dy, ms, pf, pt, pd = _sapling_job_geometry(ep, rd)
             s1_jit = 0.004 if (ep >= 3 and ep % 4 == 1) else 0.0
+            if rd == 0:
+                ep_beta, use_dart = 1.0, (ep >= 3)
+            elif ep % 5 == 0:
+                ep_beta, use_dart = 1.0, False
+            elif ep % 5 == 1:
+                ep_beta, use_dart = 1.0, True
+            elif ep % 5 == 4:
+                ep_beta, use_dart = 0.0, False
+            else:
+                ep_beta, use_dart = float(beta), False
             jobs.append(
                 {
                     "task": "sapling_planting",
                     "seed": int(seed * 1000 + 50000 + rd * 100 + ep),
-                    "beta": float(beta),
+                    "beta": float(ep_beta),
                     "policy_dict": cur_s2,
                     "stage1_policy_dict": best_s1,
                     "handoff_step": int(handoff_step),
@@ -1603,8 +1678,8 @@ def _distill_hierarchical_sapling_planting(
                     "push_force_n": pf,
                     "push_start_s": pt,
                     "push_duration_s": pd,
-                    "dart_sigma": float(dart_sig if ep >= 3 else 0.0),
-                    "dart_push_n": float(dart_push if ep >= 3 else 0.0),
+                    "dart_sigma": float(dart_sig if (use_dart and ep >= 3) else 0.0),
+                    "dart_push_n": float(dart_push if (use_dart and ep >= 3) else 0.0),
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "rescue_steps": int(rescue_steps),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
@@ -1648,7 +1723,7 @@ def _distill_hierarchical_sapling_planting(
             w_act,
             f0_w,
             epochs=int(epochs),
-            ep_batch_size=max(4, min(8, len(ep_x2))),
+            ep_batch_size=max(4, min(int(ep_batch_size), len(ep_x2))),
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
@@ -1777,6 +1852,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gru-dim", type=int, default=128)
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
+    parser.add_argument("--pinch-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=35)
@@ -1784,13 +1860,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--select-heldout", type=int, default=0)
     parser.add_argument("--epochs", type=int, default=90)
     parser.add_argument("--batch-size", type=int, default=512)
+    parser.add_argument("--ep-batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1.5e-3)
     parser.add_argument("--lr-decay", type=float, default=0.90)
     parser.add_argument("--beta-min", type=float, default=0.05)
     parser.add_argument("--hierarchical", action="store_true")
     parser.add_argument("--stage1-rounds", type=int, default=None)
     parser.add_argument("--stage2-rounds", type=int, default=None)
+    parser.add_argument("--stage1-gru-dim", type=int, default=None)
     parser.add_argument("--stage2-gru-dim", type=int, default=None)
+    parser.add_argument("--stage1-gate-min", type=int, default=0)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--max-steps", type=int, default=2000)
@@ -1811,6 +1890,7 @@ def main(argv: list[str] | None = None) -> int:
         gru_dim=args.gru_dim,
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
+        pinch_window_weight=args.pinch_window_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,
@@ -1818,6 +1898,7 @@ def main(argv: list[str] | None = None) -> int:
         select_heldout=args.select_heldout,
         epochs=args.epochs,
         batch_size=args.batch_size,
+        ep_batch_size=args.ep_batch_size,
         lr=args.lr,
         lr_decay=args.lr_decay,
         beta_min=args.beta_min,
@@ -1830,7 +1911,9 @@ def main(argv: list[str] | None = None) -> int:
         hierarchical=bool(args.hierarchical),
         stage1_rounds=args.stage1_rounds,
         stage2_rounds=args.stage2_rounds,
+        stage1_gru_dim=args.stage1_gru_dim,
         stage2_gru_dim=args.stage2_gru_dim,
+        stage1_gate_min=args.stage1_gate_min,
     )
     print(json.dumps(report, indent=2))
     return 0 if (report["best_eval"]["passed"] and report["parity"]["passed"]) else 1

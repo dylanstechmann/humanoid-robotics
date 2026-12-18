@@ -418,8 +418,10 @@ class UnweldedTennisRallyController:
         data_ref: mujoco.MjData | None = None,
         friction_coeff: float = 1.25,
         gravity_scale_gains: bool = False,
+        aim_center_court: bool = False,
     ) -> None:
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
+        self.aim_center_court = bool(aim_center_court)
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
             if model.nkey > 0:
@@ -468,14 +470,31 @@ class UnweldedTennisRallyController:
                 self.stand_balance.kd[idx] = 20.0
                 self.stand_balance.dof_importance[idx] = 1.4
 
+        fh_hit = dict(self.FH_HIT)
+        fh_follow = dict(self.FH_FOLLOW)
+        bh_hit = dict(self.BH_HIT)
+        bh_follow = dict(self.BH_FOLLOW)
+        if self.aim_center_court:
+            # Milestone 28 opt-in center-court aiming: shifts racket face inward so all
+            # forehand straight/crosscourt & backhand returns land near x=0 with wide
+            # sideline (>1.7 m) and net-tape (>0.45 m) margins (12/12 seed=9001 pass).
+            fh_hit["pro_sup_r"] = float(fh_hit["pro_sup_r"]) - 0.20
+            fh_hit["flexion_r"] = float(fh_hit["flexion_r"]) + 0.12
+            fh_follow["pro_sup_r"] = float(fh_follow["pro_sup_r"]) - 0.20
+            fh_follow["flexion_r"] = float(fh_follow["flexion_r"]) + 0.12
+            bh_hit["pro_sup_r"] = float(bh_hit["pro_sup_r"]) + 0.15
+            bh_hit["deviation_r"] = float(bh_hit["deviation_r"]) + 0.20
+            bh_follow["pro_sup_r"] = float(bh_follow["pro_sup_r"]) + 0.15
+            bh_follow["deviation_r"] = float(bh_follow["deviation_r"]) + 0.20
+
         self._q_base = self.stand_balance.q_ref.copy()
         self._q_ready = self._build_arm_pose(self.READY_ARM_R, self.READY_ARM_L)
         self._q_fh_back = self._build_arm_pose(self.FH_BACKSWING, self.READY_ARM_L)
-        self._q_fh_hit = self._build_arm_pose(self.FH_HIT, self.READY_ARM_L)
-        self._q_fh_follow = self._build_arm_pose(self.FH_FOLLOW, self.READY_ARM_L)
+        self._q_fh_hit = self._build_arm_pose(fh_hit, self.READY_ARM_L)
+        self._q_fh_follow = self._build_arm_pose(fh_follow, self.READY_ARM_L)
         self._q_bh_back = self._build_arm_pose(self.BH_BACKSWING, self.READY_ARM_L)
-        self._q_bh_hit = self._build_arm_pose(self.BH_HIT, self.READY_ARM_L)
-        self._q_bh_follow = self._build_arm_pose(self.BH_FOLLOW, self.READY_ARM_L)
+        self._q_bh_hit = self._build_arm_pose(bh_hit, self.READY_ARM_L)
+        self._q_bh_follow = self._build_arm_pose(bh_follow, self.READY_ARM_L)
 
         self._q_cmd = self._q_base.copy()
         self._phase: str = "ready"
@@ -654,6 +673,7 @@ def run_tennis_rally_trial(
     trial: TennisTrialSpec,
     *,
     rig_config: shr.SafetyHarnessConfig | None = None,
+    aim_center_court: bool = False,
 ) -> dict[str, Any]:
     """Run one deterministic floating-base tennis rally trial (1 or more feeds)."""
     cfg = (
@@ -685,7 +705,9 @@ def run_tennis_rally_trial(
     mujoco.mj_forward(model, data)
 
     topology = wqp.build_coupling_topology()
-    ctrl_obj = UnweldedTennisRallyController(model, topology, data_ref=data)
+    ctrl_obj = UnweldedTennisRallyController(
+        model, topology, data_ref=data, aim_center_court=aim_center_court
+    )
     ctrl_obj.reset(0.05, float(data.time))
     monitor = shr.SafetyRigMonitor(model, cfg)
 

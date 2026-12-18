@@ -366,6 +366,46 @@ verification:
 
 ---
 
+## Milestone 28: Promoted Tennis Rally GRU, Pancake 7/12 Advance & 13-Clip Showcase -- Completed (Simulation Only)
+
+> **Status (2026-12-18, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` (opt-in
+> `aim_center_court` tennis teacher in `tools/anthro/tennis_rally_qp.py`,
+> balanced 3-stroke sampling + all-3-stroke canonical anchors in
+> `rl/distill_sports_policy.py`, `--pinch-window-weight` / `--stage1-gate-min`
+> in domestic/assembly distillers, `TennisObsBuilder` `launch_time_s=0.80` +
+> scrub-safe `ball_contacted` in `rl/neural_obs.py`, `28` MuJoCo Studio presets
+> including `unwelded_tennis_rally_neural` with `0.000e+00` on-grid/launch/mid-hold
+> `SimHistory` scrub/resume parity, `13/13` showcase clips in
+> `robots/anthro-01/showcase/motion-clips.json` at `228.61 KiB <= 250 KiB`, and
+> `31` CI unit test modules). Colab **NVIDIA L4** GPU campaigns (`14.49 CU`
+> account balance delta from `2,362.42` to `2,347.93 CU` across Campaigns 10A
+> `4.00 CU`, 10C `5.77 CU`, and 10B `4.72 CU`, strictly under the `45.00 CU`
+> cap with `0` active sessions verified) promoted the repository's **first
+> zero-QP floating-base 416-muscle tennis rally recurrent GRU**:
+> `robots/anthro-01/policies/sports/trained_tennis_rally_gru_colab.json`
+> (`192+192`, `3/3` canonical `forehand_straight_return` `[1.658, -4.658]` /
+> `forehand_crosscourt_return` `[1.057, -4.753]` / `backhand_return`
+> `[0.062, -5.022]`, **`9/12` (`75.0% >= 9/12`) unseen `seed=9001` held-out**
+> evenly balanced `3/4` FH-ST / `3/4` FH-CC / `3/4` BH, `12/12` struck, `12/12`
+> `0.0 N` tether, `0` scrapes, `5.841e-6` fixture / `5.858e-6` gate parity;
+> `7` total promoted zero-QP policies in showcase with zero M24-M27 demotions).
+> Honest non-promoted advances: `pancake_cooking` (Campaign 10A) jumped from
+> `4/12` to **`3/3` canonical + `7/12` (`58.3%`) unseen `seed=9001`** (`87.5%`
+> of the `8/12` adaptive teacher ceiling, `12/12` `0.0 N` tether, `0` hot
+> contacts, `6.944e-6` parity; held back at `7/12 < 9/12`); hierarchical
+> `fruit_juicing` & `sapling_planting` (Campaign 10B) stopped cleanly at Stage 1
+> (`--stage1-gate-min 3`, `hybrid_canon=0/3`), revealing that shared
+> `ep_step_weights` with `4.0x` pinch weighting destabilized Stage-1 balance.
+> Next direction (M29): branch-split `(bal_step_weights, man_step_weights)` +
+> torso-tilt-compensated pinch features for hierarchical `fruit_juicing` &
+> `sapling_planting`, and multi-angle pancake teacher/RL expansion beyond `8/12`.
+> Paired with a cross-repo Integration Pulse syncing the `13`-clip showcase
+> bundle into `living-settlement-sim`. All safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP
