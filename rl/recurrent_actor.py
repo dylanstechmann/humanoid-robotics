@@ -970,6 +970,8 @@ class DecoupledGRUSequenceTrainer:
         lr: float = 1.5e-3,
         transition_weight: float = 0.0,
         ep_step_weights: Sequence[Any] | None = None,
+        ep_bal_step_weights: Sequence[Any] | None = None,
+        ep_man_step_weights: Sequence[Any] | None = None,
         torque_ops: dict[str, Any] | None = None,
         torque_loss_weight: float = 0.0,
         rng: Any = None,
@@ -1013,17 +1015,21 @@ class DecoupledGRUSequenceTrainer:
                 np.asarray(torque_ops["man_op"], dtype=np.float32)
             ).to(self.device)
 
-        # Pre-pad all episodes into a single contiguous GPU tensor + validity mask once.
+        # Pre-pad all episodes into contiguous GPU tensors + branch-split validity masks once.
         lengths = [int(o.shape[0]) for o in ep_obs_norm]
         max_len = max(lengths)
         obs_dim = int(ep_obs_norm[0].shape[1])
         x_pad = np.zeros((n_eps, max_len, obs_dim), dtype=np.float32)
         y_pad = np.zeros((n_eps, max_len, ACTION_DIM), dtype=np.float32)
-        m_pad = np.zeros((n_eps, max_len, 1), dtype=np.float32)
-        if ep_step_weights is not None and len(ep_step_weights) != n_eps:
-            raise ValueError(
-                f"ep_step_weights len {len(ep_step_weights)} != n_eps {n_eps}"
-            )
+        m_bal_pad = np.zeros((n_eps, max_len, 1), dtype=np.float32)
+        m_man_pad = np.zeros((n_eps, max_len, 1), dtype=np.float32)
+        for w_name, w_seq in (
+            ("ep_step_weights", ep_step_weights),
+            ("ep_bal_step_weights", ep_bal_step_weights),
+            ("ep_man_step_weights", ep_man_step_weights),
+        ):
+            if w_seq is not None and len(w_seq) != n_eps:
+                raise ValueError(f"{w_name} len {len(w_seq)} != n_eps {n_eps}")
         tw = max(0.0, float(transition_weight))
         for i, (o_ep, a_ep) in enumerate(zip(ep_obs_norm, ep_act, strict=True)):
             t_len = int(o_ep.shape[0])
@@ -1038,21 +1044,39 @@ class DecoupledGRUSequenceTrainer:
                 )
                 med = float(np.median(da[1:]))
                 scale = max(1e-4, med)
-                w_time = 1.0 + tw * np.clip(da / scale, 0.0, 4.0)
-                m_pad[i, :t_len, 0] = w_time.astype(np.float32, copy=False)
+                w_base = (1.0 + tw * np.clip(da / scale, 0.0, 4.0)).astype(np.float32, copy=False)
             else:
-                m_pad[i, :t_len, 0] = 1.0
+                w_base = np.ones((t_len,), dtype=np.float32)
+            m_bal_pad[i, :t_len, 0] = w_base
+            m_man_pad[i, :t_len, 0] = w_base
             if ep_step_weights is not None:
                 sw = np.asarray(ep_step_weights[i], dtype=np.float32).reshape(-1)
                 if int(sw.shape[0]) != t_len:
                     raise ValueError(
                         f"ep_step_weights[{i}] len {sw.shape[0]} != episode len {t_len}"
                     )
-                m_pad[i, :t_len, 0] *= np.maximum(sw, np.float32(0.0))
+                sw_pos = np.maximum(sw, np.float32(0.0))
+                m_bal_pad[i, :t_len, 0] *= sw_pos
+                m_man_pad[i, :t_len, 0] *= sw_pos
+            if ep_bal_step_weights is not None:
+                sw_b = np.asarray(ep_bal_step_weights[i], dtype=np.float32).reshape(-1)
+                if int(sw_b.shape[0]) != t_len:
+                    raise ValueError(
+                        f"ep_bal_step_weights[{i}] len {sw_b.shape[0]} != episode len {t_len}"
+                    )
+                m_bal_pad[i, :t_len, 0] *= np.maximum(sw_b, np.float32(0.0))
+            if ep_man_step_weights is not None:
+                sw_m = np.asarray(ep_man_step_weights[i], dtype=np.float32).reshape(-1)
+                if int(sw_m.shape[0]) != t_len:
+                    raise ValueError(
+                        f"ep_man_step_weights[{i}] len {sw_m.shape[0]} != episode len {t_len}"
+                    )
+                m_man_pad[i, :t_len, 0] *= np.maximum(sw_m, np.float32(0.0))
 
         x_t = torch.from_numpy(x_pad).to(self.device)
         y_t = torch.from_numpy(y_pad).to(self.device)
-        m_t = torch.from_numpy(m_pad).to(self.device)
+        mb_all_t = torch.from_numpy(m_bal_pad).to(self.device)
+        mm_all_t = torch.from_numpy(m_man_pad).to(self.device)
         yb_t = y_t.index_select(2, bal_idx)
         ym_t = y_t.index_select(2, man_idx)
 
@@ -1077,34 +1101,37 @@ class DecoupledGRUSequenceTrainer:
                 xb = x_t.index_select(0, b_idx)
                 ybb = yb_t.index_select(0, b_idx)
                 ymb = ym_t.index_select(0, b_idx)
-                mb = m_t.index_select(0, b_idx)
+                mb_b = mb_all_t.index_select(0, b_idx)
+                mb_m = mm_all_t.index_select(0, b_idx)
                 b_max_t = max(lengths[i] for i in order[b0 : b0 + bsize])
 
                 h_bal: Any = None
                 h_man: Any = None
                 for t0 in range(0, b_max_t, clen):
                     t1 = min(b_max_t, t0 + clen)
-                    mc = mb[:, t0:t1, :]
-                    denom = torch.clamp(mc.sum(), min=1.0)
+                    mc_b = mb_b[:, t0:t1, :]
+                    mc_m = mb_m[:, t0:t1, :]
+                    denom_b = torch.clamp(mc_b.sum(), min=1.0)
+                    denom_m = torch.clamp(mc_m.sum(), min=1.0)
                     pb, pm, h_bal, h_man = self.model.forward_branches(
                         xb[:, t0:t1, :], h_bal, h_man
                     )
                     err_b = pb - ybb[:, t0:t1, :]
                     err_m = pm - ymb[:, t0:t1, :]
-                    lb = (mc * w_bal * (err_b**2)).sum() / (
-                        denom * float(yb_t.shape[2])
+                    lb = (mc_b * w_bal * (err_b**2)).sum() / (
+                        denom_b * float(yb_t.shape[2])
                     )
-                    lm = (mc * w_man * (err_m**2)).sum() / (
-                        denom * float(ym_t.shape[2])
+                    lm = (mc_m * w_man * (err_m**2)).sum() / (
+                        denom_m * float(ym_t.shape[2])
                     )
                     if bal_op_t is not None and man_op_t is not None:
                         tau_err_b = torch.matmul(err_b, bal_op_t)
                         tau_err_m = torch.matmul(err_m, man_op_t)
-                        lb = lb + t_w * (mc * (tau_err_b**2)).sum() / (
-                            denom * float(bal_op_t.shape[1])
+                        lb = lb + t_w * (mc_b * (tau_err_b**2)).sum() / (
+                            denom_b * float(bal_op_t.shape[1])
                         )
-                        lm = lm + t_w * (mc * (tau_err_m**2)).sum() / (
-                            denom * float(man_op_t.shape[1])
+                        lm = lm + t_w * (mc_m * (tau_err_m**2)).sum() / (
+                            denom_m * float(man_op_t.shape[1])
                         )
                     opt_bal.zero_grad(set_to_none=True)
                     opt_man.zero_grad(set_to_none=True)

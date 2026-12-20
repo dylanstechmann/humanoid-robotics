@@ -555,10 +555,12 @@ class UnweldedLaundryHandlingController:
         data_ref: mujoco.MjData | None = None,
         garment_tier: str = "hinged_garment",
         mode: str = "qp_laundry",
+        use_initial_pose_feedback: bool = False,
     ) -> None:
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
         self.garment_tier = str(garment_tier)
         self.mode = str(mode)
+        self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
             if model.nkey > 0:
@@ -689,37 +691,73 @@ class UnweldedLaundryHandlingController:
             phases = (("idle_stand_hold", 4.0),)
             return phases, {"idle_stand_hold": self._q_stand.copy()}
 
-        phases = (
-            ("s0_raise_clear_board", 0.55),
-            ("s1_fold1_approach_lever", 0.75),
-            ("s1_fold1_press_wing_left", 1.25),
-            ("s1_fold1_release_wing_left", 1.00),
-            ("s2_fold2_approach_lever", 0.75),
-            ("s2_fold2_press_wing_front", 1.25),
-            ("s2_fold2_release_wing_front", 1.00),
-            ("s3_transfer_approach_lever", 0.75),
-            ("s3_transfer_tilt_to_basket", 1.65),
-            ("s3_transfer_hold_tilt", 0.95),
-            ("s3_transfer_settle", 1.25),
-        )
+        if self.use_initial_pose_feedback:
+            # M29 opt-in RL teacher: allocate 0.80 s (vs 0.55 s) to cold-start
+            # s0_raise_clear_board (borrowing 0.25 s strictly from final idle
+            # s3_transfer_settle so all fold/release/tilt phases remain untouched
+            # and total stays 11.15 s matching default phases), raising capitate_r high & clear
+            # above the grip bar BEFORE moving forward in -Y to eliminate under-bar
+            # snagging under neural GRU startup lag.
+            phases = (
+                ("s0_raise_clear_board", 0.80),
+                ("s1_fold1_approach_lever", 0.75),
+                ("s1_fold1_press_wing_left", 1.25),
+                ("s1_fold1_release_wing_left", 1.00),
+                ("s2_fold2_approach_lever", 0.75),
+                ("s2_fold2_press_wing_front", 1.25),
+                ("s2_fold2_release_wing_front", 1.00),
+                ("s3_transfer_approach_lever", 0.75),
+                ("s3_transfer_tilt_to_basket", 1.65),
+                ("s3_transfer_hold_tilt", 0.95),
+                ("s3_transfer_settle", 1.00),
+            )
+        else:
+            phases = (
+                ("s0_raise_clear_board", 0.55),
+                ("s1_fold1_approach_lever", 0.75),
+                ("s1_fold1_press_wing_left", 1.25),
+                ("s1_fold1_release_wing_left", 1.00),
+                ("s2_fold2_approach_lever", 0.75),
+                ("s2_fold2_press_wing_front", 1.25),
+                ("s2_fold2_release_wing_front", 1.00),
+                ("s3_transfer_approach_lever", 0.75),
+                ("s3_transfer_tilt_to_basket", 1.65),
+                ("s3_transfer_hold_tilt", 0.95),
+                ("s3_transfer_settle", 1.25),
+            )
 
         r_park = np.array([-0.24, -0.06, 1.10], dtype=np.float64)
         l_park = np.array([0.24, -0.06, 1.10], dtype=np.float64)
 
         # Raise BOTH bare hands cleanly OVER z=1.30 m at y=-0.06 BEFORE moving forward (zero bump!).
-        q_raise = self._solve_pose(
-            model,
-            {"capitate_r": np.array([-0.22, -0.06, 1.32]), "capitate_l": np.array([0.22, -0.06, 1.32])},
-            self._q_stand,
-            wrist_overrides={"pro_sup_r": 0.90, "pro_sup_l": 0.90},
-        )
+        if self.use_initial_pose_feedback:
+            q_raise = self._solve_pose(
+                model,
+                {
+                    "capitate_r": np.array([-0.23, -0.01, 1.39]),
+                    "capitate_l": np.array([0.22, -0.06, 1.32]),
+                },
+                self._q_stand,
+                wrist_overrides={"pro_sup_r": 0.90, "pro_sup_l": 0.90},
+            )
+        else:
+            q_raise = self._solve_pose(
+                model,
+                {"capitate_r": np.array([-0.22, -0.06, 1.32]), "capitate_l": np.array([0.22, -0.06, 1.32])},
+                self._q_stand,
+                wrist_overrides={"pro_sup_r": 0.90, "pro_sup_l": 0.90},
+            )
 
         # Stage 1 (Fold 1: Left-over-Right): Right palm approaches ABOVE grip (z+0.085 -> 1.26 m)
         # then presses smoothly to end-of-stroke (-0.145 m) without pushing into hard stop!
+        f1_app_y = 0.025
+        f1_app_z = 0.135 if self.use_initial_pose_feedback else 0.085
+        f1_prs_y = 0.015
+        f1_prs_z = -0.145
         q_f1_app = self._solve_pose(
             model,
             {
-                "capitate_r": np.array([wl[0] - 0.005, wl[1] + 0.025, wl[2] + 0.085]),
+                "capitate_r": np.array([wl[0] - 0.005, wl[1] + f1_app_y, wl[2] + f1_app_z]),
                 "capitate_l": l_park,
             },
             q_raise,
@@ -728,7 +766,7 @@ class UnweldedLaundryHandlingController:
         q_f1_press = self._solve_pose(
             model,
             {
-                "capitate_r": np.array([wl[0] - 0.005, wl[1] + 0.015, wl[2] - 0.145]),
+                "capitate_r": np.array([wl[0] - 0.005, wl[1] + f1_prs_y, wl[2] + f1_prs_z]),
                 "capitate_l": l_park,
             },
             q_f1_app,

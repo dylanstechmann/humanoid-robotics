@@ -406,6 +406,43 @@ verification:
 
 ---
 
+## Milestone 29: Branch-Split BPTT & 12/12 (100%) Laundry Handling v2 GRU Upgrade -- Completed (Simulation Only)
+
+> **Status (2026-12-20, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` (branch-split
+> `ep_bal_step_weights` / `ep_man_step_weights` BPTT in `rl/recurrent_actor.py`,
+> `--fold-window-weight` & `--dock-window-weight` in domestic/assembly
+> distillers, opt-in high-clearance `use_initial_pose_feedback=True` laundry
+> teacher `+190..+201 mm` above `board_left_lever_site` at `k=105..155`, opt-in
+> `d3` pancake teacher `10/12` `seed=9001` leaving default `fb=False` suites
+> 100% invariant, refreshed `13/13` showcase bundle at `228.61 KiB <= 250 KiB`
+> SHA-256 `2211f00d40a9ca001a4c6e974d71a00ee080307ebcf7f7e089070a8726b7e039`, and
+> `32` CI unit test modules). Colab **NVIDIA L4** GPU campaigns (`25.71 CU`
+> account balance delta from `2,347.93` to `2,322.22 CU`, strictly under the
+> `45.00 CU` cap with `0` active sessions verified) promoted an upgraded
+> `224+224` zero-QP floating-base `laundry_handling` v2 GRU
+> (`robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json`,
+> `policy_quality: "distilled_qp_laundry_handling_gru_colab_m29"`, `3.576e-6`
+> 16-step parity), jumping **`12x`** from M24's `1/12` (`8.3%`) to **`12/12`
+> (`100.0%`) unseen `seed=9001` + `12/12` unseen `seed=7777` + `12/12`
+> selection `seed=7933` + `2/2` canonical = `38/38` (`100.0%`)** with `100%`
+> basket deposit and `0.0 N` tether across all 38 trials (`<= 1e-12` Studio
+> scrub/resume parity, zero demotions across all 6 promoted recurrent policies).
+> Honest non-promoted manipulation findings: `pancake_cooking` reached `3/3`
+> canonical + `7/12` selection + `5/12` `seed=9001` (Session 8, `10/12` plate
+> landings, `0` drops, `0` hot contacts, `0.0 N` tether; Session 6 `9/12`
+> selection / `6/12` `seed=9001`), with impact-angle sweeps confirming beveled
+> spatula static-friction roll-off stays near the `90 deg` knife-edge;
+> hierarchical `fruit_juicing` proved branch-split BPTT cured M28's Stage-1
+> balance collapse (`up=3/3`, `0.0 N` tether at `mse=0.001322`), while 4 mm
+> 5-finger sphere pinch remained `0/3`. Next direction (M30): closed-loop
+> RL/evolutionary fine-tuning on top of the `0.002`-MSE `pancake_cooking` GRU
+> and tactile closed-loop RL for 5-finger `fruit_juicing` / `sapling_planting`
+> pinch grasps. All safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP

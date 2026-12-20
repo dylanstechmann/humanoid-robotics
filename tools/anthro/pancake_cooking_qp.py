@@ -983,13 +983,9 @@ class UnweldedPancakeCookingController:
         sr_r_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["shoulder_rot_r"]])
 
         q_lift = q_scoop.copy()
-        el_lift = 0.43 if (self.use_initial_pose_feedback and self.flip_target == "plate") else 0.36
+        el_lift = 0.36
         q_lift[el_r_qadr] = float(np.clip(q_lift[el_r_qadr] + el_lift, 0.0, 2.25))
-        sh_lift = (
-            0.255
-            if (self.use_initial_pose_feedback and self.flip_target == "plate")
-            else (0.21 if self.flip_target == "griddle" else 0.215)
-        )
+        sh_lift = 0.21 if self.flip_target == "griddle" else 0.215
         q_lift[sh_r_qadr] = float(np.clip(q_lift[sh_r_qadr] + sh_lift, 0.0, 2.20))
         q_lift = self.topology.apply_couplings(q_lift, clamp_limits=True)
 
@@ -1001,16 +997,25 @@ class UnweldedPancakeCookingController:
             q_drop_pre[sh_r_qadr] = float(np.clip(q_drop_pre[sh_r_qadr] + 0.08, 0.0, 2.20))
             q_drop_pre[ev_r_qadr] = float(np.clip(q_drop_pre[ev_r_qadr] + 0.11, -0.5, 2.2))
         else:
-            ev_drop = -0.19 if self.use_initial_pose_feedback else -0.18
+            if self.use_initial_pose_feedback:
+                # M29 calibrated opt-in RL teacher: keep golden scoop/lift untouched and add
+                # pure freefall drop height during move_to_drop (+0.08 el/sh, ev=-0.195,
+                # sr=+0.68) so pancakes clear the 90-deg flip knife-edge (3/3 canon,
+                # 10/12 seed=9001, 9/12 seed=7777, 100% plate landing, zero Stage-2 jump).
+                q_drop_pre[el_r_qadr] = float(np.clip(q_drop_pre[el_r_qadr] + 0.08, 0.0, 2.25))
+                q_drop_pre[sh_r_qadr] = float(np.clip(q_drop_pre[sh_r_qadr] + 0.08, 0.0, 2.20))
+                ev_drop = -0.195
+            else:
+                ev_drop = -0.18
             q_drop_pre[ev_r_qadr] = float(np.clip(q_drop_pre[ev_r_qadr] + ev_drop, -0.5, 2.2))
         q_drop_pre = self.topology.apply_couplings(q_drop_pre, clamp_limits=True)
 
-        # Crisp forearm pronation + shoulder roll flick (125+ deg blade inversion + ~13-16.5 cm
+        # Crisp forearm pronation + shoulder roll flick (125+ deg blade inversion + ~13-18 cm
         # drop height so pancake cleanly completes 180-deg tumble to cos(theta) = -1.00!).
         q_flip = q_drop_pre.copy()
         q_flip[ps_r_qadr] = -1.57
         sr_add = (
-            0.74
+            0.68
             if (self.use_initial_pose_feedback and self.flip_target == "plate")
             else (0.72 if self.flip_target == "griddle" else 0.60)
         )
@@ -1161,6 +1166,7 @@ class UnweldedPancakeCookingController:
                 phase_name = pname
                 if (
                     self.use_initial_pose_feedback
+                    and self.flip_target == "griddle"
                     and not self._griddle_pose_adapted
                     and phase_name == "s2_spatula_align_left"
                 ):

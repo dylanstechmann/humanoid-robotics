@@ -98,6 +98,7 @@ def _step_domestic_episode(
     stop_step: int | None = None,
     stage1_end_jitter_sigma: float = 0.0,
     flip_window_weight: float = 1.0,
+    fold_window_weight: float = 1.0,
     pinch_window_weight: float = 1.0,
     handoff_weight: float = 1.0,
 ) -> dict[str, Any]:
@@ -310,20 +311,44 @@ def _step_domestic_episode(
                     step_w = 1.0
                     if task == "pancake_cooking" and float(flip_window_weight) > 1.0:
                         t_phase = str((t_info or {}).get("phase", ""))
-                        if t_phase in ("s2_spatula_flip_invert", "s2_spatula_slide_under"):
+                        if t_phase in (
+                            "s2_spatula_slide_under",
+                            "s2_spatula_lift_clear",
+                            "s2_spatula_move_to_drop",
+                            "s2_spatula_flip_invert",
+                        ):
                             step_w = float(flip_window_weight)
                         elif t_phase.startswith("s2_spatula_"):
-                            step_w = max(1.0, 0.70 * float(flip_window_weight))
+                            step_w = max(1.0, 0.75 * float(flip_window_weight))
+                    elif task == "laundry_handling" and float(fold_window_weight) > 1.0:
+                        t_phase = str((t_info or {}).get("phase", ""))
+                        if t_phase in (
+                            "s0_raise_clear_board",
+                            "s1_fold1_approach_lever",
+                            "s1_fold1_press_wing_left",
+                        ):
+                            # Cold-start h_man=0 raise + Fold-1 lever press needs full weight
+                            # so the right arm clears z=1.30m and engages board_left_lever cleanly!
+                            step_w = float(fold_window_weight)
+                        elif t_phase in (
+                            "s2_fold2_press_wing_front",
+                            "s3_transfer_tilt_to_basket",
+                            "s3_transfer_hold_tilt",
+                        ):
+                            step_w = max(1.0, 0.75 * float(fold_window_weight))
+                        elif "approach_lever" in t_phase or "release_wing" in t_phase:
+                            step_w = max(1.0, 0.55 * float(fold_window_weight))
                     elif (
                         task == "fruit_juicing"
                         and float(pinch_window_weight) > 1.0
                         and (handoff_step is None or step_k < int(handoff_step))
                     ):
-                        # Up-weight Stage-1 pre_grasp / pinch_close / lift (160..610) & place (850..1070)
+                        # Up-weight Stage-1 pre_grasp / pinch_close / lift (160..610),
+                        # cold-start hover (0..160) & place (850..1070) on man_branch only.
                         if 160 <= step_k < 610:
                             step_w = float(pinch_window_weight)
-                        elif 850 <= step_k < 1070:
-                            step_w = max(1.0, 0.75 * float(pinch_window_weight))
+                        elif step_k < 160 or (850 <= step_k < 1070):
+                            step_w = max(1.0, 0.65 * float(pinch_window_weight))
                     elif (
                         task == "fruit_juicing"
                         and handoff_step is not None
@@ -623,6 +648,7 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
     stop_step = job.get("stop_step")
     stage1_end_jitter_sigma = float(job.get("stage1_end_jitter_sigma", 0.0))
     flip_window_weight = float(job.get("flip_window_weight", 1.0))
+    fold_window_weight = float(job.get("fold_window_weight", 1.0))
     pinch_window_weight = float(job.get("pinch_window_weight", 1.0))
     handoff_weight = float(job.get("handoff_weight", 1.0))
     compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
@@ -706,8 +732,11 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         ep_mod = seed % 100
         if ep_mod == 0:
             dx, dy, f_scale = 0.0, 0.0, 1.0
-        elif ep_mod in (1, 2):
+        elif ep_mod == 1:
             dx, dy, f_scale = 0.006, -0.005, 1.15
+        elif ep_mod == 2:
+            # Mirror +Y anchor so clean ep<3 anchors span [-5mm, +5mm] symmetrically!
+            dx, dy, f_scale = -0.005, 0.005, 0.95
         else:
             dx = float(rng.uniform(-0.007, 0.007))
             dy = float(rng.uniform(-0.006, 0.006))
@@ -744,7 +773,11 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         )
     else:
         teacher = lhq.UnweldedLaundryHandlingController(
-            model, topo, data_ref=data, garment_tier="hinged_garment"
+            model,
+            topo,
+            data_ref=data,
+            garment_tier="hinged_garment",
+            use_initial_pose_feedback=use_pose_fb,
         )
     teacher.reset(0.05, float(data.time))
     monitor = shr.SafetyRigMonitor(model, cfg)
@@ -780,6 +813,7 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         stop_step=(int(stop_step) if stop_step is not None else None),
         stage1_end_jitter_sigma=stage1_end_jitter_sigma,
         flip_window_weight=flip_window_weight,
+        fold_window_weight=fold_window_weight,
         pinch_window_weight=pinch_window_weight,
         handoff_weight=handoff_weight,
     )
@@ -1273,6 +1307,7 @@ def distill_domestic_policy(
     chunk_len: int = 128,
     transition_weight: float = 0.0,
     flip_window_weight: float = 1.0,
+    fold_window_weight: float = 1.0,
     pinch_window_weight: float = 1.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
@@ -1471,6 +1506,7 @@ def distill_domestic_policy(
                     "rescue_steps": int(rescue_steps),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     "flip_window_weight": float(flip_window_weight),
+                    "fold_window_weight": float(fold_window_weight),
                     "pinch_window_weight": float(pinch_window_weight),
                     "policy_dict": current_policy,
                 }
@@ -1484,11 +1520,11 @@ def distill_domestic_policy(
         for job, ep in zip(jobs, eps, strict=True):
             if ep["obs"].shape[0] <= 0:
                 continue
-            # Filter out failed clean-teacher demonstrations for pancake_cooking so failed
-            # flips never pollute the anchor buffer!
+            # Filter out failed clean-teacher (no-DART) demonstrations so rare misses never
+            # pollute canonical anchors while preserving DART balance-recovery rollouts!
             if (
-                task == "pancake_cooking"
-                and (r_idx == 0 or (job["beta"] >= 0.999 and job["dart_action_sigma"] <= 0.0))
+                job["beta"] >= 0.999
+                and job["dart_action_sigma"] <= 0.0
                 and not bool(ep.get("passed", False))
             ):
                 continue
@@ -1541,10 +1577,11 @@ def distill_domestic_policy(
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
-                ep_step_weights=(
+                ep_man_step_weights=(
                     win_w
                     if (
                         (task == "pancake_cooking" and float(flip_window_weight) > 1.0)
+                        or (task == "laundry_handling" and float(fold_window_weight) > 1.0)
                         or (task == "fruit_juicing" and float(pinch_window_weight) > 1.0)
                     )
                     else None
@@ -1865,7 +1902,7 @@ def _distill_hierarchical_fruit_juicing(
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
-            ep_step_weights=(w_sw1 if float(pinch_window_weight) > 1.0 else None),
+            ep_man_step_weights=(w_sw1 if float(pinch_window_weight) > 1.0 else None),
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
             rng=train_rng,
@@ -2206,6 +2243,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
     parser.add_argument("--flip-window-weight", type=float, default=1.0)
+    parser.add_argument("--fold-window-weight", type=float, default=1.0)
     parser.add_argument("--pinch-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
@@ -2242,6 +2280,7 @@ def main(argv: list[str] | None = None) -> int:
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
         flip_window_weight=args.flip_window_weight,
+        fold_window_weight=args.fold_window_weight,
         pinch_window_weight=args.pinch_window_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,

@@ -294,9 +294,12 @@ clarity, and `smoke_untrained.json` index-0 policy discovery order:
   full `7.2 s` floating-base 416-muscle bipedal gait cycle (`12/12` unseen
   `seed=9001` held-out pass).
 - `unwelded_laundry_handling_neural` -> `physics_unwelded_laundry_handling_neural`:
-  zero-QP promoted `192+192` Residual-Skip `DecoupledAnthroGRU`
-  (`robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json`)
-  executing bare-hand 3-wing garment folding and basket deposit (`0.0 N` tether).
+  zero-QP promoted `224+224` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json`,
+  upgraded in M29 from M24's `192+192` `1/12` policy to `12/12` `100%` unseen
+  `seed=9001` and `38/38` `100%` across 4 seeds) executing bare-hand 3-wing
+  garment folding and `100%` basket deposit (`0.0 N` tether, `<= 1e-12`
+  on-grid and mid-hold `SimHistory` scrub/resume parity).
 - `unwelded_modular_assembly_neural` -> `physics_unwelded_modular_assembly_neural`:
   zero-QP promoted `192+192` Residual-Skip `DecoupledAnthroGRU`
   (`robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json`)

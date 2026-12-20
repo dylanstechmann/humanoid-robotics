@@ -126,6 +126,7 @@ def _step_assembly_episode(
     stop_step: int | None = None,
     stage1_end_jitter_sigma: float = 0.0,
     pinch_window_weight: float = 1.0,
+    dock_window_weight: float = 1.0,
     handoff_weight: float = 1.0,
 ) -> dict[str, Any]:
     """Run one Milestone 23 episode (teacher/DAgger collection, hybrid, or pure zero-QP eval)."""
@@ -298,7 +299,14 @@ def _step_assembly_episode(
                 obs_list.append(obs)
                 act_list.append(u_teacher.astype(np.float32))
                 step_w = 1.0
-                if (
+                if task == "modular_plastic_assembly" and float(dock_window_weight) > 1.0:
+                    # Emphasize bimanual pinch-lift (220..460) and precision dock/lower/release (460..860)
+                    # on man_branch only via branch-split BPTT while keeping bal_branch = 1.0x!
+                    if 460 <= k < 860:
+                        step_w = float(dock_window_weight)
+                    elif 220 <= k < 460:
+                        step_w = max(1.0, 0.70 * float(dock_window_weight))
+                elif (
                     task == "sapling_planting"
                     and float(pinch_window_weight) > 1.0
                     and k < s1_steps_ref
@@ -511,6 +519,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
     stop_step = payload.get("stop_step")
     stage1_end_jitter_sigma = float(payload.get("stage1_end_jitter_sigma", 0.0))
     pinch_window_weight = float(payload.get("pinch_window_weight", 1.0))
+    dock_window_weight = float(payload.get("dock_window_weight", 1.0))
     handoff_weight = float(payload.get("handoff_weight", 1.0))
 
     rng = np.random.default_rng(ep_seed)
@@ -611,6 +620,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         stop_step=(int(stop_step) if stop_step is not None else None),
         stage1_end_jitter_sigma=stage1_end_jitter_sigma,
         pinch_window_weight=pinch_window_weight,
+        dock_window_weight=dock_window_weight,
         handoff_weight=handoff_weight,
     )
     obs = res.pop("obs")
@@ -946,6 +956,7 @@ def distill_assembly_policy(
     chunk_len: int = 128,
     transition_weight: float = 0.0,
     pinch_window_weight: float = 1.0,
+    dock_window_weight: float = 1.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 35,
@@ -1056,6 +1067,7 @@ def distill_assembly_policy(
 
     all_obs: list[np.ndarray] = []
     all_act: list[np.ndarray] = []
+    all_weights: list[np.ndarray] = []
     anchor_ep_count = 0
     cur_policy: dict[str, Any] | None = None
     best_policy: dict[str, Any] | None = None
@@ -1070,13 +1082,33 @@ def distill_assembly_policy(
         dart_sig = 0.011 if rd == 0 else max(0.003, 0.010 * (0.85**rd))
         dart_push = 18.0 if rd < 2 else 30.0
 
+        n_eps_rd = (
+            max(int(episodes_per_round), 10)
+            if (rd == 0 and int(rounds) > 1 and int(episodes_per_round) >= 4)
+            else int(episodes_per_round)
+        )
         jobs: list[dict[str, Any]] = []
-        for ep in range(int(episodes_per_round)):
+        for ep in range(n_eps_rd):
             ep_push_force: tuple[float, float, float] = (0.0, 0.0, 0.0)
             ep_push_start = 0.0
             ep_push_dur = 0.0
-            ep_dart_sig = dart_sig if ep >= 3 else 0.0
-            ep_dart_push = dart_push if ep >= 3 else 0.0
+            if rd == 0:
+                ep_beta = 1.0
+                use_dart = ep >= 3
+            elif ep < 3:
+                ep_beta = 1.0
+                use_dart = False
+            elif ep % 5 == 1:
+                ep_beta = 1.0
+                use_dart = True
+            elif ep % 5 == 4:
+                ep_beta = 0.0
+                use_dart = False
+            else:
+                ep_beta = beta
+                use_dart = False
+            ep_dart_sig = dart_sig if use_dart else 0.0
+            ep_dart_push = dart_push if use_dart else 0.0
             if task == "sapling_planting":
                 if ep == 0:
                     dx, dy, ms = 0.0, 0.0, 1.0
@@ -1100,28 +1132,28 @@ def distill_assembly_policy(
             else:
                 if ep == 0:
                     dx, dy, ms = 0.0, 0.0, 1.0
-                    ep_dart_sig = 0.0
-                    ep_dart_push = 0.0
                 elif ep == 1:
                     dx, dy, ms = 0.0, 0.0, 1.50
-                    if rd % 2 == 0:
-                        ep_dart_sig = 0.0
-                        ep_dart_push = 0.0
                 elif ep == 2:
                     dx, dy, ms = 0.004, -0.003, 1.0
                     ep_push_force = (30.0, 0.0, 0.0)
                     ep_push_start = 5.10
                     ep_push_dur = 0.15
-                    ep_dart_push = 0.0
                 else:
                     dx = float(rng.uniform(-0.005, 0.005))
                     dy = float(rng.uniform(-0.004, 0.004))
                     ms = float(rng.uniform(0.95, 1.55))
+                    if ep % 2 == 1:
+                        pmag = float(rng.uniform(15.0, 30.0))
+                        pang = float(rng.uniform(0.0, 2.0 * math.pi))
+                        ep_push_force = (pmag * math.cos(pang), pmag * math.sin(pang), 0.0)
+                        ep_push_start = float(rng.uniform(4.2, 6.2))
+                        ep_push_dur = 0.15
             jobs.append(
                 {
                     "task": task,
                     "seed": int(seed * 1000 + rd * 100 + ep),
-                    "beta": beta,
+                    "beta": float(ep_beta),
                     "policy_dict": cur_policy,
                     "gravity_g": 1.0,
                     "covering": "elastomer_rubber",
@@ -1136,6 +1168,8 @@ def distill_assembly_policy(
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "rescue_steps": int(rescue_steps),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                    "dock_window_weight": float(dock_window_weight),
+                    "pinch_window_weight": float(pinch_window_weight),
                     "max_steps": int(max_steps),
                 }
             )
@@ -1147,10 +1181,24 @@ def distill_assembly_policy(
         else:
             batch = [_collect_worker(j) for j in jobs]
 
-        for o_ep, a_ep, _ in batch:
-            if o_ep.shape[0] > 0:
-                all_obs.append(o_ep)
-                all_act.append(a_ep)
+        for job, (o_ep, a_ep, res_ep) in zip(jobs, batch, strict=True):
+            if o_ep.shape[0] <= 0:
+                continue
+            if (
+                job["beta"] >= 0.999
+                and job["dart_sigma"] <= 0.0
+                and not bool(res_ep.get("passed", False))
+            ):
+                continue
+            all_obs.append(o_ep)
+            all_act.append(a_ep)
+            all_weights.append(res_ep["step_weights"])
+        if rd == 0 and not all_obs:
+            for o_ep, a_ep, res_ep in batch:
+                if o_ep.shape[0] > 0:
+                    all_obs.append(o_ep)
+                    all_act.append(a_ep)
+                    all_weights.append(res_ep["step_weights"])
         if rd == 0:
             anchor_ep_count = len(all_obs)
 
@@ -1172,9 +1220,11 @@ def distill_assembly_policy(
                 keep_recent = max_ep_buf - anchor_n
                 win_obs = all_obs[:anchor_n] + all_obs[-keep_recent:]
                 win_act = all_act[:anchor_n] + all_act[-keep_recent:]
+                win_w = all_weights[:anchor_n] + all_weights[-keep_recent:]
             else:
                 win_obs = all_obs
                 win_act = all_act
+                win_w = all_weights
             ep_obs_n = [
                 np.clip((o_ep - obs_mean) / obs_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(
                     np.float32, copy=False
@@ -1186,10 +1236,18 @@ def distill_assembly_policy(
                 win_act,
                 f0_w,
                 epochs=epochs,
-                ep_batch_size=max(4, min(8, len(ep_obs_n))),
+                ep_batch_size=max(4, min(int(ep_batch_size), len(ep_obs_n))),
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                ep_man_step_weights=(
+                    win_w
+                    if (
+                        (task == "modular_plastic_assembly" and float(dock_window_weight) > 1.0)
+                        or (task == "sapling_planting" and float(pinch_window_weight) > 1.0)
+                    )
+                    else None
+                ),
                 torque_ops=torque_ops,
                 torque_loss_weight=float(torque_loss_weight),
                 rng=rng,
@@ -1306,9 +1364,10 @@ def distill_assembly_policy(
         history.append(rec)
         print(json.dumps(rec), flush=True)
         sel_ok = (int(select_heldout) <= 0) or (
-            sel_total > 0 and sel_passed >= int(math.ceil(0.75 * sel_total))
+            sel_total > 0 and sel_passed >= int(math.ceil(0.85 * sel_total))
         )
-        if ev["passed"] and sel_ok and rd >= 2:
+        min_stop_r = min(5, max(2, int(rounds) // 3))
+        if ev["passed"] and sel_ok and rd >= min_stop_r:
             par_chk = (
                 ra.verify_recurrent_policy_parity(cur_policy)
                 if ra.is_recurrent_policy(cur_policy)
@@ -1523,7 +1582,7 @@ def _distill_hierarchical_sapling_planting(
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
-            ep_step_weights=(w_sw1 if float(pinch_window_weight) > 1.0 else None),
+            ep_man_step_weights=(w_sw1 if float(pinch_window_weight) > 1.0 else None),
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
             rng=rng,
@@ -1853,6 +1912,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
     parser.add_argument("--pinch-window-weight", type=float, default=1.0)
+    parser.add_argument("--dock-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=35)
@@ -1891,6 +1951,7 @@ def main(argv: list[str] | None = None) -> int:
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
         pinch_window_weight=args.pinch_window_weight,
+        dock_window_weight=args.dock_window_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,
