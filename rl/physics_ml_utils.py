@@ -206,3 +206,38 @@ def build_muscle_torque_operator(
         "bal_dof_count": int(bal_op.shape[1]),
         "man_dof_count": int(man_op.shape[1]),
     }
+
+
+def build_manip_torque_synergy_basis(
+    model: Any,
+    data_ref: Any | None = None,
+    *,
+    rank: int = 28,
+    man_indices: list[int] | tuple[int, ...] | None = None,
+) -> dict[str, Any]:
+    """Compute an orthonormal ``(126, rank)`` arm/hand torque-synergy basis via SVD.
+
+    Extracts the normalized manipulation-branch moment-arm torque operator
+    ``man_op (126, n_man_dofs)`` via :func:`build_muscle_torque_operator` and
+    returns its top-``rank`` left singular vectors ``u_torque`` so closed-loop
+    evolutionary fine-tuning perturbs ``branches["manip"]["head_w"]`` strictly
+    along physically coherent shoulder/elbow/wrist/finger joint-torque
+    synergies instead of canceling agonist/antagonist co-contraction noise.
+    """
+    import numpy as np
+
+    ops = build_muscle_torque_operator(model, data_ref=data_ref, man_indices=man_indices)
+    man_op = np.asarray(ops["man_op"], dtype=np.float64)
+    u_mat, s_vals, _ = np.linalg.svd(man_op, full_matrices=False)
+    max_r = int(min(u_mat.shape[1], s_vals.shape[0]))
+    r = max(1, min(int(rank), max_r))
+    tot_energy = float(np.sum(s_vals * s_vals)) + 1e-12
+    kept_energy = float(np.sum(s_vals[:r] * s_vals[:r]))
+    return {
+        "u_torque": u_mat[:, :r].astype(np.float32, copy=True),
+        "singular_values": s_vals[:r].astype(np.float32, copy=True),
+        "rank": int(r),
+        "man_muscle_count": int(man_op.shape[0]),
+        "man_dof_count": int(man_op.shape[1]),
+        "explained_variance_ratio": float(kept_energy / tot_energy),
+    }

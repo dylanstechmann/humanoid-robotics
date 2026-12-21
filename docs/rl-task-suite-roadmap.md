@@ -443,6 +443,44 @@ verification:
 
 ---
 
+## Milestone 30: Physics-Informed Bilateral-SVD Closed-Loop ES & 9/12 (75%) Modular Polymer Assembly GRU -- Completed (Simulation Only)
+
+> **Status (2026-12-21, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0`
+> (`build_manip_torque_synergy_basis` in `rl/physics_ml_utils.py`, bilateral-SVD
+> frozen-balance ES/ARS fine-tuner `rl/finetune_recurrent_es.py` compressing
+> search space `21.4x` from `10,784 -> 504` parameters with bit-exact
+> `0.000e+00` state-checkpointed rollout parity and zero-schema-change algebraic
+> folding, refreshed `13/13` showcase bundle at `228.61 KiB <= 250 KiB` SHA-256
+> `3fac80161988fc8be0e9574b3d0dd51b4dcfbe1811e0e46c8619a6fce84483a9`, and `33` CI
+> unit test modules). Colab **NVIDIA L4** & **Tesla T4 High-RAM** campaigns
+> (`18.92 CU` total account balance delta from `2,322.22` to `2,303.30 CU`,
+> `46%` below the `35.00 CU` budget cap with `0` active sessions verified)
+> promoted an upgraded `192+192` zero-QP floating-base
+> `modular_plastic_assembly` GRU
+> (`robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json`,
+> `policy_quality: "distilled_es_modular_plastic_assembly_gru_colab_m30"`,
+> `6.080e-6` 16-step parity), jumping **`2.25x`** from M24's `4/12` (`33.3%`)
+> (and beating the `4/12` adaptive QP teacher by `2.25x`) to **`3/3` canonical +
+> `9/12` (`75.0% >= 9/12`) unseen `seed=9001` + `8/12` `seed=30502` + `7/12`
+> `seed=7777`** (`12/12` upright `0.0 N` tether, `12/12` dead-flat `0.99999`,
+> `12/12` sub-mm Z `0.596-0.690 mm`, intact Studio scrub/resume parity, zero
+> demotions across all 6 promoted recurrent policies). Honest non-promoted ES
+> advances: `pancake_cooking` jumped to `3/3` canonical + `9/12` `seed=30501` +
+> `8/12` `seed=9001` (`11/12` plate landings, `12/12` `0.0 N` tether, `0` drops,
+> `0` hot contacts, `4.560e-6` parity; held back 1 trial short of `>= 9/12` due
+> to a `7-19 deg` wrist-flip tipping bifurcation); `fruit_juicing` Stage-1 ES
+> (`2.17 CU`) cut canonical pinch distance `-42.6%` (`66.68 -> 38.29 mm`) and
+> achieved `+25.0 mm` upward citrus lift (`3/3` upright `0.0 N` tether, `0/3`
+> cup loading). Next direction (M31): higher-impulse wrist-snap pancake flip
+> teacher or recurrent-weight (`gru_w_ih/hh`) ES for `pancake_cooking` (`8/12 ->
+> >= 9/12`) and tactile closed-loop Stage-1 pinch-to-cup ES/RL for
+> `fruit_juicing` and `sapling_planting`. All safety checks remain
+> simulation-only (`protective_functions_qualified: false`, `BG-001..015`
+> `UNRESOLVED`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP

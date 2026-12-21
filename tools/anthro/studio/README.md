@@ -302,9 +302,12 @@ clarity, and `smoke_untrained.json` index-0 policy discovery order:
   on-grid and mid-hold `SimHistory` scrub/resume parity).
 - `unwelded_modular_assembly_neural` -> `physics_unwelded_modular_assembly_neural`:
   zero-QP promoted `192+192` Residual-Skip `DecoupledAnthroGRU`
-  (`robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json`)
-  executing Stage-1 printable-polymer wall panel carry and dock seating
-  (`assembly_include_pin_stage=False`, zero wood, `0.0 N` tether).
+  (`robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json`,
+  upgraded in M30 via bilateral-SVD closed-loop ES from M24's `4/12` to `9/12`
+  `75.0%` unseen `seed=9001`, `3/3` canonical `3.95-4.69 mm` XY, `12/12` flat
+  `0.99999`, `0.0 N` tether) executing Stage-1 printable-polymer wall panel
+  carry and closed-loop XY dock seating (`assembly_include_pin_stage=False`,
+  zero wood, `<= 1e-12` on-grid and mid-hold `SimHistory` scrub/resume parity).
 
 `PlaybackStateSnapshot.controller_kind` (`"qp"` vs `"neural_gru"`) drives a live
 `NEURAL GRU (zero-QP)` badge in `viewer_plugin.py`, and `NeuralTaskController`

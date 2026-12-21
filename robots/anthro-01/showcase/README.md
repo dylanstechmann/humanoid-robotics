@@ -12,7 +12,7 @@
 ## Overview
 
 [`motion-clips.json`](motion-clips.json) packages thirteen verified floating-base
-(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-29 rollouts (`7` promoted
+(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-30 rollouts (`7` promoted
 zero-QP neural policies + `6` deterministic QP reference scenes) into a single
 pure-ASCII JSON bundle strictly under the **`<= 250 KiB` (`256,000` bytes)**
 budget (`234,095` bytes / `228.61 KiB`, `21,905` bytes headroom) for offline
@@ -31,7 +31,7 @@ playback and `living-settlement-sim` Integration Pulse previews:
 | `laundry_handling_fold` | M22 | QP Reference (`6x6 <flexcomp>` cloth) | `habitat_utility` | `board_left_wing`, `board_front_right_wing`, 4 corners of `6x6` `<flexcomp>` cloth |
 | `laundry_handling_gru` | M29 | Upgraded Promoted Recurrent GRU (`trained_laundry_handling_gru_colab.json`, `224+224`, `38/38` `100%`) | `habitat_utility` | `board_left_wing`, `board_front_right_wing`, `garment_center` |
 | `modular_plastic_assembly` | M23 | QP Reference (Pin + Panel) | `habitat_fab_bay` | `polymer_wall_panel`, `metal_alignment_pin` |
-| `modular_plastic_assembly_gru` | M24 | Promoted Recurrent GRU (`trained_modular_plastic_assembly_gru_colab.json`) | `habitat_fab_bay` | `polymer_wall_panel` |
+| `modular_plastic_assembly_gru` | M30 | Upgraded ES-Tuned Recurrent GRU (`trained_modular_plastic_assembly_gru_colab.json`, `192+192`, `9/12` `75%` `seed=9001`) | `habitat_fab_bay` | `polymer_wall_panel` |
 | `sapling_planting_tamp` | M23 | QP Reference | `habitat_greenhouse` | `potted_sapling` |
 
 ## Encoding & Reconstruction Accuracy

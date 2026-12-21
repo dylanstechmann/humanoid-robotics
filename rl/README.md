@@ -463,6 +463,21 @@ Agent-run Colab **NVIDIA L4** GPU campaigns (`mujoco==4.1.0`, `torch`, `12` CPUs
   - Hierarchical `fruit_juicing` (Session 4, `1.59 CU`, `--no-initial-pose-feedback` `11/12` teacher): branch-split BPTT cured M28's Stage-1 balance collapse (`up = 3/3`, `0.0 N` tether, `mse = 0.001322`), while 4 mm 5-finger sphere pinch remained `0/3` -> cleanly stopped at `--stage1-gate-min 3`.
   - `modular_plastic_assembly`: added `--dock-window-weight` on branch-split `ep_man_step_weights` and aligned DAgger push/DART schedules; M24's promoted `4/12` GRU remains untouched.
 
+## Milestone 30 Physics-Informed Bilateral-SVD Closed-Loop ES & Upgraded 9/12 (75%) Modular Polymer Assembly GRU
+
+Agent-run Colab **NVIDIA L4** & **Tesla T4 High-RAM** campaigns (`mujoco==4.1.0`, `numpy`, `18.92 CU` total account balance delta from `2,322.22` to `2,303.30 CU`, strictly below the `35.00 CU` cap with `0` active sessions verified; distinct from owner-reviewed work) introduced physics-informed bilateral-SVD torque-space closed-loop Evolutionary Strategies (`rl/physics_ml_utils.py::build_manip_torque_synergy_basis` + `rl/finetune_recurrent_es.py`), freezing the `290`-muscle balance branch 100% bit-for-bit while compressing manipulation ES parameters `21.4x` (`10,784 -> 504` via `U_torque (126, 24)`, `V_h (H, 12)`, `V_enc (E, 12)`) and folding deltas algebraically into standard `humanoid-robotics/anthro-recurrent-policy/1` JSON with zero schema change and `< 1e-5` 16-step parity:
+
+- **Upgraded Modular Polymer Assembly Recurrent GRU (`robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json`, `6,022,808 B` / `5.74 MiB`, `192+192` Residual-Skip `DecoupledAnthroGRU`, `1531 -> 416`, `policy_quality: "distilled_es_modular_plastic_assembly_gru_colab_m30"`):**
+  - Warm-started from M24's promoted `4/12` policy in Campaign 12B (`3.19 CU` on T4 high-mem, full-horizon rotating 24-scene pool, `--eval-every 1`), unlocking closed-loop XY steering on `obs[1518:1521]` directly against true MuJoCo `4.1.0` placement rewards in 4 generations.
+  - **Independent Local Float64 CPU Verification (`tools/anthro/promote_recurrent_policy.py --workers 1`):**
+    - **Canonical (`3/3` / `100%`):** `nominal_earth` (`xy=3.954 mm`, `z=0.596 mm`, `lift=185.56 mm`), `perturbed_nudge` (`xy=4.583 mm`, `z=0.672 mm`, `lift=126.80 mm`), `heavy_1p8kg` (`xy=4.685 mm`, `z=0.671 mm`, `lift=125.48 mm`), all `upright_cos=0.99999`, `0.0 N` tether, `0` non-rubber contacts.
+    - **Unseen `seed=9001` (`9/12` / `75.0% >= 9/12`, `2.25x` over M24's `4/12` and `2.25x` over the `4/12` adaptive QP teacher):** `12/12` upright (`0.0 N` tether), `12/12` dead-flat (`upright_cos=0.99999`), `12/12` sub-mm Z (`0.596-0.690 mm`), worst XY reduced from `89 mm -> 22.98 mm` (`#07` at `8.425 mm`).
+    - **Additional unseen seeds:** **`8/12` (`66.7%`)** on `seed=30502` and **`7/12` (`58.3%`)** on `seed=7777` (`27/39 = 69.2%` across 4 independent seeds).
+    - **16-step sequential float32 stdlib-vs-NumPy parity:** **`6.080e-6 < 1e-5`**.
+- **Honest Non-Promoted ES Findings (Held Back Under Strict `>= 9/12` Gate):**
+  - `pancake_cooking`: bilateral-SVD ES raised unseen plate delivery from `8/12` to `10/12` on both `seed=9001` & `seed=7777` (12A-v2) and reached `3/3` canonical + `9/12` (`75.0%`) `seed=30501` + `8/12` (`66.7%`) `seed=9001` (`11/12` plate landings, `12/12` upright `0.0 N` tether, `0` drops, `0` hot contacts, `4.560e-6` parity) in 12A-v3 (`14/24` on 24-trial 12A-v4), remaining 1 trial short on `seed=9001` due to a sharp `7-19 deg` wrist-flip tipping bifurcation.
+  - `fruit_juicing` Stage-1 ES (12C, `2.17 CU`): slashed canonical left-finger pinch distance `-42.6%` (`66.68 / 65.74 / 66.68 mm -> 38.29 / 43.44 / 38.29 mm`) and achieved real finger-fruit contact with `+25.0 mm` upward citrus lift (`max_fz: 0.8041 -> 0.8291 m`, `3/3` upright `0.0 N` tether), stopping cleanly at `0/3` cup loading.
+
 ### Offscreen rendering in `AnthroEnv`
 
 `AnthroEnv` defaults to `render_mode=None` and never mutates
