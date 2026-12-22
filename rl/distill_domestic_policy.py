@@ -78,6 +78,26 @@ def _get_manip_muscle_indices() -> tuple[int, ...]:
     return da.load_muscle_branch_partition()[1]
 
 
+def _sync_teacher_aprev(teacher: Any, ctrl: np.ndarray) -> None:
+    """Sync domestic teacher internal action memory to executed ``ctrl``."""
+    c = np.clip(ctrl[:ACTION_DIM], 0.0, 1.0)
+    st1 = getattr(teacher, "stage1", None)
+    if st1 is not None:
+        sb1 = getattr(st1, "stand_balance", None)
+        if sb1 is not None and hasattr(sb1, "_a_prev"):
+            leg_m = getattr(st1, "_leg_musc", None)
+            if leg_m is not None:
+                sb1._a_prev[leg_m] = c[leg_m]
+            else:
+                sb1._a_prev[:ACTION_DIM] = c
+        if hasattr(st1, "ap"):
+            st1.ap[:ACTION_DIM] = c
+    for bal_attr in ("balance", "stand_balance", "s2_balance"):
+        bal_obj = getattr(teacher, bal_attr, None)
+        if bal_obj is not None and hasattr(bal_obj, "_a_prev"):
+            bal_obj._a_prev[:ACTION_DIM] = c
+
+
 def _step_domestic_episode(
     *,
     task: str,
@@ -378,10 +398,12 @@ def _step_domestic_episode(
                         and float(handoff_weight) > 1.0
                     ):
                         s2_loc = step_k - int(handoff_step)
-                        if s2_loc < 30:
+                        if s2_loc < 45:
                             step_w = float(handoff_weight)
-                        elif 150 <= s2_loc < 650:
-                            step_w = max(1.0, 0.67 * float(handoff_weight))
+                        elif 45 <= s2_loc < 480:
+                            step_w = max(1.0, 0.75 * float(handoff_weight))
+                        elif 480 <= s2_loc < 650:
+                            step_w = max(1.0, 0.60 * float(handoff_weight))
                     weight_list.append(float(step_w))
 
             if compiled is not None and teacher is None:
@@ -425,21 +447,7 @@ def _step_domestic_episode(
         # Anchor teacher smoothness state to actual executed ctrl during DAgger/DART
         # so _a_prev never diverges into an unexecuted parallel trajectory (zero phase lag!).
         if teacher is not None and not in_frozen_s1:
-            st1 = getattr(teacher, "stage1", None)
-            if st1 is not None:
-                sb1 = getattr(st1, "stand_balance", None)
-                if sb1 is not None and hasattr(sb1, "_a_prev"):
-                    leg_m = getattr(st1, "_leg_musc", None)
-                    if leg_m is not None:
-                        sb1._a_prev[leg_m] = ctrl[leg_m]
-                    else:
-                        sb1._a_prev[:ACTION_DIM] = ctrl
-                if hasattr(st1, "ap"):
-                    st1.ap[:ACTION_DIM] = ctrl
-            for bal_attr in ("balance", "stand_balance", "s2_balance"):
-                bal_obj = getattr(teacher, bal_attr, None)
-                if bal_obj is not None and hasattr(bal_obj, "_a_prev"):
-                    bal_obj._a_prev[:ACTION_DIM] = ctrl
+            _sync_teacher_aprev(teacher, ctrl)
         aborted = False
         for _ in range(frame_skip):
             data.xfrc_applied[:] = 0.0
@@ -709,8 +717,9 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
             dx = float(rng.uniform(-0.003, 0.003))
             dy = float(rng.uniform(-0.003, 0.003))
             m_scale = float(rng.uniform(0.92, 1.14))
-            if ep_mod % 3 == 0:
-                push_force = (float(rng.uniform(-35.0, 35.0)), 0.0, 0.0)
+            if ep_mod % 2 == 1:
+                sign = 1.0 if (ep_mod % 4 == 1) else -1.0
+                push_force = (sign * float(rng.uniform(18.0, 35.0)), 0.0, 0.0)
                 push_start = float(rng.uniform(14.0, 15.2))
                 push_dur = 0.15
         fpos = (
@@ -1362,6 +1371,8 @@ def distill_domestic_policy(
     stage2_gru_dim: int | None = None,
     stage1_gate_min: int = 0,
     resume_stage1_path: Path | str | None = None,
+    init_stage1_path: Path | str | None = None,
+    init_stage2_path: Path | str | None = None,
     stage2_man_ema_alpha: float = 1.0,
     stage2_bal_handoff_weight: float | None = None,
 ) -> dict[str, Any]:
@@ -1369,8 +1380,16 @@ def distill_domestic_policy(
     if task not in SUPPORTED_DOMESTIC_TASKS:
         raise ValueError(f"Unsupported domestic task {task!r}")
     resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
+    init_s1_p = Path(init_stage1_path) if init_stage1_path is not None else None
+    init_s2_p = Path(init_stage2_path) if init_stage2_path is not None else None
     if resume_p is not None and not (bool(hierarchical) and task == "fruit_juicing"):
         raise ValueError("--resume-stage1 requires --hierarchical with --task fruit_juicing")
+    if init_s1_p is not None and not (bool(hierarchical) and task == "fruit_juicing"):
+        raise ValueError("--init-stage1 requires --hierarchical with --task fruit_juicing")
+    if init_s2_p is not None and not (bool(hierarchical) and task == "fruit_juicing"):
+        raise ValueError("--init-stage2 requires --hierarchical with --task fruit_juicing")
+    if resume_p is not None and init_s1_p is not None:
+        raise ValueError("--resume-stage1 and --init-stage1 are mutually exclusive")
     if not math.isfinite(float(stage2_man_ema_alpha)) or not (
         0.0 < float(stage2_man_ema_alpha) <= 1.0
     ):
@@ -1408,6 +1427,8 @@ def distill_domestic_policy(
             select_heldout=int(select_heldout),
             stage1_gate_min=int(stage1_gate_min),
             resume_stage1_path=resume_p,
+            init_stage1_path=init_s1_p,
+            init_stage2_path=init_s2_p,
             stage2_man_ema_alpha=float(stage2_man_ema_alpha),
             stage2_bal_handoff_weight=(
                 float(stage2_bal_handoff_weight)
@@ -1869,6 +1890,8 @@ def _distill_hierarchical_fruit_juicing(
     select_heldout: int,
     stage1_gate_min: int,
     resume_stage1_path: Path | str | None,
+    init_stage1_path: Path | str | None = None,
+    init_stage2_path: Path | str | None = None,
     stage2_man_ema_alpha: float,
     stage2_bal_handoff_weight: float | None = None,
     epochs: int,
@@ -1887,6 +1910,10 @@ def _distill_hierarchical_fruit_juicing(
     from rl import heldout_eval as he
 
     resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
+    init_s1_p = Path(init_stage1_path) if init_stage1_path is not None else None
+    init_s2_p = Path(init_stage2_path) if init_stage2_path is not None else None
+    if resume_p is not None and init_s1_p is not None:
+        raise ValueError("--resume-stage1 and --init-stage1 are mutually exclusive")
     if not math.isfinite(float(stage2_man_ema_alpha)) or not (
         0.0 < float(stage2_man_ema_alpha) <= 1.0
     ):
@@ -1916,6 +1943,40 @@ def _distill_hierarchical_fruit_juicing(
         if int(best_s1.get("obs_dim", -1)) != DOMESTIC_OBS_DIM:
             raise ValueError(
                 f"Resumed Stage-1 policy obs_dim {best_s1.get('obs_dim')!r} != {DOMESTIC_OBS_DIM}"
+            )
+
+    init_s1_pol: dict[str, Any] | None = None
+    if init_s1_p is not None:
+        init_s1_pol = json.loads(init_s1_p.read_text(encoding="ascii"))
+        ra.validate_recurrent_policy_dict(init_s1_pol)
+        if init_s1_pol.get("schema") != ra.RECURRENT_POLICY_SCHEMA:
+            raise ValueError(
+                f"Warm-start Stage-1 policy schema {init_s1_pol.get('schema')!r} != {ra.RECURRENT_POLICY_SCHEMA!r}"
+            )
+        if init_s1_pol.get("task") != "fruit_juicing":
+            raise ValueError(
+                f"Warm-start Stage-1 policy task {init_s1_pol.get('task')!r} != 'fruit_juicing'"
+            )
+        if int(init_s1_pol.get("obs_dim", -1)) != DOMESTIC_OBS_DIM:
+            raise ValueError(
+                f"Warm-start Stage-1 policy obs_dim {init_s1_pol.get('obs_dim')!r} != {DOMESTIC_OBS_DIM}"
+            )
+    init_s2_pol: dict[str, Any] | None = None
+    if init_s2_p is not None:
+        raw_s2 = json.loads(init_s2_p.read_text(encoding="ascii"))
+        if ra.is_hierarchical_recurrent_policy(raw_s2):
+            ra.validate_hierarchical_recurrent_policy_dict(raw_s2)
+            init_s2_pol = raw_s2["skills"]["stage2"]
+        else:
+            ra.validate_recurrent_policy_dict(raw_s2)
+            init_s2_pol = raw_s2
+        if init_s2_pol.get("task") != "fruit_juicing":
+            raise ValueError(
+                f"Warm-start Stage-2 policy task {init_s2_pol.get('task')!r} != 'fruit_juicing'"
+            )
+        if int(init_s2_pol.get("obs_dim", -1)) != DOMESTIC_OBS_DIM:
+            raise ValueError(
+                f"Warm-start Stage-2 policy obs_dim {init_s2_pol.get('obs_dim')!r} != {DOMESTIC_OBS_DIM}"
             )
 
     t_start = time.monotonic()
@@ -1951,15 +2012,6 @@ def _distill_hierarchical_fruit_juicing(
 
     # ---------------- Phase 1: Skill 1 (0..handoff_step-1) ----------------
     s1_trainer: ra.DecoupledGRUSequenceTrainer | None = None
-    if resume_p is None:
-        s1_trainer = ra.DecoupledGRUSequenceTrainer(
-            DOMESTIC_OBS_DIM,
-            bal_dim=int(gru_dim),
-            man_dim=int(gru_dim),
-            seed=int(seed),
-            device=torch_dev,
-            weight_decay=1e-5,
-        )
     s1_obs: list[np.ndarray] = []
     s1_act: list[np.ndarray] = []
     s1_w: list[np.ndarray] = []
@@ -1967,6 +2019,36 @@ def _distill_hierarchical_fruit_juicing(
     s1_mean: np.ndarray | None = None
     s1_std: np.ndarray | None = None
     cur_s1: dict[str, Any] | None = None
+    if resume_p is None:
+        s1_dim_bal = (
+            int(init_s1_pol["branches"]["balance"]["hidden_dim"])
+            if init_s1_pol is not None
+            else int(gru_dim)
+        )
+        s1_dim_man = (
+            int(init_s1_pol["branches"]["manip"]["hidden_dim"])
+            if init_s1_pol is not None
+            else int(gru_dim)
+        )
+        s1_trainer = ra.DecoupledGRUSequenceTrainer(
+            DOMESTIC_OBS_DIM,
+            bal_dim=s1_dim_bal,
+            man_dim=s1_dim_man,
+            seed=int(seed),
+            device=torch_dev,
+            weight_decay=1e-5,
+        )
+        if init_s1_pol is not None:
+            assert init_s1_p is not None
+            s1_trainer.load_branches_from_policy(init_s1_pol)
+            s1_mean = np.asarray(init_s1_pol["obs_mean"], dtype=np.float32)
+            s1_std = np.asarray(init_s1_pol["obs_std"], dtype=np.float32)
+            cur_s1 = init_s1_pol
+            print(
+                f"[fruit_juicing:S1] WARM-START from {init_s1_p.name} "
+                f"(bal={s1_dim_bal}, man={s1_dim_man})",
+                flush=True,
+            )
     best_s1_canon = 0
     best_s1_eval: dict[str, Any] | None = None
     best_s1_rank: tuple[int, int, int, int, float, float] = (-1, -1, -1, -1, -1e9, -1e9)
@@ -2189,10 +2271,20 @@ def _distill_hierarchical_fruit_juicing(
     # ---------------- Phase 2: Skill 2 (handoff_step..total_steps-1) on Skill-1 states ----------------
     s1_actual_dim = int(best_s1["branches"]["balance"]["hidden_dim"])
     s1_actual_man_dim = int(best_s1["branches"]["manip"]["hidden_dim"])
+    s2_dim_bal = (
+        int(init_s2_pol["branches"]["balance"]["hidden_dim"])
+        if init_s2_pol is not None
+        else int(stage2_gru_dim)
+    )
+    s2_dim_man = (
+        int(init_s2_pol["branches"]["manip"]["hidden_dim"])
+        if init_s2_pol is not None
+        else int(stage2_gru_dim)
+    )
     s2_trainer = ra.DecoupledGRUSequenceTrainer(
         DOMESTIC_OBS_DIM,
-        bal_dim=int(stage2_gru_dim),
-        man_dim=int(stage2_gru_dim),
+        bal_dim=s2_dim_bal,
+        man_dim=s2_dim_man,
         seed=int(seed) + 202,
         device=torch_dev,
         weight_decay=1e-5,
@@ -2204,6 +2296,17 @@ def _distill_hierarchical_fruit_juicing(
     s2_mean: np.ndarray | None = None
     s2_std: np.ndarray | None = None
     cur_s2: dict[str, Any] | None = None
+    if init_s2_pol is not None:
+        assert init_s2_p is not None
+        s2_trainer.load_branches_from_policy(init_s2_pol)
+        s2_mean = np.asarray(init_s2_pol["obs_mean"], dtype=np.float32)
+        s2_std = np.asarray(init_s2_pol["obs_std"], dtype=np.float32)
+        cur_s2 = init_s2_pol
+        print(
+            f"[fruit_juicing:S2] WARM-START from {init_s2_p.name} "
+            f"(bal={s2_dim_bal}, man={s2_dim_man})",
+            flush=True,
+        )
     best_hier: dict[str, Any] | None = None
     best_eval: dict[str, Any] | None = None
     best_rank2: tuple[int, int, int, int, float, float] = (-1, -1, -1, -1, -1e9, -1e9)
@@ -2231,7 +2334,7 @@ def _distill_hierarchical_fruit_juicing(
                     "seed": int(seed * 1000 + 50000 + r_idx * 100 + ep_i),
                     "beta": float(ep_beta),
                     "dart_action_sigma": float(0.010 if use_dart else 0.0),
-                    "dart_push_n": float(14.0 if use_dart else 0.0),
+                    "dart_push_n": float((24.0 if r_idx >= 2 else 16.0) if use_dart else 0.0),
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "rescue_steps": int(rescue_steps),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
@@ -2490,7 +2593,19 @@ def main(argv: list[str] | None = None) -> int:
         "--resume-stage1",
         type=Path,
         default=None,
-        help="Path to saved Stage-1 GRU JSON to resume hierarchical fruit_juicing from Stage-2",
+        help="Path to saved Stage-1 GRU JSON to freeze Stage-1 and start hierarchical fruit_juicing at Stage-2",
+    )
+    parser.add_argument(
+        "--init-stage1",
+        type=Path,
+        default=None,
+        help="Path to saved Stage-1 GRU JSON to warm-start and continue Stage-1 DAgger",
+    )
+    parser.add_argument(
+        "--init-stage2",
+        type=Path,
+        default=None,
+        help="Path to saved Stage-2 or hierarchical GRU JSON to warm-start Stage-2 DAgger",
     )
     parser.add_argument(
         "--stage2-man-ema-alpha",
@@ -2549,6 +2664,8 @@ def main(argv: list[str] | None = None) -> int:
         stage2_gru_dim=args.stage2_gru_dim,
         stage1_gate_min=args.stage1_gate_min,
         resume_stage1_path=args.resume_stage1,
+        init_stage1_path=args.init_stage1,
+        init_stage2_path=args.init_stage2,
         stage2_man_ema_alpha=args.stage2_man_ema_alpha,
         stage2_bal_handoff_weight=args.stage2_bal_handoff_weight,
     )

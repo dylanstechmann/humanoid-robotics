@@ -509,18 +509,20 @@ class AnthroM31StdlibTests(unittest.TestCase):
         self.assertEqual(int(pmet["hot_zone_hand_contacts"]), 0)
         self.assertFalse(bool(pmet["floor_drop"]))
 
-        # Backward compatibility: 13-clip pre-M31 v1 bundle passes with explicit/None required_clip_ids.
+        # Backward compatibility: pre-M31 bundle without pancake_cooking_gru passes with explicit/None required_clip_ids.
         pre_m31_ids = tuple(cid for cid in esc.REQUIRED_CLIP_IDS if cid != "pancake_cooking_gru")
-        b13 = dict(sc_bundle)
-        b13["clips"] = [c for c in sc_bundle["clips"] if c["clip_id"] != "pancake_cooking_gru"]
+        b_pre = dict(sc_bundle)
+        b_pre["clips"] = [c for c in sc_bundle["clips"] if c["clip_id"] != "pancake_cooking_gru"]
         with self.assertRaises(ValueError):
-            esc.validate_showcase_clips_bundle(b13)
-        sum13_explicit = esc.validate_showcase_clips_bundle(b13, required_clip_ids=pre_m31_ids)
-        self.assertTrue(sum13_explicit["valid"])
-        self.assertEqual(int(sum13_explicit["clip_count"]), 13)
-        sum13_none = esc.validate_showcase_clips_bundle(b13, required_clip_ids=None)
-        self.assertTrue(sum13_none["valid"])
-        self.assertEqual(int(sum13_none["clip_count"]), 13)
+            esc.validate_showcase_clips_bundle(b_pre)
+        sum_pre_explicit = esc.validate_showcase_clips_bundle(
+            b_pre, required_clip_ids=pre_m31_ids
+        )
+        self.assertTrue(sum_pre_explicit["valid"])
+        self.assertEqual(int(sum_pre_explicit["clip_count"]), len(pre_m31_ids))
+        sum_pre_none = esc.validate_showcase_clips_bundle(b_pre, required_clip_ids=None)
+        self.assertTrue(sum_pre_none["valid"])
+        self.assertEqual(int(sum_pre_none["clip_count"]), len(pre_m31_ids))
 
 
 def _qr_orthonormal(rows: int, cols: int, seed: int) -> Any:

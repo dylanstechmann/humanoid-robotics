@@ -15,7 +15,7 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, twenty-nine one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, thirty one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
@@ -24,10 +24,10 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `unwelded_martian_step_neural`, `unwelded_lunar_step`, `unwelded_lunar_step_neural`,
   `unwelded_soccer_goalie`, `unwelded_tennis_rally`,
   `unwelded_tennis_rally_neural`, `unwelded_fruit_juicing`,
-  `unwelded_pancake_cooking`, `unwelded_pancake_cooking_neural`,
-  `unwelded_laundry_handling`, `unwelded_laundry_handling_neural`,
-  `unwelded_modular_assembly`, `unwelded_modular_assembly_neural`,
-  `unwelded_sapling_planting`),
+  `unwelded_fruit_juicing_neural`, `unwelded_pancake_cooking`,
+  `unwelded_pancake_cooking_neural`, `unwelded_laundry_handling`,
+  `unwelded_laundry_handling_neural`, `unwelded_modular_assembly`,
+  `unwelded_modular_assembly_neural`, `unwelded_sapling_planting`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -387,3 +387,24 @@ status clarity, and `smoke_untrained.json` index-0 policy discovery order:
   and 180-deg inverted plate landing (`11.50 s` rollout, live `NEURAL GRU (zero-QP)`
   and `inverted` domestic telemetry, `0.0 N` tether, and `<= 1e-12` on-grid and
   mid-hold `SimHistory` scrub/resume parity).
+
+## Milestone 32 Preset: Zero-QP Hierarchical 2-Skill Fruit Juicing GRU Playback (`30` Total Presets)
+
+One additional Milestone 32 floating-base (`pelvis_weld_stand=False`) zero-QP
+domestic hierarchical 2-skill preset extends the studio workspace to `30`
+presets while preserving all `29` M14-M31 presets, `OBS_DIM=1515`,
+`SIMULATION ONLY / smoke_untrained` status clarity, and `smoke_untrained.json`
+index-0 policy discovery order:
+
+- `unwelded_fruit_juicing_neural` -> `physics_unwelded_fruit_juicing_neural`:
+  zero-QP promoted 2-skill hierarchical `224+224` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/domestic/trained_fruit_juicing_gru_colab.json`,
+  `handoff_step=1070`, promoted in M32 via strict `in_cup_end` Stage-1 ES +
+  full-body Balance+Manip Stage-2 bilateral-SVD ES with `3/3` canonical and
+  `9/12` `75.0%` unseen `seed=9001` held-out, `12/12` loaded & juiced `85.0 mL`,
+  `12/12` `0.0 N` tether, `27/27` upright across 3 seeds) executing floating-base
+  `416`-muscle Stage-1 5-finger citrus pinch-and-load followed by Stage-2
+  overhead lever crush (`18.60 s` rollout, live `NEURAL HIER GRU (zero-QP)`
+  header/telemetry badge, exact `stage1 -> stage2` skill transition at `k=1070`,
+  `85.0 mL` juice yield, `0.0 N` tether, `0` finger pinches, and `0.000e+00 <= 1e-12`
+  on-grid and mid-hold cross-handoff `SimHistory` scrub/resume parity).

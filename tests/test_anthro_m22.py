@@ -208,6 +208,7 @@ class AnthroM22StdlibTests(unittest.TestCase):
                 (
                     "humanoid-robotics/anthro-domestic-policy/1",
                     "humanoid-robotics/anthro-recurrent-policy/1",
+                    "humanoid-robotics/anthro-hierarchical-recurrent-policy/1",
                 ),
             )
             self.assertTrue(pol["simulation_only"])
@@ -215,7 +216,12 @@ class AnthroM22StdlibTests(unittest.TestCase):
             self.assertEqual(pol["obs_dim"], OBS_DIM + 16)
             self.assertEqual(pol["action_dim"], ACTION_DIM)
             self.assertTrue(fix["passed"])
-            if pol["schema"] == "humanoid-robotics/anthro-recurrent-policy/1":
+            if pol["schema"] == "humanoid-robotics/anthro-hierarchical-recurrent-policy/1":
+                from rl.recurrent_actor import verify_hierarchical_recurrent_parity_fixture_stdlib
+
+                max_err = verify_hierarchical_recurrent_parity_fixture_stdlib(pol, fix)
+                self.assertLess(max_err, 1e-5)
+            elif pol["schema"] == "humanoid-robotics/anthro-recurrent-policy/1":
                 from rl.recurrent_actor import verify_recurrent_parity_fixture_stdlib
 
                 max_err = verify_recurrent_parity_fixture_stdlib(pol, fix)

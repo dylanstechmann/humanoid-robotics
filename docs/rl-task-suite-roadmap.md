@@ -521,6 +521,47 @@ verification:
 
 ---
 
+## Milestone 32: Full-Body Balance+Manip SVD ES, First Promoted 2-Skill Hierarchical GRU (`fruit_juicing`, 8/9 Promoted), Studio Preset #30 & 15-Clip Showcase Bundle -- Completed (Simulation Only)
+
+> **Status (2026-12-22, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` (`290`-muscle
+> `build_balance_torque_synergy_basis`, `load_branches_from_policy` +
+> `--init-stage1` / `--init-stage2`, full-body Stage-2 `--adapt-balance`
+> bilateral-SVD ES with parallel checkpoint pre-capture, opt-in
+> `stage2_high_clearance` sapling teacher, MuJoCo Studio Preset #30
+> `unwelded_fruit_juicing_neural` with `0.000e+00 <= 1e-12` cross-handoff
+> scrub/resume parity, `15/15` showcase bundle at `232.09 KiB <= 250 KiB`
+> SHA-256 `0ccadad5b72277af957d5941209f07dbef0eccf4e5857a46705c4e35ddfd3ece`,
+> and `35` CI unit test modules). Colab **Tesla T4 High-RAM** / **NVIDIA L4**
+> + local 12-core float64 campaigns (`24.84 CU` total account balance delta
+> from `2,279.65` to `2,254.81 CU`, strictly below the `70.00 CU` ceiling with
+> `0` active sessions verified) promoted the repository's **eighth zero-QP
+> floating-base recurrent GRU and first promoted 2-skill hierarchical GRU**:
+> `fruit_juicing`
+> (`robots/anthro-01/policies/domestic/trained_fruit_juicing_gru_colab.json`,
+> `policy_quality: "distilled_es_fruit_juicing_hier_gru_m32"`, `handoff_step=1070`,
+> `3.636e-6` cross-handoff 16-step parity), passing **`3/3` (`100%`) canonical
+> + `9/12` (`75.0% >= 9/12`) unseen `seed=9001`** (`12/12` loaded & juiced
+> `85.0 mL`, `12/12` `0.0 N` tether, `12/12` `min_base_upright_cos >= 0.964`;
+> plus `6/12` and `12/12` `0.0 N` tether on `seed=7777` = `27/27` `100%`
+> upright across all 3 seeds), bringing `SUPPORTED_HELDOUT_TASKS` to **`8/9`
+> (`88.9%`) promoted** with zero demotions. Honest non-promoted `sapling_planting`
+> advances: disabling mid-pinch Stage-1 DART slams (`12-17.5 deg -> 1.6-2.8 deg`),
+> fixing ES parity bugs, and tiny-sigma Stage-1 ES achieved **`3/3` canonical
+> dead-center Stage-1 seating (`xy_err = 7.55 / 11.01 / 7.55 mm`, `upright_cos=1.0`,
+> `0.0 N` tether, `2.32e-6` parity; `12/12` upright & `8/12` lifts `>= 100 mm`
+> & `1/12` seated on `seed=9001`)**, and opt-in `stage2_high_clearance=True`
+> eliminated the `1.0 mm` `distph4_l` graze at `k=1136` to unlock **`3/3`
+> canonical hybrid pass** (`13.72-14.58 mm` crouch, bilateral `tamp_l/r > 0`,
+> `0.0 N` tether); held back honestly below `>= 9/12`. Next direction (M33):
+> adaptive closed-loop Stage-1 sapling grasp-pose & upright-release teacher +
+> Stage-2 crouch-tamp ES to close the final `8/9 -> 9/9` (`100%`) milestone,
+> plus a cross-repo Integration Pulse to sync the `15`-clip showcase bundle
+> into `living-settlement-sim`. All safety checks remain simulation-only
+> (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP

@@ -1160,6 +1160,51 @@ class DecoupledGRUSequenceTrainer:
     def export_branches(self) -> dict[str, dict[str, Any]]:
         return self.model.export_branches()
 
+    def load_branches_from_policy(self, policy: dict[str, Any]) -> None:
+        """Warm-start ``bal_branch`` and ``man_branch`` weights from a validated GRU policy dict."""
+        import numpy as np
+
+        validate_recurrent_policy_dict(policy)
+        if int(policy["obs_dim"]) != int(self.model.obs_dim):
+            raise ValueError(
+                f"Policy obs_dim {policy['obs_dim']} != trainer obs_dim {self.model.obs_dim}"
+            )
+        torch = self._torch
+        branches = policy["branches"]
+        with torch.no_grad():
+            for bname, mod in (
+                ("balance", self.model.bal_branch),
+                ("manip", self.model.man_branch),
+            ):
+                br = branches[bname]
+                enc_d = int(br["enc_dim"])
+                h_d = int(br["hidden_dim"])
+                out_d = len(br["actuator_indices"])
+                if enc_d != int(mod.enc_dim) or h_d != int(mod.hidden_dim) or out_d != int(mod.out_dim):
+                    raise ValueError(
+                        f"Branch {bname!r} dims ({enc_d}, {h_d}, {out_d}) != "
+                        f"trainer ({mod.enc_dim}, {mod.hidden_dim}, {mod.out_dim})"
+                    )
+                if bool(br.get("residual_skip", False)) != bool(mod.residual_skip):
+                    raise ValueError(
+                        f"Branch {bname!r} residual_skip mismatch: "
+                        f"{br.get('residual_skip')} != {mod.residual_skip}"
+                    )
+
+                def _dec_t(field: str, shape: tuple[int, ...]) -> Any:
+                    raw = base64.b64decode(br[field].encode("ascii"), validate=True)
+                    arr = np.frombuffer(raw, dtype="<f4").reshape(shape).copy()
+                    return torch.from_numpy(arr).to(device=self.device, dtype=torch.float32)
+
+                mod.enc.weight.copy_(_dec_t("enc_w_f32_b64", (enc_d, self.model.obs_dim)))
+                mod.enc.bias.copy_(_dec_t("enc_b_f32_b64", (enc_d,)))
+                mod.gru.weight_ih_l0.copy_(_dec_t("gru_w_ih_f32_b64", (3 * h_d, enc_d)))
+                mod.gru.bias_ih_l0.copy_(_dec_t("gru_b_ih_f32_b64", (3 * h_d,)))
+                mod.gru.weight_hh_l0.copy_(_dec_t("gru_w_hh_f32_b64", (3 * h_d, h_d)))
+                mod.gru.bias_hh_l0.copy_(_dec_t("gru_b_hh_f32_b64", (3 * h_d,)))
+                mod.head.weight.copy_(_dec_t("head_w_f32_b64", (out_d, h_d)))
+                mod.head.bias.copy_(_dec_t("head_b_f32_b64", (out_d,)))
+
 
 def make_synthetic_recurrent_policy_stdlib(
     *,

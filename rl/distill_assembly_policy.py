@@ -152,8 +152,16 @@ def _step_assembly_episode(
     push_t1 = push_t0 + float(push_duration_s)
 
     dart_pushes: list[tuple[int, int, np.ndarray]] = []
-    if float(dart_push_n) > 1e-6 and rng is not None:
-        for p_start in range(45, max(46, int(total_steps) - 70), 150):
+    # Sapling Stage-1 (k < 1070) has zero pushes in heldout_eval (pushes start at 10.5-12.2 s),
+    # so avoid slamming the robot with 16-26 N lateral forces mid-pinch during Stage-1 collection.
+    sapling_s1_only = bool(
+        task == "sapling_planting"
+        and stop_step is not None
+        and int(stop_step) <= sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
+    )
+    if float(dart_push_n) > 1e-6 and rng is not None and not sapling_s1_only:
+        p_lo = int(handoff_step) + 10 if (stage1_compiled is not None and handoff_step is not None) else 45
+        for p_start in range(p_lo, max(p_lo + 1, int(total_steps) - 70), 150):
             s0 = max(20, p_start + int(rng.integers(-18, 19)))
             ang = float(rng.uniform(0.0, 2.0 * math.pi))
             mag = float(rng.uniform(0.55 * float(dart_push_n), float(dart_push_n)))
@@ -344,10 +352,12 @@ def _step_assembly_episode(
                     and float(handoff_weight) > 1.0
                 ):
                     s2_loc = k - int(handoff_step)
-                    if s2_loc < 30:
+                    if s2_loc < 45:
                         step_w = float(handoff_weight)
-                    elif 85 <= s2_loc < 350:
+                    elif s2_loc < 420:
                         step_w = max(1.0, 0.85 * float(handoff_weight))
+                    elif s2_loc < 560:
+                        step_w = max(1.0, 0.60 * float(handoff_weight))
                 weight_list.append(float(step_w))
 
             if teacher is not None and (
@@ -544,6 +554,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
     dock_window_weight = float(payload.get("dock_window_weight", 1.0))
     handoff_weight = float(payload.get("handoff_weight", 1.0))
     stage2_man_ema_alpha = float(payload.get("stage2_man_ema_alpha", 1.0))
+    stage2_high_clearance = bool(payload.get("stage2_high_clearance", False))
 
     rng = np.random.default_rng(ep_seed)
     if task == "modular_plastic_assembly":
@@ -603,6 +614,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
             covering=covering,
             gravity_g=gravity_g,
             use_initial_pose_feedback=use_pose_fb,
+            stage2_high_clearance=stage2_high_clearance,
         )
         teacher.reset(0.05, 0.0)
         steps = min(max_steps, int(teacher.total_steps) + 30)
@@ -743,6 +755,7 @@ def _eval_sapling_stage1_hybrid_worker(
     stage1_pol = payload["stage1_policy"]
     handoff_step = int(payload["handoff_step"])
     use_pose_fb = bool(payload["use_initial_pose_feedback"])
+    stage2_high_clearance = bool(payload.get("stage2_high_clearance", False))
     name = str(payload["name"])
     g = float(payload["gravity_g"])
     cov = str(payload["covering"])
@@ -773,6 +786,7 @@ def _eval_sapling_stage1_hybrid_worker(
         covering=cov,
         gravity_g=g,
         use_initial_pose_feedback=use_pose_fb,
+        stage2_high_clearance=stage2_high_clearance,
     )
     teacher.reset(0.05, 0.0)
     s1_comp = ra.compile_any_policy_numpy(stage1_pol)
@@ -804,6 +818,7 @@ def evaluate_sapling_stage1_hybrid(
     *,
     handoff_step: int,
     use_initial_pose_feedback: bool = True,
+    stage2_high_clearance: bool = False,
     specs: list[dict[str, Any]] | None = None,
     workers: int = 4,
 ) -> dict[str, Any]:
@@ -820,6 +835,7 @@ def evaluate_sapling_stage1_hybrid(
                 "stage1_policy": stage1_policy,
                 "handoff_step": int(handoff_step),
                 "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                "stage2_high_clearance": bool(stage2_high_clearance),
                 "gravity_g": g,
                 "covering": cov,
                 "mass_scale": ms,
@@ -838,6 +854,7 @@ def evaluate_sapling_stage1_hybrid(
                 "stage1_policy": stage1_policy,
                 "handoff_step": int(handoff_step),
                 "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                "stage2_high_clearance": bool(stage2_high_clearance),
                 "gravity_g": float(sp["gravity_g"]),
                 "covering": str(sp["covering"]),
                 "mass_scale": float(sp["mass_scale"]),
@@ -1010,8 +1027,11 @@ def distill_assembly_policy(
     stage2_gru_dim: int | None = None,
     stage1_gate_min: int = 0,
     resume_stage1_path: Path | str | None = None,
+    init_stage1_path: Path | str | None = None,
+    init_stage2_path: Path | str | None = None,
     stage2_man_ema_alpha: float = 1.0,
     stage2_bal_handoff_weight: float | None = None,
+    stage2_high_clearance: bool = False,
 ) -> dict[str, Any]:
     """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23/24 task."""
     if task not in SUPPORTED_ASSEMBLY_TASKS:
@@ -1019,8 +1039,16 @@ def distill_assembly_policy(
     if arch not in ("decoupled", "decoupled_gru", "mlp"):
         raise ValueError(f"Unsupported arch {arch!r}")
     resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
+    init_s1_p = Path(init_stage1_path) if init_stage1_path is not None else None
+    init_s2_p = Path(init_stage2_path) if init_stage2_path is not None else None
     if resume_p is not None and not (bool(hierarchical) and task == "sapling_planting"):
         raise ValueError("--resume-stage1 requires --hierarchical with --task sapling_planting")
+    if init_s1_p is not None and not (bool(hierarchical) and task == "sapling_planting"):
+        raise ValueError("--init-stage1 requires --hierarchical with --task sapling_planting")
+    if init_s2_p is not None and not (bool(hierarchical) and task == "sapling_planting"):
+        raise ValueError("--init-stage2 requires --hierarchical with --task sapling_planting")
+    if resume_p is not None and init_s1_p is not None:
+        raise ValueError("--resume-stage1 and --init-stage1 are mutually exclusive")
     if not math.isfinite(float(stage2_man_ema_alpha)) or not (
         0.0 < float(stage2_man_ema_alpha) <= 1.0
     ):
@@ -1058,12 +1086,15 @@ def distill_assembly_policy(
             select_heldout=int(select_heldout),
             stage1_gate_min=int(stage1_gate_min),
             resume_stage1_path=resume_p,
+            init_stage1_path=init_s1_p,
+            init_stage2_path=init_s2_p,
             stage2_man_ema_alpha=float(stage2_man_ema_alpha),
             stage2_bal_handoff_weight=(
                 float(stage2_bal_handoff_weight)
                 if stage2_bal_handoff_weight is not None
                 else None
             ),
+            stage2_high_clearance=bool(stage2_high_clearance),
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
@@ -1514,8 +1545,11 @@ def _distill_hierarchical_sapling_planting(
     select_heldout: int,
     stage1_gate_min: int,
     resume_stage1_path: Path | str | None,
+    init_stage1_path: Path | str | None = None,
+    init_stage2_path: Path | str | None = None,
     stage2_man_ema_alpha: float = 1.0,
     stage2_bal_handoff_weight: float | None = None,
+    stage2_high_clearance: bool = False,
     epochs: int,
     lr: float,
     lr_decay: float,
@@ -1533,6 +1567,10 @@ def _distill_hierarchical_sapling_planting(
     from rl import heldout_eval as he
 
     resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
+    init_s1_p = Path(init_stage1_path) if init_stage1_path is not None else None
+    init_s2_p = Path(init_stage2_path) if init_stage2_path is not None else None
+    if resume_p is not None and init_s1_p is not None:
+        raise ValueError("--resume-stage1 and --init-stage1 are mutually exclusive")
     if not math.isfinite(float(stage2_man_ema_alpha)) or not (
         0.0 < float(stage2_man_ema_alpha) <= 1.0
     ):
@@ -1562,6 +1600,40 @@ def _distill_hierarchical_sapling_planting(
         if int(best_s1.get("obs_dim", -1)) != ASSEMBLY_OBS_DIM:
             raise ValueError(
                 f"Resumed Stage-1 policy obs_dim {best_s1.get('obs_dim')!r} != {ASSEMBLY_OBS_DIM}"
+            )
+
+    init_s1_pol: dict[str, Any] | None = None
+    if init_s1_p is not None:
+        init_s1_pol = json.loads(init_s1_p.read_text(encoding="ascii"))
+        ra.validate_recurrent_policy_dict(init_s1_pol)
+        if init_s1_pol.get("schema") != ra.RECURRENT_POLICY_SCHEMA:
+            raise ValueError(
+                f"Warm-start Stage-1 policy schema {init_s1_pol.get('schema')!r} != {ra.RECURRENT_POLICY_SCHEMA!r}"
+            )
+        if init_s1_pol.get("task") != "sapling_planting":
+            raise ValueError(
+                f"Warm-start Stage-1 policy task {init_s1_pol.get('task')!r} != 'sapling_planting'"
+            )
+        if int(init_s1_pol.get("obs_dim", -1)) != ASSEMBLY_OBS_DIM:
+            raise ValueError(
+                f"Warm-start Stage-1 policy obs_dim {init_s1_pol.get('obs_dim')!r} != {ASSEMBLY_OBS_DIM}"
+            )
+    init_s2_pol: dict[str, Any] | None = None
+    if init_s2_p is not None:
+        raw_s2 = json.loads(init_s2_p.read_text(encoding="ascii"))
+        if ra.is_hierarchical_recurrent_policy(raw_s2):
+            ra.validate_hierarchical_recurrent_policy_dict(raw_s2)
+            init_s2_pol = raw_s2["skills"]["stage2"]
+        else:
+            ra.validate_recurrent_policy_dict(raw_s2)
+            init_s2_pol = raw_s2
+        if init_s2_pol.get("task") != "sapling_planting":
+            raise ValueError(
+                f"Warm-start Stage-2 policy task {init_s2_pol.get('task')!r} != 'sapling_planting'"
+            )
+        if int(init_s2_pol.get("obs_dim", -1)) != ASSEMBLY_OBS_DIM:
+            raise ValueError(
+                f"Warm-start Stage-2 policy obs_dim {init_s2_pol.get('obs_dim')!r} != {ASSEMBLY_OBS_DIM}"
             )
 
     t_start = time.monotonic()
@@ -1616,14 +1688,6 @@ def _distill_hierarchical_sapling_planting(
 
     # ---------------- Phase 1: Skill 1 (0..handoff_step-1) ----------------
     s1_trainer: ra.DecoupledGRUSequenceTrainer | None = None
-    if resume_p is None:
-        s1_trainer = ra.DecoupledGRUSequenceTrainer(
-            ASSEMBLY_OBS_DIM,
-            bal_dim=int(gru_dim),
-            man_dim=int(gru_dim),
-            seed=int(seed),
-            device=device,
-        )
     s1_obs: list[np.ndarray] = []
     s1_act: list[np.ndarray] = []
     s1_w: list[np.ndarray] = []
@@ -1631,6 +1695,41 @@ def _distill_hierarchical_sapling_planting(
     s1_mean: np.ndarray | None = None
     s1_std: np.ndarray | None = None
     cur_s1: dict[str, Any] | None = None
+    if resume_p is None:
+        s1_dim_bal = (
+            int(init_s1_pol["branches"]["balance"]["hidden_dim"])
+            if init_s1_pol is not None
+            else int(gru_dim)
+        )
+        s1_dim_man = (
+            int(init_s1_pol["branches"]["manip"]["hidden_dim"])
+            if init_s1_pol is not None
+            else int(gru_dim)
+        )
+        s1_trainer = ra.DecoupledGRUSequenceTrainer(
+            ASSEMBLY_OBS_DIM,
+            bal_dim=s1_dim_bal,
+            man_dim=s1_dim_man,
+            seed=int(seed),
+            device=device,
+        )
+        if init_s1_pol is not None:
+            assert init_s1_p is not None
+            s1_trainer.load_branches_from_policy(init_s1_pol)
+            s1_mean = np.asarray(init_s1_pol["obs_mean"], dtype=np.float32)
+            s1_std = np.asarray(init_s1_pol["obs_std"], dtype=np.float32)
+            cur_s1 = init_s1_pol
+            print(
+                json.dumps(
+                    {
+                        "stage": "stage1_warm_start",
+                        "path": init_s1_p.name,
+                        "bal_dim": s1_dim_bal,
+                        "man_dim": s1_dim_man,
+                    }
+                ),
+                flush=True,
+            )
     best_s1_canon = 0
     best_s1_eval: dict[str, Any] | None = None
     best_s1_score = -1e9
@@ -1642,6 +1741,7 @@ def _distill_hierarchical_sapling_planting(
             best_s1,
             handoff_step=handoff_step,
             use_initial_pose_feedback=use_initial_pose_feedback,
+            stage2_high_clearance=stage2_high_clearance,
             workers=min(int(workers), 3),
         )
         best_s1_canon = int(ev1_res["passed_count"])
@@ -1667,15 +1767,15 @@ def _distill_hierarchical_sapling_planting(
         )
 
     for rd in () if resume_p is not None else range(int(stage1_rounds)):
-        beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.76 ** (rd - 1)))
-        dart_sig = 0.010 if rd == 0 else max(0.003, 0.009 * (0.85**rd))
-        dart_push = 16.0 if rd < 2 else 26.0
+        beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.78 ** (rd - 1)))
+        dart_sig = 0.0 if rd == 0 else max(0.001, 0.0025 * (0.85**rd))
+        dart_push = 0.0
         n_eps = max(int(episodes_per_round), 10) if (rd == 0 and int(stage1_rounds) > 1) else int(episodes_per_round)
         jobs = []
         for ep in range(n_eps):
             dx, dy, ms, pf, pt, pd = _sapling_job_geometry(ep, rd)
             if rd == 0:
-                ep_beta, use_dart = 1.0, (ep >= 3)
+                ep_beta, use_dart = 1.0, False
             elif ep % 5 == 0:
                 ep_beta, use_dart = 1.0, False
             elif ep % 5 == 1:
@@ -1787,6 +1887,7 @@ def _distill_hierarchical_sapling_planting(
             cur_s1,
             handoff_step=handoff_step,
             use_initial_pose_feedback=use_initial_pose_feedback,
+            stage2_high_clearance=stage2_high_clearance,
             workers=min(int(workers), 3),
         )
         up1 = sum(1 for r in ev1["trials"].values() if float(r["min_pelvis_z_m"]) >= 0.78)
@@ -1796,14 +1897,15 @@ def _distill_hierarchical_sapling_planting(
                 cur_s1,
                 handoff_step=handoff_step,
                 use_initial_pose_feedback=use_initial_pose_feedback,
+                stage2_high_clearance=stage2_high_clearance,
                 specs=sel_specs,
                 workers=min(int(workers), len(sel_specs)),
             )
             sel_p = int(sev1["passed_count"])
             sel_t = int(sev1["total_trials"])
         score1 = (
-            float(ev1["passed_count"]) * 100.0
-            + float(sel_p) * 25.0
+            float(ev1["passed_count"]) * 60.0
+            + float(sel_p) * 30.0
             + float(up1) * 10.0
             - float(np.mean([float(r["xy_err_mm"]) for r in ev1["trials"].values()])) * 0.01
         )
@@ -1861,10 +1963,20 @@ def _distill_hierarchical_sapling_planting(
     # ---------------- Phase 2: Skill 2 (handoff_step..total_steps-1) on Skill-1 states ----------------
     s1_actual_dim = int(best_s1["branches"]["balance"]["hidden_dim"])
     s1_actual_man_dim = int(best_s1["branches"]["manip"]["hidden_dim"])
+    s2_dim_bal = (
+        int(init_s2_pol["branches"]["balance"]["hidden_dim"])
+        if init_s2_pol is not None
+        else int(stage2_gru_dim)
+    )
+    s2_dim_man = (
+        int(init_s2_pol["branches"]["manip"]["hidden_dim"])
+        if init_s2_pol is not None
+        else int(stage2_gru_dim)
+    )
     s2_trainer = ra.DecoupledGRUSequenceTrainer(
         ASSEMBLY_OBS_DIM,
-        bal_dim=int(stage2_gru_dim),
-        man_dim=int(stage2_gru_dim),
+        bal_dim=s2_dim_bal,
+        man_dim=s2_dim_man,
         seed=int(seed) + 202,
         device=device,
     )
@@ -1875,6 +1987,23 @@ def _distill_hierarchical_sapling_planting(
     s2_mean: np.ndarray | None = None
     s2_std: np.ndarray | None = None
     cur_s2: dict[str, Any] | None = None
+    if init_s2_pol is not None:
+        assert init_s2_p is not None
+        s2_trainer.load_branches_from_policy(init_s2_pol)
+        s2_mean = np.asarray(init_s2_pol["obs_mean"], dtype=np.float32)
+        s2_std = np.asarray(init_s2_pol["obs_std"], dtype=np.float32)
+        cur_s2 = init_s2_pol
+        print(
+            json.dumps(
+                {
+                    "stage": "stage2_warm_start",
+                    "path": init_s2_p.name,
+                    "bal_dim": s2_dim_bal,
+                    "man_dim": s2_dim_man,
+                }
+            ),
+            flush=True,
+        )
     best_hier: dict[str, Any] | None = None
     best_eval: dict[str, Any] | None = None
     best_score2 = -1e9
@@ -1911,6 +2040,7 @@ def _distill_hierarchical_sapling_planting(
                     "stage1_end_jitter_sigma": float(s1_jit),
                     "handoff_weight": 3.0,
                     "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
+                    "stage2_high_clearance": bool(stage2_high_clearance),
                     "gravity_g": 1.0,
                     "covering": "elastomer_rubber",
                     "dx_m": dx,
@@ -2159,7 +2289,19 @@ def main(argv: list[str] | None = None) -> int:
         "--resume-stage1",
         type=Path,
         default=None,
-        help="Path to saved Stage-1 GRU JSON to resume hierarchical sapling_planting from Stage-2",
+        help="Path to saved Stage-1 GRU JSON to freeze Stage-1 and start hierarchical sapling_planting at Stage-2",
+    )
+    parser.add_argument(
+        "--init-stage1",
+        type=Path,
+        default=None,
+        help="Path to saved Stage-1 GRU JSON to warm-start and continue Stage-1 DAgger",
+    )
+    parser.add_argument(
+        "--init-stage2",
+        type=Path,
+        default=None,
+        help="Path to saved Stage-2 or hierarchical GRU JSON to warm-start Stage-2 DAgger",
     )
     parser.add_argument(
         "--stage2-man-ema-alpha",
@@ -2172,6 +2314,11 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=None,
         help="Opt-in Stage-2 balance-branch step loss peak weight at handoff (None preserves default)",
+    )
+    parser.add_argument(
+        "--stage2-high-clearance",
+        action="store_true",
+        help="Opt-in high-clearance Stage-2 sapling extraction & deeper crouch teacher (default False)",
     )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", type=str, default="auto")
@@ -2221,8 +2368,11 @@ def main(argv: list[str] | None = None) -> int:
         stage2_gru_dim=args.stage2_gru_dim,
         stage1_gate_min=args.stage1_gate_min,
         resume_stage1_path=args.resume_stage1,
+        init_stage1_path=args.init_stage1,
+        init_stage2_path=args.init_stage2,
         stage2_man_ema_alpha=args.stage2_man_ema_alpha,
         stage2_bal_handoff_weight=args.stage2_bal_handoff_weight,
+        stage2_high_clearance=bool(args.stage2_high_clearance),
     )
     print(json.dumps(report, indent=2))
     return 0 if (report["best_eval"]["passed"] and report["parity"]["passed"]) else 1

@@ -71,24 +71,28 @@ SUPPORTED_ES_TASKS: tuple[str, ...] = (
     "pancake_cooking",
     "modular_plastic_assembly",
     "fruit_juicing",
+    "sapling_planting",
 )
 
 DEFAULT_CHECKPOINT_STEPS: dict[str, int] = {
     "pancake_cooking": 400,
     "modular_plastic_assembly": 420,
     "fruit_juicing": 120,
+    "sapling_planting": 120,
 }
 
 DEFAULT_TRAIN_SEEDS: dict[str, int] = {
     "pancake_cooking": 30001,
     "modular_plastic_assembly": 30002,
     "fruit_juicing": 30003,
+    "sapling_planting": 30004,
 }
 
 DEFAULT_SELECT_SEEDS: dict[str, int] = {
     "pancake_cooking": 30501,
     "modular_plastic_assembly": 30502,
     "fruit_juicing": 30503,
+    "sapling_planting": 30504,
 }
 
 
@@ -104,14 +108,37 @@ def compute_es_param_layout(
     project_bias: bool = True,
     hidden_rank: int = 0,
     enc_rank: int = 0,
+    adapt_balance: bool = False,
+    bal_rank: int = 0,
+    bal_hidden_dim: int = 0,
+    bal_enc_dim: int = 0,
+    bal_out_dim: int = 290,
+    bal_hidden_rank: int = 0,
+    bal_enc_rank: int = 0,
+    adapt_bal_extra_enc: bool = False,
 ) -> dict[str, Any]:
-    """Compute flat parameter-vector slicing for frozen-balance bilateral SVD ES."""
+    """Compute flat parameter-vector slicing for bilateral SVD ES (manip or full-body)."""
     eff_h = int(hidden_rank) if int(hidden_rank) > 0 else int(hidden_dim)
     eff_e = int(enc_rank) if int(enc_rank) > 0 else int(enc_dim)
     n_z = int(rank) * eff_h
     n_b = int(rank) if project_bias else int(out_dim)
     n_enc = eff_e * int(extra_obs_dim) if adapt_extra_enc else 0
     n_hh = 3 * eff_h * eff_h if adapt_gru_hh else 0
+    bal_offset = n_z + n_b + n_enc + n_hh
+
+    eff_bh = int(bal_hidden_rank) if int(bal_hidden_rank) > 0 else int(bal_hidden_dim)
+    eff_be = int(bal_enc_rank) if int(bal_enc_rank) > 0 else int(bal_enc_dim)
+    if adapt_balance:
+        if int(bal_rank) <= 0 or eff_bh <= 0:
+            raise ValueError("adapt_balance=True requires bal_rank > 0 and bal_hidden_dim > 0")
+        n_bal_z = int(bal_rank) * eff_bh
+        n_bal_b = int(bal_rank) if project_bias else int(bal_out_dim)
+        n_bal_enc = eff_be * int(extra_obs_dim) if (adapt_bal_extra_enc and eff_be > 0) else 0
+    else:
+        n_bal_z = 0
+        n_bal_b = 0
+        n_bal_enc = 0
+
     return {
         "rank": int(rank),
         "hidden_dim": int(hidden_dim),
@@ -129,7 +156,21 @@ def compute_es_param_layout(
         "n_b": n_b,
         "n_enc": n_enc,
         "n_hh": n_hh,
-        "total_dim": n_z + n_b + n_enc + n_hh,
+        "adapt_balance": bool(adapt_balance),
+        "bal_rank": int(bal_rank),
+        "bal_hidden_dim": int(bal_hidden_dim),
+        "bal_enc_dim": int(bal_enc_dim),
+        "bal_hidden_rank": int(bal_hidden_rank),
+        "bal_enc_rank": int(bal_enc_rank),
+        "eff_bh": eff_bh,
+        "eff_be": eff_be,
+        "bal_out_dim": int(bal_out_dim),
+        "adapt_bal_extra_enc": bool(adapt_bal_extra_enc and adapt_balance),
+        "bal_offset": bal_offset,
+        "n_bal_z": n_bal_z,
+        "n_bal_b": n_bal_b,
+        "n_bal_enc": n_bal_enc,
+        "total_dim": bal_offset + n_bal_z + n_bal_b + n_bal_enc,
     }
 
 
@@ -208,6 +249,70 @@ def unpack_manip_es_gru_hh_delta(
     return r_blocks.reshape(3 * h_dim, h_dim).astype(np.float32, copy=False)
 
 
+def unpack_balance_es_delta(
+    theta: np.ndarray,
+    u_bal_torque: np.ndarray | None,
+    layout: dict[str, Any],
+    *,
+    v_hb: np.ndarray | None = None,
+    v_enc_b: np.ndarray | None = None,
+) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    """Convert balance-branch slice of ``theta`` into ``(d_bal_hw, d_bal_hb, d_bal_enc)``."""
+    if not bool(layout.get("adapt_balance", False)):
+        return None, None, None
+    if u_bal_torque is None:
+        raise ValueError("u_bal_torque is required when adapt_balance is enabled")
+    v = np.asarray(theta, dtype=np.float32).reshape(-1)
+    if int(v.shape[0]) != int(layout["total_dim"]):
+        raise ValueError(
+            f"theta length {v.shape[0]} != expected {layout['total_dim']}"
+        )
+    off = int(layout["bal_offset"])
+    r_b = int(layout["bal_rank"])
+    eff_bh = int(layout["eff_bh"])
+    eff_be = int(layout["eff_be"])
+    n_bz = int(layout["n_bal_z"])
+    n_bb = int(layout["n_bal_b"])
+    n_be = int(layout.get("n_bal_enc", 0))
+    ub = np.asarray(u_bal_torque, dtype=np.float32)  # (290, r_b)
+
+    z_b = v[off : off + n_bz].reshape(r_b, eff_bh)
+    if v_hb is not None:
+        vhb = np.asarray(v_hb, dtype=np.float32)
+        d_bal_hw = ((ub @ z_b) @ vhb.T).astype(np.float32, copy=False)
+    else:
+        d_bal_hw = (ub @ z_b).astype(np.float32, copy=False)
+
+    b_raw = v[off + n_bz : off + n_bz + n_bb]
+    if bool(layout["project_bias"]):
+        d_bal_hb = (ub @ b_raw).astype(np.float32, copy=False)
+    else:
+        d_bal_hb = b_raw.astype(np.float32, copy=True)
+
+    d_bal_enc: np.ndarray | None = None
+    if bool(layout.get("adapt_bal_extra_enc", False)) and n_be > 0:
+        e_mat = v[off + n_bz + n_bb : off + n_bz + n_bb + n_be].reshape(
+            eff_be, int(layout["extra_obs_dim"])
+        )
+        if v_enc_b is not None:
+            veb = np.asarray(v_enc_b, dtype=np.float32)
+            d_bal_enc = (veb @ e_mat).astype(np.float32, copy=False)
+        else:
+            d_bal_enc = e_mat
+    return d_bal_hw, d_bal_hb, d_bal_enc
+
+
+def _append_es_metadata(meta: dict[str, Any], es_metadata: dict[str, Any] | None) -> dict[str, Any]:
+    out = dict(meta)
+    if es_metadata:
+        if isinstance(out.get("m30_closed_loop_es"), dict):
+            history = list(out.get("m30_closed_loop_es_history", []))
+            history.append(dict(out["m30_closed_loop_es"]))
+            out["m30_closed_loop_es_history"] = history
+        out["m30_closed_loop_es"] = dict(es_metadata)
+    return out
+
+
 def fold_manip_es_delta_into_policy(
     base_policy: dict[str, Any],
     theta: np.ndarray,
@@ -216,28 +321,48 @@ def fold_manip_es_delta_into_policy(
     *,
     v_h: np.ndarray | None = None,
     v_enc: np.ndarray | None = None,
+    u_bal_torque: np.ndarray | None = None,
+    v_hb: np.ndarray | None = None,
+    v_enc_b: np.ndarray | None = None,
+    target_skill: str | None = None,
     policy_quality: str | None = None,
     es_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Fold ``theta`` algebraically into ``branches['manip']`` (balance 100% frozen)."""
-    ra.validate_recurrent_policy_dict(base_policy)
-    out = copy.deepcopy(base_policy)
-    compiled = ra.compile_recurrent_policy_numpy(base_policy)
+    """Fold ``theta`` algebraically into single-skill or hierarchical GRU weights."""
+    is_hier = ra.is_hierarchical_recurrent_policy(base_policy)
+    if is_hier:
+        ra.validate_hierarchical_recurrent_policy_dict(base_policy)
+        sk_name = "stage2" if target_skill is None else str(target_skill)
+        if sk_name not in ("stage1", "stage2"):
+            raise ValueError(f"Unsupported target_skill {sk_name!r}; expected 'stage1' or 'stage2'")
+        out = copy.deepcopy(base_policy)
+        skill_base = base_policy["skills"][sk_name]
+        skill_out = out["skills"][sk_name]
+    else:
+        ra.validate_recurrent_policy_dict(base_policy)
+        out = copy.deepcopy(base_policy)
+        skill_base = base_policy
+        skill_out = out
+
+    compiled = ra.compile_recurrent_policy_numpy(skill_base)
     d_hw, d_hb, d_enc = unpack_manip_es_delta(
         theta, u_torque, layout, v_h=v_h, v_enc=v_enc
     )
     d_hh = unpack_manip_es_gru_hh_delta(theta, layout, v_h=v_h)
+    d_bal_hw, d_bal_hb, d_bal_enc = unpack_balance_es_delta(
+        theta, u_bal_torque, layout, v_hb=v_hb, v_enc_b=v_enc_b
+    )
 
     man = compiled._br["manip"]
     new_hw = (man["head_w"] + d_hw).astype(np.float32, copy=False)
     new_hb = (man["head_b"] + d_hb).astype(np.float32, copy=False)
 
-    br_out = out["branches"]["manip"]
+    br_out = skill_out["branches"]["manip"]
     br_out["head_w_f32_b64"] = encode_f32_b64(new_hw.reshape(-1).tolist())
     br_out["head_b_f32_b64"] = encode_f32_b64(new_hb.reshape(-1).tolist())
 
     if d_enc is not None:
-        base_obs_dim = int(out["obs_dim"]) - int(layout["extra_obs_dim"])
+        base_obs_dim = int(skill_out["obs_dim"]) - int(layout["extra_obs_dim"])
         new_enc = man["enc_w"].copy()
         new_enc[:, base_obs_dim:] = (
             new_enc[:, base_obs_dim:] + d_enc
@@ -248,30 +373,50 @@ def fold_manip_es_delta_into_policy(
         new_hh = (man["w_hh"] + d_hh).astype(np.float32, copy=False)
         br_out["gru_w_hh_f32_b64"] = encode_f32_b64(new_hh.reshape(-1).tolist())
 
+    if d_bal_hw is not None and d_bal_hb is not None:
+        bal = compiled._br["balance"]
+        bal_out = skill_out["branches"]["balance"]
+        new_bhw = (bal["head_w"] + d_bal_hw).astype(np.float32, copy=False)
+        new_bhb = (bal["head_b"] + d_bal_hb).astype(np.float32, copy=False)
+        bal_out["head_w_f32_b64"] = encode_f32_b64(new_bhw.reshape(-1).tolist())
+        bal_out["head_b_f32_b64"] = encode_f32_b64(new_bhb.reshape(-1).tolist())
+        if d_bal_enc is not None:
+            base_obs_dim = int(skill_out["obs_dim"]) - int(layout["extra_obs_dim"])
+            new_benc = bal["enc_w"].copy()
+            new_benc[:, base_obs_dim:] = (
+                new_benc[:, base_obs_dim:] + d_bal_enc
+            ).astype(np.float32, copy=False)
+            bal_out["enc_w_f32_b64"] = encode_f32_b64(new_benc.reshape(-1).tolist())
+
     if policy_quality is not None:
         out["policy_quality"] = str(policy_quality)
-    meta = dict(out.get("training_metadata", {}))
-    if es_metadata:
-        if isinstance(meta.get("m30_closed_loop_es"), dict):
-            history = list(meta.get("m30_closed_loop_es_history", []))
-            history.append(dict(meta["m30_closed_loop_es"]))
-            meta["m30_closed_loop_es_history"] = history
-        meta["m30_closed_loop_es"] = dict(es_metadata)
-    out["training_metadata"] = meta
+        if is_hier:
+            skill_out["policy_quality"] = str(policy_quality)
+    out["training_metadata"] = _append_es_metadata(
+        dict(out.get("training_metadata", {})), es_metadata
+    )
+    if is_hier:
+        skill_out["training_metadata"] = _append_es_metadata(
+            dict(skill_out.get("training_metadata", {})), es_metadata
+        )
 
     # Enforce mandatory safety & scope markers and schema validation.
-    out["simulation_only"] = True
-    out["physical_operation_authorized"] = False
-    out["manufacturing_release"] = False
-    out["protective_functions_qualified"] = False
-    out["wood_used"] = False
-    out["bioprinted_skin_used"] = False
-    ra.validate_recurrent_policy_dict(out)
+    for obj in ((out, skill_out) if is_hier else (out,)):
+        obj["simulation_only"] = True
+        obj["physical_operation_authorized"] = False
+        obj["manufacturing_release"] = False
+        obj["protective_functions_qualified"] = False
+        obj["wood_used"] = False
+        obj["bioprinted_skin_used"] = False
+    if is_hier:
+        ra.validate_hierarchical_recurrent_policy_dict(out)
+    else:
+        ra.validate_recurrent_policy_dict(out)
     return out
 
 
 def _apply_theta_to_compiled(
-    compiled: ra.CompiledRecurrentPolicyNumpy,
+    compiled: Any,
     base_hw: np.ndarray,
     base_hb: np.ndarray,
     base_enc_w: np.ndarray,
@@ -282,22 +427,50 @@ def _apply_theta_to_compiled(
     v_h: np.ndarray | None = None,
     v_enc: np.ndarray | None = None,
     base_w_hh: np.ndarray | None = None,
+    u_bal_torque: np.ndarray | None = None,
+    base_bal_hw: np.ndarray | None = None,
+    base_bal_hb: np.ndarray | None = None,
+    base_bal_enc_w: np.ndarray | None = None,
+    v_hb: np.ndarray | None = None,
+    v_enc_b: np.ndarray | None = None,
+    target_skill: str | None = None,
 ) -> None:
-    """Mutate compiled manip branch weights in-place (zero allocation, balance untouched)."""
+    """Mutate compiled manip (and optional balance) branch weights in-place."""
+    if isinstance(compiled, ra.CompiledHierarchicalRecurrentPolicyNumpy):
+        sk_name = "stage2" if target_skill is None else str(target_skill)
+        target_comp = compiled.stage2 if sk_name == "stage2" else compiled.stage1
+    else:
+        target_comp = compiled
+
     d_hw, d_hb, d_enc = unpack_manip_es_delta(
         theta, u_torque, layout, v_h=v_h, v_enc=v_enc
     )
     d_hh = unpack_manip_es_gru_hh_delta(theta, layout, v_h=v_h)
-    man = compiled._br["manip"]
+    man = target_comp._br["manip"]
     np.add(base_hw, d_hw, out=man["head_w"])
     np.add(base_hb, d_hb, out=man["head_b"])
     if d_enc is not None:
-        base_obs_dim = int(compiled.obs_dim) - int(layout["extra_obs_dim"])
+        base_obs_dim = int(target_comp.obs_dim) - int(layout["extra_obs_dim"])
         man["enc_w"][:, base_obs_dim:] = base_enc_w[:, base_obs_dim:] + d_enc
     if d_hh is not None:
         if base_w_hh is None:
             raise ValueError("base_w_hh is required when adapt_gru_hh is enabled")
         np.add(base_w_hh, d_hh, out=man["w_hh"])
+
+    d_bal_hw, d_bal_hb, d_bal_enc = unpack_balance_es_delta(
+        theta, u_bal_torque, layout, v_hb=v_hb, v_enc_b=v_enc_b
+    )
+    if d_bal_hw is not None:
+        if base_bal_hw is None or base_bal_hb is None:
+            raise ValueError("base_bal_hw and base_bal_hb are required when adapt_balance is enabled")
+        bal = target_comp._br["balance"]
+        np.add(base_bal_hw, d_bal_hw, out=bal["head_w"])
+        np.add(base_bal_hb, d_bal_hb, out=bal["head_b"])
+        if d_bal_enc is not None:
+            if base_bal_enc_w is None:
+                raise ValueError("base_bal_enc_w is required when adapt_bal_extra_enc is enabled")
+            base_obs_dim = int(target_comp.obs_dim) - int(layout["extra_obs_dim"])
+            bal["enc_w"][:, base_obs_dim:] = base_bal_enc_w[:, base_obs_dim:] + d_bal_enc
 
 
 def build_gru_manifold_bases(
@@ -306,15 +479,26 @@ def build_gru_manifold_bases(
     *,
     hidden_rank: int = 12,
     enc_rank: int = 12,
+    include_balance: bool = False,
+    bal_hidden_rank: int = 12,
+    bal_enc_rank: int = 12,
+    target_skill: str | None = None,
 ) -> dict[str, Any]:
-    """Extract orthonormal SVD bases ``V_h`` and ``V_enc`` of the manip GRU manifold."""
+    """Extract orthonormal SVD bases ``V_h`` / ``V_enc`` (and optional balance bases)."""
     import mujoco
 
     from rl.assembly_env import extract_assembly_obs
     from rl.domestic_env import extract_domestic_obs
     from tools.anthro import safety_harness_rig as shr, stand_balance_qp as sbq
 
-    compiled = ra.compile_recurrent_policy_numpy(base_policy)
+    compiled = ra.compile_any_policy_numpy(base_policy)
+    is_hier = isinstance(compiled, ra.CompiledHierarchicalRecurrentPolicyNumpy)
+    sk_name = ("stage2" if target_skill is None else str(target_skill)) if is_hier else None
+    target_comp = (
+        (compiled.stage2 if sk_name == "stage2" else compiled.stage1) if is_hier else compiled
+    )
+    collect_lo = int(compiled.handoff_step) if (is_hier and sk_name == "stage2") else 0
+
     m = bundle["model"]
     d = bundle["data"]
     task = bundle["task"]
@@ -323,16 +507,22 @@ def build_gru_manifold_bases(
     stop_step = int(bundle.get("stop_step", total_steps))
     pelvis_id = int(bundle["pelvis_id"])
     primary_bid = int(bundle["primary_bid"])
-    man = compiled._br["manip"]
+    man = target_comp._br["manip"]
+    bal = target_comp._br["balance"]
 
     mujoco.mj_resetDataKeyframe(m, d, 0)
     mujoco.mj_forward(m, d)
     compiled.reset()
     mon = shr.SafetyRigMonitor(m, bundle["cfg"])
-    mon.sample_substep(m, d)
+    if task in ("modular_plastic_assembly", "sapling_planting"):
+        mon.reset()
+    else:
+        mon.sample_substep(m, d)
 
     hs: list[np.ndarray] = []
     encs: list[np.ndarray] = []
+    hbs: list[np.ndarray] = []
+    encbs: list[np.ndarray] = []
     for step_k in range(stop_step):
         if task == "pancake_cooking":
             pk_up = d.body(primary_bid).xmat.reshape(3, 3)[:, 2]
@@ -351,7 +541,7 @@ def build_gru_manifold_bases(
                 hazard_signal=0.0,
                 progress_norm=float(step_k) / float(max(1, total_steps)),
             )
-        elif task == "modular_plastic_assembly":
+        elif task in ("modular_plastic_assembly", "sapling_planting"):
             pz = float(d.body(pelvis_id).xpos[2])
             tilt_norm = sbq.compute_pelvis_tilt_deg(d, pelvis_id) / 45.0
             obs = extract_assembly_obs(
@@ -378,28 +568,40 @@ def build_gru_manifold_bases(
                 hazard_signal=0.0,
                 progress_norm=float(step_k) / float(max(1, total_steps)),
             )
-        x = (np.asarray(obs, dtype=np.float32) - compiled.obs_mean) / compiled.obs_std
-        encs.append(np.tanh(man["enc_w"] @ x + man["enc_b"]))
+        in_window = step_k >= collect_lo
+        if in_window:
+            x = np.clip(
+                (np.asarray(obs, dtype=np.float32) - target_comp.obs_mean) / target_comp.obs_std,
+                -target_comp.obs_clip,
+                target_comp.obs_clip,
+            )
+            encs.append(np.tanh(man["enc_w"] @ x + man["enc_b"]))
+            if include_balance:
+                encbs.append(np.tanh(bal["enc_w"] @ x + bal["enc_b"]))
         ctrl = np.clip(np.asarray(compiled.step(obs), dtype=np.float64), 0.0, 1.0)
-        st = compiled.capture_state()
-        h_vec = st["manip"] if isinstance(st, dict) else st[1]
-        hs.append(np.asarray(h_vec, dtype=np.float32).copy())
+        if in_window:
+            st = target_comp.capture_state()
+            h_vec = st["manip"] if isinstance(st, dict) else st[1]
+            hs.append(np.asarray(h_vec, dtype=np.float32).copy())
+            if include_balance:
+                hb_vec = st["balance"] if isinstance(st, dict) else st[0]
+                hbs.append(np.asarray(hb_vec, dtype=np.float32).copy())
         d.ctrl[:416] = ctrl
         for _ in range(5):
             mujoco.mj_step(m, d)
             mon.sample_substep(m, d)
 
-    H = np.stack(hs, axis=0).astype(np.float64)
-    E = np.stack(encs, axis=0).astype(np.float64)
-    _, sh, vht = np.linalg.svd(H, full_matrices=False)
-    _, se, vet = np.linalg.svd(E, full_matrices=False)
-    kh = max(1, min(int(hidden_rank), int(vht.shape[0])))
-    ke = max(1, min(int(enc_rank), int(vet.shape[0])))
-    v_h = vht[:kh, :].T.astype(np.float32)  # (hidden_dim, kh)
-    v_enc = vet[:ke, :].T.astype(np.float32)  # (enc_dim, ke)
-    var_h = float(np.sum(sh[:kh] ** 2) / max(float(np.sum(sh ** 2)), 1e-12))
-    var_e = float(np.sum(se[:ke] ** 2) / max(float(np.sum(se ** 2)), 1e-12))
-    return {
+    def _svd_basis(rows: list[np.ndarray], k_req: int) -> tuple[np.ndarray, int, float]:
+        mat = np.stack(rows, axis=0).astype(np.float64)
+        _, sv, vt = np.linalg.svd(mat, full_matrices=False)
+        k_eff = max(1, min(int(k_req), int(vt.shape[0])))
+        v_mat = vt[:k_eff, :].T.astype(np.float32)
+        var_r = float(np.sum(sv[:k_eff] ** 2) / max(float(np.sum(sv ** 2)), 1e-12))
+        return v_mat, k_eff, var_r
+
+    v_h, kh, var_h = _svd_basis(hs, hidden_rank)
+    v_enc, ke, var_e = _svd_basis(encs, enc_rank)
+    out: dict[str, Any] = {
         "v_h": v_h,
         "v_enc": v_enc,
         "hidden_rank": kh,
@@ -407,6 +609,20 @@ def build_gru_manifold_bases(
         "hidden_var_ratio": var_h,
         "enc_var_ratio": var_e,
     }
+    if include_balance and hbs:
+        v_hb, khb, var_hb = _svd_basis(hbs, bal_hidden_rank)
+        v_enc_b, keb, var_eb = _svd_basis(encbs, bal_enc_rank)
+        out.update(
+            {
+                "v_hb": v_hb,
+                "v_enc_b": v_enc_b,
+                "bal_hidden_rank": khb,
+                "bal_enc_rank": keb,
+                "bal_hidden_var_ratio": var_hb,
+                "bal_enc_var_ratio": var_eb,
+            }
+        )
+    return out
 
 
 def _capture_monitor_state(mon: Any) -> dict[str, Any]:
@@ -506,6 +722,29 @@ def _build_training_scenarios(
                         "push_duration_s": float(st.push_duration_s),
                     }
                 )
+        elif task == "sapling_planting":
+            for idx, (nm, dx, dy, ms, pf, pt, pd) in enumerate(
+                (
+                    ("nominal_earth", 0.0, 0.0, 1.0, [0.0, 0.0, 0.0], 0.0, 0.0),
+                    ("perturbed_wet", 0.002, -0.002, 1.15, [0.0, 0.0, 0.0], 0.0, 0.0),
+                    ("mid_tamp_nudge", 0.0, 0.0, 1.0, [30.0, 0.0, 0.0], 11.40, 0.15),
+                )
+            ):
+                scenarios.append(
+                    {
+                        "name": f"canon_{idx}_{nm}",
+                        "task": task,
+                        "full_horizon": (idx < 2),
+                        "gravity_g": 1.0,
+                        "covering": "elastomer_rubber",
+                        "dx_m": float(dx),
+                        "dy_m": float(dy),
+                        "mass_scale": float(ms),
+                        "push_force_n": list(pf),
+                        "push_start_s": float(pt),
+                        "push_duration_s": float(pd),
+                    }
+                )
     if int(num_rand) > 0:
         for sp in he.heldout_specs(task, seed=int(train_seed), num_trials=int(num_rand)):
             rec = dict(sp)
@@ -514,7 +753,11 @@ def _build_training_scenarios(
     return scenarios
 
 
-def _build_scene_bundle(spec_item: dict[str, Any]) -> dict[str, Any]:
+def _build_scene_bundle(
+    spec_item: dict[str, Any],
+    *,
+    stage: str = "stage1",
+) -> dict[str, Any]:
     """Compile one MuJoCo 4.1.0 scene + cached metadata for fast repeated ES rollouts."""
     import mujoco
 
@@ -523,6 +766,7 @@ def _build_scene_bundle(spec_item: dict[str, Any]) -> dict[str, Any]:
         modular_plastic_assembly_qp as mpa,
         pancake_cooking_qp as pcq,
         safety_harness_rig as shr,
+        sapling_planting_qp as spp,
         workbench_reach_qp as wqp,
     )
 
@@ -652,15 +896,21 @@ def _build_scene_bundle(spec_item: dict[str, Any]) -> dict[str, Any]:
         )
         return {
             "task": task,
+            "stage": str(stage),
             "spec_item": spec_item,
             "cfg": cfg,
             "model": m,
             "data": d,
             "total_steps": 1860,
-            "stop_step": int(s1_steps),
+            "handoff_step": int(s1_steps),
+            "stop_step": 1860 if str(stage) == "stage2" else int(s1_steps),
             "pelvis_id": int(m.body("pelvis").id),
             "torso_id": int(m.body("torso").id),
             "primary_bid": int(m.body(fjq.FRUIT_BODY_NAME).id),
+            "fruit_gid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, fjq.FRUIT_GEOM_NAME)),
+            "plunger_gid": int(
+                mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, fjq.JUICER_PLUNGER_GEOM)
+            ),
             "jbase_bid": int(m.body(fjq.JUICER_BASE_BODY).id),
             "cup_sid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "juicer_press_cup_site")),
             "lever_qadr": int(
@@ -672,6 +922,73 @@ def _build_scene_bundle(spec_item: dict[str, Any]) -> dict[str, Any]:
             "thumb_bid": int(m.body("distal_thumb_l").id),
             "all_hand_bids": all_hand_bids,
             "fruit_half_cyl_m": float(fjq.FRUIT_HALF_CYL_M),
+            "crush_thresh_n": float(fjq.CRUSH_FORCE_THRESHOLD_N),
+            "yield_ml_per_ns": float(fjq.YIELD_ML_PER_NS),
+            "max_yield_ml": float(fjq.MAX_CITRUS_YIELD_ML),
+            "wb_z": 0.800,
+        }
+
+    if task == "sapling_planting":
+        from tools.anthro import env_covering_suite as ecs
+
+        cov = str(spec_item.get("covering", "elastomer_rubber"))
+        grav = float(spec_item.get("gravity_g", 1.0))
+        spec, _ = spp.build_sapling_planting_scene_spec(
+            gravity_g=grav,
+            covering=cov,
+            sapling_mass_scale=float(spec_item["mass_scale"]),
+            sapling_dx_m=float(spec_item["dx_m"]),
+            sapling_dy_m=float(spec_item["dy_m"]),
+            lod="lod0",
+        )
+        m = spec.compile()
+        ecs.apply_non_bio_covering_and_gravity(m, covering=cov, gravity_g=grav)
+        cfg_s = shr.SafetyHarnessConfig(
+            enable_tether=True,
+            tether_slack_m=0.30,
+            enable_racket_anchor=False,
+            court_protection=True,
+            court_covering=cov,
+            gravity_g=grav,
+        )
+        d = mujoco.MjData(m)
+        mujoco.mj_resetDataKeyframe(m, d, 0)
+        mujoco.mj_forward(m, d)
+        s1_steps = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
+        s2_steps = int(round(sum(float(dur) for _, dur in spp.SAPLING_STAGE2_PHASES) / 0.01))
+        total_steps = int(s1_steps + s2_steps + 30)
+        cav_sid = int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, spp.PLANTER_CAVITY_SITE))
+        all_hand_bids = frozenset(
+            int(m.body(nm).id)
+            for nm in (list(wqp.HAND_COLLISION_BODIES_L) + list(wqp.HAND_COLLISION_BODIES_R))
+            if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, nm) >= 0
+        )
+        return {
+            "task": task,
+            "stage": str(stage),
+            "spec_item": spec_item,
+            "cfg": cfg_s,
+            "model": m,
+            "data": d,
+            "total_steps": total_steps,
+            "handoff_step": int(s1_steps),
+            "stop_step": total_steps if str(stage) == "stage2" else int(s1_steps),
+            "pelvis_id": int(m.body("pelvis").id),
+            "torso_id": int(m.body("torso").id),
+            "primary_bid": int(m.body(spp.SAPLING_BODY_NAME).id),
+            "target_xyz": d.site_xpos[cav_sid].copy(),
+            "rootball_gid": int(
+                mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, spp.ROOTBALL_GEOM_NAME)
+            ),
+            "tamp_l_gid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, spp.TAMP_PAD_L_GEOM)),
+            "tamp_r_gid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, spp.TAMP_PAD_R_GEOM)),
+            "index_bid": int(m.body("distph2_l").id),
+            "thumb_bid": int(m.body("distal_thumb_l").id),
+            "all_hand_bids": all_hand_bids,
+            "rootball_half_h_m": 0.5 * float(spp.ROOTBALL_HEIGHT_M),
+            "planter_base_h_m": float(spp.PLANTER_BASE_THICKNESS_M),
+            "gravity_g": grav,
+            "covering": cov,
             "wb_z": 0.800,
         }
 
@@ -680,11 +997,12 @@ def _build_scene_bundle(spec_item: dict[str, Any]) -> dict[str, Any]:
 
 def _rollout_scene(
     bundle: dict[str, Any],
-    compiled: ra.CompiledRecurrentPolicyNumpy,
+    compiled: Any,
     *,
     start_step: int = 0,
     ckpt: dict[str, Any] | None = None,
     capture_at_step: int | None = None,
+    stop_after_capture: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Run deterministic float64 CPU rollout from ``start_step`` (exact parity with heldout_eval)."""
     import mujoco
@@ -716,7 +1034,10 @@ def _rollout_scene(
         mujoco.mj_resetDataKeyframe(m, d, 0)
         mujoco.mj_forward(m, d)
         compiled.reset()
-        mon.sample_substep(m, d)
+        if task in ("modular_plastic_assembly", "sapling_planting"):
+            mon.reset()
+        else:
+            mon.sample_substep(m, d)
         start_step = 0
         if task == "pancake_cooking":
             aux = {
@@ -737,6 +1058,21 @@ def _rollout_scene(
                 "z0": float(d.body(bundle["primary_bid"]).xpos[2]),
                 "max_lift_m": 0.0,
             }
+        elif task == "sapling_planting":
+            aux = {
+                "z0": float(d.body(bundle["primary_bid"]).xpos[2]),
+                "init_pz": float(d.body(bundle["pelvis_id"]).xpos[2]),
+                "min_s2_pz": float(d.body(bundle["pelvis_id"]).xpos[2]),
+                "max_lift_m": 0.0,
+                "floor_drop": False,
+                "min_pinch_dist_m": 9.9,
+                "min_cav_dist_m": 9.9,
+                "peak_rb_n": 0.0,
+                "tamp_l": 0,
+                "tamp_r": 0,
+                "peak_tamp_n": 0.0,
+                "max_tilt_s2": 0.0,
+            }
         else:
             aux = {
                 "fruit_loaded": False,
@@ -745,8 +1081,13 @@ def _rollout_scene(
                 "min_pinch_dist_m": 9.9,
                 "max_fruit_z": float(d.body(bundle["primary_bid"]).xpos[2]),
                 "min_cup_dist_m": 9.9,
+                "max_lever": 0.0,
+                "max_crush": 0.0,
+                "juice_ml": 0.0,
+                "max_tilt_s2": 0.0,
             }
 
+    fbuf = np.zeros(6, dtype=np.float64)
     push_vec = np.asarray(spec_item.get("push_force_n", (0.0, 0.0, 0.0)), dtype=np.float64)
     push_dur = float(spec_item.get("push_duration_s", 0.0))
     has_push = bool(np.linalg.norm(push_vec) > 1e-6 and push_dur > 0.0)
@@ -780,14 +1121,14 @@ def _rollout_scene(
                 hazard_signal=float(int(aux["hot_contacts"]) > 0),
                 progress_norm=prog,
             )
-        elif task == "modular_plastic_assembly":
+        elif task in ("modular_plastic_assembly", "sapling_planting"):
             prog = float(step_k) / float(max(1, total_steps - 1))
             pz = float(d.body(pelvis_id).xpos[2])
             tilt_norm = sbq.compute_pelvis_tilt_deg(d, pelvis_id) / 45.0
             obs = extract_assembly_obs(
                 m,
                 d,
-                task="modular_plastic_assembly",
+                task=task,
                 primary_bid=primary_bid,
                 target_xyz=bundle["target_xyz"],
                 monitor=mon,
@@ -805,7 +1146,11 @@ def _rollout_scene(
                 primary_bid=primary_bid,
                 monitor=mon,
                 primary_state_vec=(float(f_up[0]), float(f_up[1]), float(f_up[2])),
-                task_metric_vec=(float(d.qpos[bundle["lever_qadr"]]), 0.0, 0.0),
+                task_metric_vec=(
+                    float(d.qpos[bundle["lever_qadr"]]),
+                    float(aux["juice_ml"]) / 50.0,
+                    0.0,
+                ),
                 hazard_signal=float(int(aux["pinches"]) > 0),
                 progress_norm=prog,
             )
@@ -821,6 +1166,8 @@ def _rollout_scene(
                 "mon_state": _capture_monitor_state(mon),
                 "aux": dict(aux),
             }
+            if stop_after_capture:
+                break
 
         ctrl = np.clip(np.asarray(compiled.step(obs), dtype=np.float64), 0.0, 1.0)
         d.ctrl[:416] = ctrl
@@ -894,7 +1241,58 @@ def _rollout_scene(
                 lift_m = float(d.body(primary_bid).xpos[2]) - float(aux["z0"])
                 if lift_m > float(aux["max_lift_m"]):
                     aux["max_lift_m"] = lift_m
+            elif task == "sapling_planting":
+                p_pos = d.body(primary_bid).xpos
+                lift_m = float(p_pos[2]) - float(aux["z0"])
+                if lift_m > float(aux["max_lift_m"]):
+                    aux["max_lift_m"] = lift_m
+                if float(p_pos[2]) < float(bundle["wb_z"]) - 0.12:
+                    aux["floor_drop"] = True
+                cav_d = float(np.linalg.norm(p_pos[:2] - bundle["target_xyz"][:2]))
+                if cav_d < float(aux["min_cav_dist_m"]):
+                    aux["min_cav_dist_m"] = cav_d
+                in_s2 = step_k >= int(bundle["handoff_step"])
+                if in_s2:
+                    pz_s = float(d.body(pelvis_id).xpos[2])
+                    if pz_s < float(aux["min_s2_pz"]):
+                        aux["min_s2_pz"] = pz_s
+                rb_gid = int(bundle["rootball_gid"])
+                tl_gid = int(bundle["tamp_l_gid"])
+                tr_gid = int(bundle["tamp_r_gid"])
+                all_hb = bundle["all_hand_bids"]
+                rbf = 0.0
+                tf = 0.0
+                for cid in range(int(d.ncon)):
+                    con = d.contact[cid]
+                    g1, g2 = int(con.geom1), int(con.geom2)
+                    b1 = int(m.geom_bodyid[g1])
+                    b2 = int(m.geom_bodyid[g2])
+                    if (g1 == rb_gid and b2 in all_hb) or (g2 == rb_gid and b1 in all_hb):
+                        fbuf.fill(0.0)
+                        mujoco.mj_contactForce(m, d, cid, fbuf)
+                        rbf += float(math.sqrt(float(fbuf[0] ** 2 + fbuf[1] ** 2 + fbuf[2] ** 2)))
+                    if in_s2 and ((g1 == tl_gid and b2 in all_hb) or (g2 == tl_gid and b1 in all_hb)):
+                        fbuf.fill(0.0)
+                        mujoco.mj_contactForce(m, d, cid, fbuf)
+                        fn = float(math.sqrt(float(fbuf[0] ** 2 + fbuf[1] ** 2 + fbuf[2] ** 2)))
+                        if fn > 0.5:
+                            aux["tamp_l"] = int(aux["tamp_l"]) + 1
+                            tf += fn
+                    if in_s2 and ((g1 == tr_gid and b2 in all_hb) or (g2 == tr_gid and b1 in all_hb)):
+                        fbuf.fill(0.0)
+                        mujoco.mj_contactForce(m, d, cid, fbuf)
+                        fn = float(math.sqrt(float(fbuf[0] ** 2 + fbuf[1] ** 2 + fbuf[2] ** 2)))
+                        if fn > 0.5:
+                            aux["tamp_r"] = int(aux["tamp_r"]) + 1
+                            tf += fn
+                if rbf > float(aux["peak_rb_n"]):
+                    aux["peak_rb_n"] = rbf
+                if tf > float(aux["peak_tamp_n"]):
+                    aux["peak_tamp_n"] = tf
             else:
+                q_lev = float(d.qpos[bundle["lever_qadr"]])
+                if q_lev > float(aux["max_lever"]):
+                    aux["max_lever"] = q_lev
                 f_xyz = d.body(primary_bid).xpos
                 f_up_now = d.body(primary_bid).xmat.reshape(3, 3)[:, 2]
                 f_ctr = f_xyz + float(bundle["fruit_half_cyl_m"]) * f_up_now
@@ -914,25 +1312,55 @@ def _rollout_scene(
                 if jb_cos < float(aux["min_bcos"]):
                     aux["min_bcos"] = jb_cos
                 all_hb = bundle["all_hand_bids"]
+                p_gid = int(bundle["plunger_gid"])
+                f_gid = int(bundle["fruit_gid"])
+                crush = 0.0
                 for cid in range(int(d.ncon)):
                     con = d.contact[cid]
-                    b1 = int(m.geom_bodyid[int(con.geom1)])
-                    b2 = int(m.geom_bodyid[int(con.geom2)])
-                    if (b1 in all_hb) != (b2 in all_hb) and float(con.dist) < -0.012:
-                        aux["pinches"] = int(aux["pinches"]) + 1
+                    g1, g2 = int(con.geom1), int(con.geom2)
+                    if (g1 == p_gid and g2 == f_gid) or (g2 == p_gid and g1 == f_gid):
+                        fbuf.fill(0.0)
+                        mujoco.mj_contactForce(m, d, cid, fbuf)
+                        crush += abs(float(fbuf[0]))
+                    elif g1 == p_gid or g2 == p_gid:
+                        ob = int(m.geom_bodyid[g2 if g1 == p_gid else g1])
+                        if ob in all_hb and float(con.dist) < -0.008:
+                            aux["pinches"] = int(aux["pinches"]) + 1
+                if crush > float(aux["max_crush"]):
+                    aux["max_crush"] = crush
+                if in_cup and crush > float(bundle["crush_thresh_n"]):
+                    aux["juice_ml"] = min(
+                        float(bundle["max_yield_ml"]),
+                        float(aux["juice_ml"])
+                        + float(bundle["yield_ml_per_ns"])
+                        * (crush - float(bundle["crush_thresh_n"]))
+                        * dt_sub,
+                    )
 
         d.xfrc_applied[:] = 0.0
         if aborted:
             break
 
-        if task == "fruit_juicing" and 250 <= step_k <= 520:
-            f_xyz = d.body(primary_bid).xpos
-            f_up_now = d.body(primary_bid).xmat.reshape(3, 3)[:, 2]
-            f_ctr = f_xyz + float(bundle["fruit_half_cyl_m"]) * f_up_now
-            pinch_p = 0.5 * (d.body(bundle["index_bid"]).xpos + d.body(bundle["thumb_bid"]).xpos)
-            pd_m = float(np.linalg.norm(pinch_p - f_ctr))
-            if pd_m < float(aux["min_pinch_dist_m"]):
-                aux["min_pinch_dist_m"] = pd_m
+        if task in ("fruit_juicing", "sapling_planting"):
+            if step_k >= int(bundle["handoff_step"]):
+                t_now = float(sbq.compute_pelvis_tilt_deg(d, pelvis_id))
+                if t_now > float(aux["max_tilt_s2"]):
+                    aux["max_tilt_s2"] = t_now
+            if 250 <= step_k <= 520:
+                o_xyz = d.body(primary_bid).xpos
+                o_up = d.body(primary_bid).xmat.reshape(3, 3)[:, 2]
+                half_h = float(
+                    bundle["fruit_half_cyl_m"]
+                    if task == "fruit_juicing"
+                    else bundle["rootball_half_h_m"]
+                )
+                o_ctr = o_xyz + half_h * o_up
+                pinch_p = 0.5 * (
+                    d.body(bundle["index_bid"]).xpos + d.body(bundle["thumb_bid"]).xpos
+                )
+                pd_m = float(np.linalg.norm(pinch_p - o_ctr))
+                if pd_m < float(aux["min_pinch_dist_m"]):
+                    aux["min_pinch_dist_m"] = pd_m
 
     rig_sum = mon.summary()
     tether_peak = float(rig_sum["tether_peak_tension_n"])
@@ -1037,47 +1465,269 @@ def _rollout_scene(
             "max_lift_mm": round(max_lift_mm, 2),
             "tether_peak_n": round(tether_peak, 2),
         }
+    elif task == "sapling_planting":
+        stage = str(bundle.get("stage", "stage1"))
+        p_pos = d.body(primary_bid).xpos
+        tgt = bundle["target_xyz"]
+        xy_err_mm = math.hypot(float(p_pos[0] - tgt[0]), float(p_pos[1] - tgt[1])) * 1000.0
+        z_err_mm = (
+            abs(float(p_pos[2]) - (float(bundle["wb_z"]) + float(bundle["planter_base_h_m"])))
+            * 1000.0
+        )
+        up_cos = float(d.body(primary_bid).xmat.reshape(3, 3)[2, 2])
+        max_lift_mm = float(aux["max_lift_m"]) * 1000.0
+        min_pd_mm = float(aux["min_pinch_dist_m"]) * 1000.0
+        min_cav_mm = float(aux["min_cav_dist_m"]) * 1000.0
+        peak_rb_n = float(aux["peak_rb_n"])
+        tamp_l = int(aux["tamp_l"])
+        tamp_r = int(aux["tamp_r"])
+        peak_tamp_n = float(aux["peak_tamp_n"])
+        crouch_mm = max(0.0, (float(aux["init_pz"]) - float(aux["min_s2_pz"])) * 1000.0)
+        rec_mm = abs(float(d.body(pelvis_id).xpos[2]) - float(aux["init_pz"])) * 1000.0
+        max_tilt_s2 = float(aux["max_tilt_s2"])
+        floor_drop = bool(aux["floor_drop"])
+        cov = str(bundle.get("covering", "elastomer_rubber"))
+
+        if stage == "stage2":
+            passed = bool(
+                nan_free
+                and not floor_drop
+                and max_lift_mm >= 50.0
+                and xy_err_mm <= 36.0
+                and z_err_mm <= 18.0
+                and up_cos >= 0.96
+                and peak_rb_n <= 85.0
+                and tamp_l > 0
+                and tamp_r > 0
+                and peak_tamp_n <= 80.0
+                and crouch_mm >= 12.0
+                and rec_mm <= 22.0
+                and min_pz >= 0.78
+                and end_tilt <= 8.5
+                and tether_peak <= 1.0
+                and (cov != "elastomer_rubber" or non_rubber == 0)
+            )
+            r_up = 2.5 * min(1.0, max(0.0, (min_pz - 0.78) / 0.14)) + 2.0 * max(
+                0.0, 1.0 - max_tilt_s2 / 18.0
+            )
+            r_rec = 1.5 * math.exp(-rec_mm / 18.0) + 1.5 * math.exp(-end_tilt / 6.0)
+            r_crouch = 2.0 * min(1.0, crouch_mm / 16.0)
+            r_tamp = (1.5 if tamp_l > 0 else 0.0) + (1.5 if tamp_r > 0 else 0.0)
+            r_seat = 1.5 * math.exp(-xy_err_mm / 35.0) + 1.0 * max(0.0, up_cos)
+            r_pass = 5.0 if passed else 0.0
+            r_pen = 0.0
+            if tether_peak > 1.0:
+                r_pen -= 8.0 + min(4.0, tether_peak / 200.0)
+            if peak_rb_n > 85.0:
+                r_pen -= 4.0
+            if peak_tamp_n > 80.0:
+                r_pen -= 3.0
+            if floor_drop or (cov == "elastomer_rubber" and non_rubber > 0):
+                r_pen -= 5.0
+            if min_pz < 0.78 or end_tilt > 8.5:
+                r_pen -= 5.0
+            if not nan_free:
+                r_pen -= 10.0
+            reward = r_up + r_rec + r_crouch + r_tamp + r_seat + r_pass + r_pen
+        else:
+            seated = bool(
+                not floor_drop
+                and max_lift_mm >= 50.0
+                and xy_err_mm <= 36.0
+                and z_err_mm <= 18.0
+                and up_cos >= 0.96
+            )
+            passed = bool(
+                nan_free
+                and seated
+                and peak_rb_n <= 85.0
+                and tether_peak <= 1.0
+                and min_pz >= 0.80
+                and end_tilt <= 12.0
+                and (cov != "elastomer_rubber" or non_rubber == 0)
+            )
+            r_prox = 3.0 * math.exp(-min_pd_mm / 45.0) - (min_pd_mm / 150.0)
+            r_lift = 3.5 * min(1.0, max(0.0, max_lift_mm / 110.0))
+            r_cav = (
+                3.0 * math.exp(-min_cav_mm / 90.0)
+                + 2.0 * math.exp(-xy_err_mm / 50.0)
+                + 1.5 * math.exp(-xy_err_mm / 15.0)
+            )
+            r_seat = (5.5 if seated else 0.0) + 1.5 * max(0.0, up_cos)
+            r_pen = 0.0
+            if peak_rb_n > 85.0:
+                r_pen -= 4.0
+            if tether_peak > 1.0:
+                r_pen -= 6.0 + min(4.0, tether_peak / 200.0)
+            if floor_drop or (cov == "elastomer_rubber" and non_rubber > 0):
+                r_pen -= 5.0
+            if min_pz < 0.80:
+                r_pen -= 6.0
+            if end_tilt > 6.5:
+                r_pen -= 0.35 * (end_tilt - 6.5)
+            if not nan_free:
+                r_pen -= 10.0
+            reward = r_prox + r_lift + r_cav + r_seat + r_pen
+        metrics = {
+            "reward": float(reward),
+            "passed": passed,
+            "xy_err_mm": round(xy_err_mm, 2),
+            "z_err_mm": round(z_err_mm, 2),
+            "upright_cos": round(up_cos, 4),
+            "max_lift_mm": round(max_lift_mm, 2),
+            "min_pinch_dist_mm": round(min_pd_mm, 2),
+            "peak_rb_n": round(peak_rb_n, 1),
+            "crouch_mm": round(crouch_mm, 2),
+            "tamp_l": tamp_l,
+            "tamp_r": tamp_r,
+            "end_tilt_deg": round(end_tilt, 2),
+            "tether_peak_n": round(tether_peak, 2),
+        }
     else:
+        stage = str(bundle.get("stage", "stage1"))
         min_pd_mm = float(aux["min_pinch_dist_m"]) * 1000.0
         min_cup_mm = float(aux["min_cup_dist_m"]) * 1000.0
         max_fz = float(aux["max_fruit_z"])
         loaded = bool(aux["fruit_loaded"])
-        passed = bool(
-            nan_free
-            and loaded
-            and int(aux["pinches"]) == 0
-            and float(aux["min_bcos"]) >= 0.90
-            and tether_peak <= 1e-6
-            and min_pz >= 0.80
-        )
-        r_prox = 3.0 * math.exp(-min_pd_mm / 45.0) - (min_pd_mm / 150.0)
-        r_lift = 3.5 * min(1.0, max(0.0, (max_fz - 0.82) / 0.14))
-        r_cup = 3.0 * math.exp(-min_cup_mm / 100.0)
-        r_loaded = 6.0 if loaded else 0.0
-        r_pen = 0.0
-        if int(aux["pinches"]) > 0:
-            r_pen -= 4.0
-        if tether_peak > 1e-6:
-            r_pen -= 6.0 + min(4.0, tether_peak / 200.0)
-        if min_pz < 0.80 or float(aux["min_bcos"]) < 0.90:
-            r_pen -= 6.0
-        if not nan_free:
-            r_pen -= 10.0
-        reward = r_prox + r_lift + r_cup + r_loaded + r_pen
-        metrics = {
-            "reward": float(reward),
-            "passed": passed,
-            "fruit_loaded": loaded,
-            "min_pinch_dist_mm": round(min_pd_mm, 2),
-            "max_fruit_z_m": round(max_fz, 4),
-            "tether_peak_n": round(tether_peak, 2),
-        }
+        min_bcos = float(aux["min_bcos"])
+        pinches = int(aux["pinches"])
+        juice_ml = float(aux["juice_ml"])
+        max_lever = float(aux["max_lever"])
+        max_crush = float(aux["max_crush"])
+        max_tilt_s2 = float(aux["max_tilt_s2"])
+
+        if stage == "stage2":
+            base_ok = bool(
+                nan_free
+                and non_rubber == 0
+                and tether_peak <= 1e-6
+                and min_pz >= 0.80
+                and end_tilt <= 16.0
+            )
+            passed = bool(
+                base_ok
+                and loaded
+                and max_lever >= 0.48
+                and max_crush >= 20.0
+                and juice_ml >= 30.0
+                and min_bcos >= 0.96
+                and pinches == 0
+            )
+            r_up = 2.5 * min(1.0, max(0.0, (min_pz - 0.80) / 0.13)) + 2.0 * max(
+                0.0, 1.0 - max_tilt_s2 / 20.0
+            )
+            r_base = 2.5 * max(0.0, (min_bcos - 0.85) / 0.15)
+            r_juice = (
+                3.5 * min(1.0, juice_ml / 85.0) + 1.0 * min(1.0, max_lever / 0.62)
+                if loaded
+                else 0.0
+            )
+            r_pass = (
+                5.0
+                if passed
+                else (2.0 if (not loaded and base_ok and min_bcos >= 0.96 and pinches == 0) else 0.0)
+            )
+            r_pen = 0.0
+            if tether_peak > 1e-6:
+                r_pen -= 8.0 + min(4.0, tether_peak / 200.0)
+            if min_bcos < 0.96:
+                r_pen -= 4.0 * min(2.0, (0.96 - min_bcos) / 0.10)
+            if pinches > 0:
+                r_pen -= 5.0
+            if non_rubber > 0:
+                r_pen -= 4.0
+            if min_pz < 0.80 or end_tilt > 16.0:
+                r_pen -= 6.0
+            if not nan_free:
+                r_pen -= 10.0
+            reward = r_up + r_base + r_juice + r_pass + r_pen
+            metrics = {
+                "reward": float(reward),
+                "passed": passed,
+                "fruit_loaded": loaded,
+                "juice_yield_ml": round(juice_ml, 2),
+                "min_bcos": round(min_bcos, 4),
+                "pinches": pinches,
+                "max_tilt_s2": round(max_tilt_s2, 2),
+                "tether_peak_n": round(tether_peak, 2),
+            }
+        else:
+            f_xyz_end = d.body(primary_bid).xpos
+            f_up_end = d.body(primary_bid).xmat.reshape(3, 3)[:, 2]
+            f_ctr_end = f_xyz_end + float(bundle["fruit_half_cyl_m"]) * f_up_end
+            cup_xyz_end = d.site_xpos[bundle["cup_sid"]]
+            end_cup_dxy_mm = (
+                math.hypot(
+                    float(f_ctr_end[0] - cup_xyz_end[0]),
+                    float(f_ctr_end[1] - cup_xyz_end[1]),
+                )
+                * 1000.0
+            )
+            in_cup_end = bool(
+                end_cup_dxy_mm < 65.0
+                and (bundle["wb_z"] + 0.030) <= float(f_ctr_end[2]) <= (bundle["wb_z"] + 0.165)
+            )
+            passed = bool(
+                nan_free
+                and non_rubber == 0
+                and loaded
+                and in_cup_end
+                and pinches == 0
+                and min_bcos >= 0.96
+                and tether_peak <= 1e-6
+                and min_pz >= 0.80
+                and end_tilt <= 14.0
+            )
+            r_prox = 3.0 * math.exp(-min_pd_mm / 45.0) - (min_pd_mm / 150.0)
+            r_lift = 3.5 * min(1.0, max(0.0, (max_fz - 0.82) / 0.14))
+            r_cup = 2.0 * math.exp(-min_cup_mm / 100.0) + 3.0 * math.exp(-end_cup_dxy_mm / 60.0)
+            r_loaded = 6.0 if (loaded and in_cup_end) else (1.0 if loaded else 0.0)
+            r_pen = 0.0
+            if pinches > 0:
+                r_pen -= 6.0
+            if tether_peak > 1e-6:
+                r_pen -= 6.0 + min(4.0, tether_peak / 200.0)
+            if min_pz < 0.80 or min_bcos < 0.96:
+                r_pen -= 6.0
+            if end_tilt > 10.0:
+                r_pen -= 0.25 * (end_tilt - 10.0)
+            if not nan_free:
+                r_pen -= 10.0
+            reward = r_prox + r_lift + r_cup + r_loaded + r_pen
+            metrics = {
+                "reward": float(reward),
+                "passed": passed,
+                "fruit_loaded": loaded,
+                "in_cup_end": in_cup_end,
+                "end_cup_dxy_mm": round(end_cup_dxy_mm, 1),
+                "min_pinch_dist_mm": round(min_pd_mm, 2),
+                "max_fruit_z_m": round(max_fz, 4),
+                "pinches": pinches,
+                "end_tilt_deg": round(end_tilt, 2),
+                "tether_peak_n": round(tether_peak, 2),
+            }
 
     return metrics, captured_ckpt
 
 
 # ---------------- Spawn-Safe Worker State (Compiled Once Per Worker) ----------------
 _WORKER_CTX: dict[str, Any] = {}
+
+
+def _capture_single_ckpt_worker(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Capture one deterministic state+GRU checkpoint in parallel before spawning ES workers."""
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["OMP_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    ckpt_step = int(payload["checkpoint_step"])
+    if ckpt_step <= 0:
+        return None
+    compiled = ra.compile_any_policy_numpy(payload["base_policy"])
+    b = _build_scene_bundle(payload["scenario"], stage=str(payload["stage"]))
+    _, ckpt = _rollout_scene(
+        b, compiled, start_step=0, capture_at_step=ckpt_step, stop_after_capture=True
+    )
+    return ckpt
 
 
 def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
@@ -1088,12 +1738,26 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
 
     base_policy = cfg_payload["base_policy"]
     layout = dict(cfg_payload["layout"])
-    compiled = ra.compile_recurrent_policy_numpy(base_policy)
-    man = compiled._br["manip"]
+    stage = str(cfg_payload.get("stage", "stage1"))
+    target_skill = cfg_payload.get("target_skill")
+    compiled = ra.compile_any_policy_numpy(base_policy)
+    is_hier = isinstance(compiled, ra.CompiledHierarchicalRecurrentPolicyNumpy)
+    target_comp = (
+        (compiled.stage2 if target_skill == "stage2" else compiled.stage1) if is_hier else compiled
+    )
+    man = target_comp._br["manip"]
     base_hw = man["head_w"].copy()
     base_hb = man["head_b"].copy()
     base_enc_w = man["enc_w"].copy()
     base_w_hh = man["w_hh"].copy() if bool(layout.get("adapt_gru_hh", False)) else None
+
+    adapt_balance = bool(layout.get("adapt_balance", False))
+    bal = target_comp._br["balance"]
+    base_bal_hw = bal["head_w"].copy() if adapt_balance else None
+    base_bal_hb = bal["head_b"].copy() if adapt_balance else None
+    base_bal_enc_w = (
+        bal["enc_w"].copy() if bool(layout.get("adapt_bal_extra_enc", False)) else None
+    )
 
     u_torque = np.asarray(cfg_payload["u_torque"], dtype=np.float32)
     v_h = (
@@ -1106,19 +1770,40 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
         if cfg_payload.get("v_enc") is not None
         else None
     )
+    u_bal_torque = (
+        np.asarray(cfg_payload["u_bal_torque"], dtype=np.float32)
+        if cfg_payload.get("u_bal_torque") is not None
+        else None
+    )
+    v_hb = (
+        np.asarray(cfg_payload["v_hb"], dtype=np.float32)
+        if cfg_payload.get("v_hb") is not None
+        else None
+    )
+    v_enc_b = (
+        np.asarray(cfg_payload["v_enc_b"], dtype=np.float32)
+        if cfg_payload.get("v_enc_b") is not None
+        else None
+    )
     ckpt_step = int(cfg_payload["checkpoint_step"])
+    freeze_s1_ckpt = bool(is_hier and stage == "stage2" and ckpt_step == int(compiled.handoff_step))
     scenarios = list(cfg_payload["scenarios"])
     canon_weight = float(cfg_payload.get("canon_weight", 1.5))
+    precomputed_ckpts = cfg_payload.get("precomputed_ckpts")
 
     bundles: list[dict[str, Any]] = []
     ckpts: list[dict[str, Any] | None] = []
     weights: list[float] = []
-    for sc in scenarios:
-        b = _build_scene_bundle(sc)
+    for sc_idx, sc in enumerate(scenarios):
+        b = _build_scene_bundle(sc, stage=stage)
         is_can = str(sc.get("name", "")).startswith("canon_")
         weights.append(canon_weight if is_can else 1.0)
-        if not bool(sc.get("full_horizon", False)) and ckpt_step > 0:
-            _, c = _rollout_scene(b, compiled, start_step=0, capture_at_step=ckpt_step)
+        if precomputed_ckpts is not None:
+            ckpts.append(precomputed_ckpts[sc_idx])
+        elif ckpt_step > 0 and (freeze_s1_ckpt or not bool(sc.get("full_horizon", False))):
+            _, c = _rollout_scene(
+                b, compiled, start_step=0, capture_at_step=ckpt_step, stop_after_capture=True
+            )
             ckpts.append(c)
         else:
             ckpts.append(None)
@@ -1128,13 +1813,20 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
     _WORKER_CTX.update(
         {
             "compiled": compiled,
+            "target_skill": target_skill,
             "base_hw": base_hw,
             "base_hb": base_hb,
             "base_enc_w": base_enc_w,
             "base_w_hh": base_w_hh,
+            "base_bal_hw": base_bal_hw,
+            "base_bal_hb": base_bal_hb,
+            "base_bal_enc_w": base_bal_enc_w,
             "u_torque": u_torque,
             "v_h": v_h,
             "v_enc": v_enc,
+            "u_bal_torque": u_bal_torque,
+            "v_hb": v_hb,
+            "v_enc_b": v_enc_b,
             "layout": layout,
             "ckpt_step": ckpt_step,
             "bundles": bundles,
@@ -1170,6 +1862,13 @@ def _eval_es_pair_worker(job: dict[str, Any]) -> dict[str, Any]:
             v_h=ctx["v_h"],
             v_enc=ctx["v_enc"],
             base_w_hh=ctx["base_w_hh"],
+            u_bal_torque=ctx["u_bal_torque"],
+            base_bal_hw=ctx["base_bal_hw"],
+            base_bal_hb=ctx["base_bal_hb"],
+            base_bal_enc_w=ctx["base_bal_enc_w"],
+            v_hb=ctx["v_hb"],
+            v_enc_b=ctx["v_enc_b"],
+            target_skill=ctx["target_skill"],
         )
         tot_r = 0.0
         tot_w = 0.0
@@ -1199,23 +1898,34 @@ def _eval_es_pair_worker(job: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _eval_stage1_worker(payload: dict[str, Any]) -> bool:
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["OMP_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    compiled = ra.compile_any_policy_numpy(payload["policy"])
+    b = _build_scene_bundle(payload["spec"], stage="stage1")
+    met, _ = _rollout_scene(b, compiled, start_step=0)
+    return bool(met["passed"])
+
+
 def _evaluate_full_horizon(
     policy: dict[str, Any],
     *,
     task: str,
+    stage: str = "stage1",
     select_seed: int,
     select_trials: int,
     workers: int,
 ) -> dict[str, Any]:
     """Run full un-checkpointed k=0->T_end canonical + disjoint selection evaluation."""
-    if task == "pancake_cooking":
+    if task == "pancake_cooking" or (task == "fruit_juicing" and str(stage) == "stage2"):
         from rl.distill_domestic_policy import evaluate_domestic_policy_float64
 
-        canon = evaluate_domestic_policy_float64(policy, task="pancake_cooking")
+        canon = evaluate_domestic_policy_float64(policy, task=task)
         sel = (
             he.evaluate_heldout(
                 policy,
-                "pancake_cooking",
+                task,
                 seed=int(select_seed),
                 num_trials=int(select_trials),
                 workers=min(int(workers), int(select_trials)),
@@ -1232,14 +1942,14 @@ def _evaluate_full_horizon(
             "sel_pass_rate": float(sel["pass_rate"]),
         }
 
-    if task == "modular_plastic_assembly":
+    if task == "modular_plastic_assembly" or (task == "sapling_planting" and str(stage) == "stage2"):
         from rl.distill_assembly_policy import evaluate_assembly_policy
 
-        canon = evaluate_assembly_policy(policy, task="modular_plastic_assembly")
+        canon = evaluate_assembly_policy(policy, task=task)
         sel = (
             he.evaluate_heldout(
                 policy,
-                "modular_plastic_assembly",
+                task,
                 seed=int(select_seed),
                 num_trials=int(select_trials),
                 workers=min(int(workers), int(select_trials)),
@@ -1256,30 +1966,31 @@ def _evaluate_full_horizon(
             "sel_pass_rate": float(sel["pass_rate"]),
         }
 
-    # fruit_juicing Stage-1 full-horizon check (0..1070 cup loading on canonical 3 + select)
-    compiled = ra.compile_recurrent_policy_numpy(policy)
+    # Stage-1 full-horizon check (0..handoff_step on canonical 3 + disjoint select trials).
     c_sc = _build_training_scenarios(
-        "fruit_juicing", train_seed=select_seed, num_rand=0, include_canonical=True
+        task, train_seed=select_seed, num_rand=0, include_canonical=True
     )
-    c_pass = 0
-    for sc in c_sc:
-        b = _build_scene_bundle(sc)
-        met, _ = _rollout_scene(b, compiled, start_step=0)
-        if bool(met["passed"]):
-            c_pass += 1
-    s_pass = 0
-    if int(select_trials) > 0:
-        s_sc = _build_training_scenarios(
-            "fruit_juicing",
+    s_sc = (
+        _build_training_scenarios(
+            task,
             train_seed=select_seed,
             num_rand=int(select_trials),
             include_canonical=False,
         )
-        for sc in s_sc:
-            b = _build_scene_bundle(sc)
-            met, _ = _rollout_scene(b, compiled, start_step=0)
-            if bool(met["passed"]):
-                s_pass += 1
+        if int(select_trials) > 0
+        else []
+    )
+    all_jobs = [{"policy": policy, "spec": sc} for sc in (c_sc + s_sc)]
+    if int(workers) > 1 and len(all_jobs) > 1:
+        ctx = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(
+            max_workers=min(int(workers), len(all_jobs)), mp_context=ctx
+        ) as ex_ev:
+            flags = list(ex_ev.map(_eval_stage1_worker, all_jobs))
+    else:
+        flags = [_eval_stage1_worker(j) for j in all_jobs]
+    c_pass = sum(1 for f in flags[: len(c_sc)] if f)
+    s_pass = sum(1 for f in flags[len(c_sc) :] if f)
     return {
         "canon_passed": int(c_pass),
         "canon_total": len(c_sc),
@@ -1297,6 +2008,7 @@ def finetune_recurrent_es(
     out_path: Path,
     parity_out_path: Path | None = None,
     quality_label: str | None = None,
+    stage: str = "stage1",
     generations: int = 40,
     num_pairs: int = 24,
     elite_pairs: int = 12,
@@ -1309,6 +2021,14 @@ def finetune_recurrent_es(
     sigma_hh: float = 0.010,
     adapt_extra_enc: bool = True,
     adapt_gru_hh: bool = False,
+    adapt_balance: bool = False,
+    bal_rank: int = 24,
+    bal_hidden_rank: int = 12,
+    bal_enc_rank: int = 12,
+    adapt_bal_extra_enc: bool = False,
+    sigma_bal_head: float = 0.008,
+    sigma_bal_bias: float = 0.006,
+    sigma_bal_enc: float = 0.010,
     project_bias: bool = True,
     lr: float = 0.35,
     lr_decay: float = 0.985,
@@ -1326,43 +2046,82 @@ def finetune_recurrent_es(
     workers: int = 8,
     seed: int = 30,
 ) -> dict[str, Any]:
-    """Run frozen-balance bilateral-SVD torque-space antithetic ARS/NES fine-tuning."""
+    """Run bilateral-SVD torque-space antithetic ARS/NES fine-tuning (single or hierarchical)."""
     if task not in SUPPORTED_ES_TASKS:
         raise ValueError(f"Unsupported task {task!r}; expected {SUPPORTED_ES_TASKS}")
+    if stage not in ("stage1", "stage2"):
+        raise ValueError(f"Unsupported stage {stage!r}; expected 'stage1' or 'stage2'")
     if bool(adapt_gru_hh) and int(hidden_rank) <= 0:
         raise ValueError("--adapt-gru-hh requires --hidden-rank > 0")
 
     t0 = time.monotonic()
     base_policy = json.loads(base_policy_path.read_text(encoding="ascii"))
-    ra.validate_recurrent_policy_dict(base_policy)
+    is_hier = ra.is_hierarchical_recurrent_policy(base_policy)
+    if is_hier:
+        ra.validate_hierarchical_recurrent_policy_dict(base_policy)
+        if task not in ("fruit_juicing", "sapling_planting"):
+            raise ValueError(f"Hierarchical ES is only supported for fruit_juicing / sapling_planting, got {task!r}")
+        target_skill: str | None = str(stage)
+        skill_pol = base_policy["skills"][target_skill]
+    else:
+        ra.validate_recurrent_policy_dict(base_policy)
+        if str(stage) == "stage2":
+            raise ValueError("--stage stage2 requires a hierarchical recurrent policy JSON")
+        target_skill = None
+        skill_pol = base_policy
 
-    ckpt_step = 0 if checkpoint_step is None else int(checkpoint_step)
+    if checkpoint_step is None:
+        ckpt_step = int(base_policy["handoff_step"]) if (is_hier and stage == "stage2") else 0
+    else:
+        ckpt_step = int(checkpoint_step)
     tr_seed = int(DEFAULT_TRAIN_SEEDS[task]) if train_seed is None else int(train_seed)
     sel_seed = int(DEFAULT_SELECT_SEEDS[task]) if select_seed is None else int(select_seed)
 
-    # Extract orthonormal (126, rank) torque-synergy basis from MuJoCo moment-arm Jacobian.
+    # Extract orthonormal torque-synergy bases from MuJoCo moment-arm Jacobian.
     sc_list = _build_training_scenarios(
         task, train_seed=tr_seed, num_rand=int(num_train_rand), include_canonical=True
     )
-    b0 = _build_scene_bundle(sc_list[0])
-    man_idx = [int(i) for i in base_policy["branches"]["manip"]["actuator_indices"]]
+    b0 = _build_scene_bundle(sc_list[0], stage=stage)
+    man_idx = [int(i) for i in skill_pol["branches"]["manip"]["actuator_indices"]]
     basis_info = pmu.build_manip_torque_synergy_basis(
         b0["model"], rank=int(rank), man_indices=man_idx
     )
     u_torque = basis_info["u_torque"]  # (126, r)
 
+    u_bal_torque: np.ndarray | None = None
+    bal_basis_info: dict[str, Any] | None = None
+    bal_idx = [int(i) for i in skill_pol["branches"]["balance"]["actuator_indices"]]
+    if bool(adapt_balance):
+        bal_basis_info = pmu.build_balance_torque_synergy_basis(
+            b0["model"], rank=int(bal_rank), bal_indices=bal_idx
+        )
+        u_bal_torque = bal_basis_info["u_torque"]  # (290, r_b)
+
     v_h: np.ndarray | None = None
     v_enc: np.ndarray | None = None
+    v_hb: np.ndarray | None = None
+    v_enc_b: np.ndarray | None = None
     man_var_h = 1.0
     man_var_e = 1.0
     eff_hr = 0
     eff_er = 0
-    if int(hidden_rank) > 0 or int(enc_rank) > 0:
+    eff_bhr = 0
+    eff_ber = 0
+    need_manifold = (
+        int(hidden_rank) > 0
+        or int(enc_rank) > 0
+        or (bool(adapt_balance) and (int(bal_hidden_rank) > 0 or int(bal_enc_rank) > 0))
+    )
+    if need_manifold:
         mb = build_gru_manifold_bases(
             base_policy,
             b0,
             hidden_rank=max(1, int(hidden_rank)) if int(hidden_rank) > 0 else 12,
             enc_rank=max(1, int(enc_rank)) if int(enc_rank) > 0 else 12,
+            include_balance=bool(adapt_balance),
+            bal_hidden_rank=max(1, int(bal_hidden_rank)) if int(bal_hidden_rank) > 0 else 12,
+            bal_enc_rank=max(1, int(bal_enc_rank)) if int(bal_enc_rank) > 0 else 12,
+            target_skill=target_skill,
         )
         if int(hidden_rank) > 0:
             v_h = mb["v_h"]
@@ -1372,19 +2131,37 @@ def finetune_recurrent_es(
             v_enc = mb["v_enc"]
             eff_er = int(mb["enc_rank"])
             man_var_e = float(mb["enc_var_ratio"])
+        if bool(adapt_balance):
+            if int(bal_hidden_rank) > 0 and "v_hb" in mb:
+                v_hb = mb["v_hb"]
+                eff_bhr = int(mb["bal_hidden_rank"])
+            if int(bal_enc_rank) > 0 and "v_enc_b" in mb:
+                v_enc_b = mb["v_enc_b"]
+                eff_ber = int(mb["bal_enc_rank"])
 
-    man_br = base_policy["branches"]["manip"]
+    man_br = skill_pol["branches"]["manip"]
+    bal_br = skill_pol["branches"]["balance"]
     layout = compute_es_param_layout(
         rank=int(basis_info["rank"]),
         hidden_dim=int(man_br["hidden_dim"]),
         enc_dim=int(man_br["enc_dim"]),
         out_dim=len(man_idx),
-        extra_obs_dim=max(0, int(base_policy["obs_dim"]) - 1515),
-        adapt_extra_enc=bool(adapt_extra_enc and int(base_policy["obs_dim"]) > 1515),
+        extra_obs_dim=max(0, int(skill_pol["obs_dim"]) - 1515),
+        adapt_extra_enc=bool(adapt_extra_enc and int(skill_pol["obs_dim"]) > 1515),
         adapt_gru_hh=bool(adapt_gru_hh),
         project_bias=bool(project_bias),
         hidden_rank=eff_hr,
         enc_rank=eff_er,
+        adapt_balance=bool(adapt_balance),
+        bal_rank=int(bal_basis_info["rank"]) if bal_basis_info is not None else 0,
+        bal_hidden_dim=int(bal_br["hidden_dim"]),
+        bal_enc_dim=int(bal_br["enc_dim"]),
+        bal_out_dim=len(bal_idx),
+        bal_hidden_rank=eff_bhr,
+        bal_enc_rank=eff_ber,
+        adapt_bal_extra_enc=bool(
+            adapt_balance and adapt_bal_extra_enc and int(skill_pol["obs_dim"]) > 1515
+        ),
     )
 
     sigma_vec = np.empty((layout["total_dim"],), dtype=np.float32)
@@ -1397,7 +2174,16 @@ def finetune_recurrent_es(
     if n_enc > 0:
         sigma_vec[n_z + n_b : n_z + n_b + n_enc] = np.float32(sigma_enc)
     if n_hh > 0:
-        sigma_vec[n_z + n_b + n_enc :] = np.float32(sigma_hh)
+        sigma_vec[n_z + n_b + n_enc : n_z + n_b + n_enc + n_hh] = np.float32(sigma_hh)
+    if bool(layout["adapt_balance"]):
+        boff = int(layout["bal_offset"])
+        nbz = int(layout["n_bal_z"])
+        nbb = int(layout["n_bal_b"])
+        nbe = int(layout["n_bal_enc"])
+        sigma_vec[boff : boff + nbz] = np.float32(sigma_bal_head)
+        sigma_vec[boff + nbz : boff + nbz + nbb] = np.float32(sigma_bal_bias)
+        if nbe > 0:
+            sigma_vec[boff + nbz + nbb : boff + nbz + nbb + nbe] = np.float32(sigma_bal_enc)
 
     theta = np.zeros((layout["total_dim"],), dtype=np.float32)
     mom = np.zeros_like(theta)
@@ -1406,6 +2192,7 @@ def finetune_recurrent_es(
     best_eval = _evaluate_full_horizon(
         base_policy,
         task=task,
+        stage=stage,
         select_seed=sel_seed,
         select_trials=int(select_trials),
         workers=int(workers),
@@ -1424,30 +2211,73 @@ def finetune_recurrent_es(
         if int(train_batch_rand) > 0
         else len(rand_indices)
     )
+    bal_tag = (
+        f" bal_r={bal_basis_info['rank']}(hr={eff_bhr},er={eff_ber})"
+        if bal_basis_info is not None
+        else ""
+    )
     print(
-        f"[es:{task}] base rank={basis_info['rank']}(v={basis_info['explained_variance_ratio']:.3f}) "
-        f"hr={eff_hr}(v={man_var_h:.3f}) er={eff_er}(v={man_var_e:.3f}) dim={layout['total_dim']} "
+        f"[es:{task}:{stage}] base rank={basis_info['rank']}(v={basis_info['explained_variance_ratio']:.3f}) "
+        f"hr={eff_hr}(v={man_var_h:.3f}) er={eff_er}(v={man_var_e:.3f}){bal_tag} dim={layout['total_dim']} "
         f"pool={len(sc_list)}(batch={len(canon_indices)}+{eff_batch_rand}) ckpt={ckpt_step} | "
         f"gen 0/{generations} canon={best_eval['canon_passed']}/{best_eval['canon_total']} "
         f"sel={best_eval['sel_passed']}/{best_eval['sel_total']}",
         flush=True,
     )
 
+    ctx = multiprocessing.get_context("spawn")
+    use_pool = int(workers) > 1 and int(num_pairs) > 1
+    precomputed_ckpts: list[dict[str, Any] | None] | None = None
+    if ckpt_step > 0 and use_pool:
+        freeze_s1_ckpt = bool(
+            is_hier and stage == "stage2" and ckpt_step == int(base_policy.get("handoff_step", -1))
+        )
+        capture_indices = [
+            idx
+            for idx, sc in enumerate(sc_list)
+            if freeze_s1_ckpt or not bool(sc.get("full_horizon", False))
+        ]
+        if capture_indices:
+            cap_payloads = [
+                {
+                    "base_policy": base_policy,
+                    "scenario": sc_list[idx],
+                    "stage": stage,
+                    "checkpoint_step": ckpt_step,
+                }
+                for idx in capture_indices
+            ]
+            precomputed_ckpts = [None] * len(sc_list)
+            with ProcessPoolExecutor(
+                max_workers=min(int(workers), len(cap_payloads)),
+                mp_context=ctx,
+            ) as cap_ex:
+                for idx, cap_res in zip(
+                    capture_indices,
+                    cap_ex.map(_capture_single_ckpt_worker, cap_payloads),
+                    strict=True,
+                ):
+                    precomputed_ckpts[idx] = cap_res
+
     worker_cfg = {
         "base_policy": base_policy,
+        "stage": stage,
+        "target_skill": target_skill,
         "u_torque": u_torque,
         "v_h": v_h,
         "v_enc": v_enc,
+        "u_bal_torque": u_bal_torque,
+        "v_hb": v_hb,
+        "v_enc_b": v_enc_b,
         "layout": layout,
         "checkpoint_step": ckpt_step,
         "scenarios": sc_list,
         "canon_weight": float(canon_weight),
         "sigma_vec": sigma_vec,
+        "precomputed_ckpts": precomputed_ckpts,
     }
 
     gen_logs: list[dict[str, Any]] = []
-    ctx = multiprocessing.get_context("spawn")
-    use_pool = int(workers) > 1 and int(num_pairs) > 1
     ex: ProcessPoolExecutor | None = None
     if use_pool:
         ex = ProcessPoolExecutor(
@@ -1563,15 +2393,28 @@ def finetune_recurrent_es(
                         layout,
                         v_h=v_h,
                         v_enc=v_enc,
+                        u_bal_torque=u_bal_torque,
+                        v_hb=v_hb,
+                        v_enc_b=v_enc_b,
+                        target_skill=target_skill,
                         policy_quality=quality_label,
                         es_metadata={
-                            "algorithm": "frozen_balance_bilateral_svd_ars_es",
+                            "algorithm": (
+                                "full_body_stage2_bilateral_svd_ars_es"
+                                if bool(adapt_balance)
+                                else "frozen_balance_bilateral_svd_ars_es"
+                            ),
+                            "stage": stage,
                             "generation": g_idx + 1,
                             "candidate_kind": cand_tag,
                             "rank": int(basis_info["rank"]),
                             "hidden_rank": eff_hr,
                             "enc_rank": eff_er,
                             "adapt_gru_hh": bool(adapt_gru_hh),
+                            "adapt_balance": bool(adapt_balance),
+                            "bal_rank": int(layout["bal_rank"]),
+                            "bal_hidden_rank": eff_bhr,
+                            "bal_enc_rank": eff_ber,
                             "sigma_hh": float(sigma_hh),
                             "n_hh": int(n_hh),
                             "best_theta_l2": round(float(np.linalg.norm(cand_th)), 4),
@@ -1585,6 +2428,7 @@ def finetune_recurrent_es(
                     ev = _evaluate_full_horizon(
                         cand_pol,
                         task=task,
+                        stage=stage,
                         select_seed=sel_seed,
                         select_trials=int(select_trials),
                         workers=int(workers),
@@ -1651,14 +2495,27 @@ def finetune_recurrent_es(
         layout,
         v_h=v_h,
         v_enc=v_enc,
+        u_bal_torque=u_bal_torque,
+        v_hb=v_hb,
+        v_enc_b=v_enc_b,
+        target_skill=target_skill,
         policy_quality=quality_label,
         es_metadata={
-            "algorithm": "frozen_balance_bilateral_svd_ars_es",
+            "algorithm": (
+                "full_body_stage2_bilateral_svd_ars_es"
+                if bool(adapt_balance)
+                else "frozen_balance_bilateral_svd_ars_es"
+            ),
+            "stage": stage,
             "generations_completed": len(gen_logs),
             "rank": int(basis_info["rank"]),
             "hidden_rank": eff_hr,
             "enc_rank": eff_er,
             "adapt_gru_hh": bool(adapt_gru_hh),
+            "adapt_balance": bool(adapt_balance),
+            "bal_rank": int(layout["bal_rank"]),
+            "bal_hidden_rank": eff_bhr,
+            "bal_enc_rank": eff_ber,
             "sigma_hh": float(sigma_hh),
             "n_hh": int(n_hh),
             "best_theta_l2": round(float(np.linalg.norm(best_theta)), 4),
@@ -1701,6 +2558,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--parity-out", type=Path, default=None)
     parser.add_argument("--quality-label", type=str, default=None)
+    parser.add_argument(
+        "--stage",
+        choices=("stage1", "stage2"),
+        default="stage1",
+        help="Target skill stage for hierarchical tasks ('stage2' freezes Stage-1 and caches handoff_step)",
+    )
     parser.add_argument("--generations", type=int, default=20)
     parser.add_argument("--num-pairs", type=int, default=12)
     parser.add_argument("--elite-pairs", type=int, default=6)
@@ -1722,11 +2585,62 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Adapt low-rank bilateral manip gru_w_hh recurrent matrix (requires --hidden-rank > 0)",
     )
+    parser.add_argument(
+        "--adapt-balance",
+        action="store_true",
+        help="Jointly adapt balance-branch head/bias along 290-muscle Leg+Trunk torque-synergy SVD basis",
+    )
+    parser.add_argument(
+        "--bal-rank",
+        type=int,
+        default=24,
+        help="Rank of 290-muscle balance torque-synergy SVD basis when --adapt-balance is set",
+    )
+    parser.add_argument(
+        "--bal-hidden-rank",
+        type=int,
+        default=12,
+        help="Hidden-manifold SVD rank for balance branch when --adapt-balance is set",
+    )
+    parser.add_argument(
+        "--bal-enc-rank",
+        type=int,
+        default=12,
+        help="Encoder-manifold SVD rank for balance branch when --adapt-bal-extra-enc is set",
+    )
+    parser.add_argument(
+        "--adapt-bal-extra-enc",
+        action="store_true",
+        help="Also adapt balance branch enc_w[:, 1515:] task-extra columns when --adapt-balance is set",
+    )
+    parser.add_argument(
+        "--sigma-bal-head",
+        type=float,
+        default=0.008,
+        help="ES exploration std for balance torque-synergy head_w deltas",
+    )
+    parser.add_argument(
+        "--sigma-bal-bias",
+        type=float,
+        default=0.006,
+        help="ES exploration std for balance torque-synergy head_b deltas",
+    )
+    parser.add_argument(
+        "--sigma-bal-enc",
+        type=float,
+        default=0.010,
+        help="ES exploration std for balance enc_w[:, 1515:] deltas",
+    )
     parser.add_argument("--no-project-bias", action="store_true")
     parser.add_argument("--lr", type=float, default=0.35)
     parser.add_argument("--lr-decay", type=float, default=0.985)
     parser.add_argument("--anchor-coef", type=float, default=0.005)
-    parser.add_argument("--checkpoint-step", type=int, default=0)
+    parser.add_argument(
+        "--checkpoint-step",
+        type=int,
+        default=None,
+        help="State-checkpoint step (defaults to handoff_step for hierarchical --stage stage2, else 0)",
+    )
     parser.add_argument("--train-seed", type=int, default=None)
     parser.add_argument("--num-train-rand", type=int, default=21)
     parser.add_argument("--train-batch-rand", type=int, default=6)
@@ -1757,6 +2671,7 @@ def main(argv: list[str] | None = None) -> int:
         out_path=args.out,
         parity_out_path=args.parity_out,
         quality_label=args.quality_label,
+        stage=args.stage,
         generations=args.generations,
         num_pairs=args.num_pairs,
         elite_pairs=args.elite_pairs,
@@ -1769,6 +2684,14 @@ def main(argv: list[str] | None = None) -> int:
         sigma_hh=args.sigma_hh,
         adapt_extra_enc=not args.no_adapt_extra_enc,
         adapt_gru_hh=bool(args.adapt_gru_hh),
+        adapt_balance=bool(args.adapt_balance),
+        bal_rank=args.bal_rank,
+        bal_hidden_rank=args.bal_hidden_rank,
+        bal_enc_rank=args.bal_enc_rank,
+        adapt_bal_extra_enc=bool(args.adapt_bal_extra_enc),
+        sigma_bal_head=args.sigma_bal_head,
+        sigma_bal_bias=args.sigma_bal_bias,
+        sigma_bal_enc=args.sigma_bal_enc,
         project_bias=not args.no_project_bias,
         lr=args.lr,
         lr_decay=args.lr_decay,

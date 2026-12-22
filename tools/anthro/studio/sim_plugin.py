@@ -657,6 +657,11 @@ _NEURAL_TASK_POLICY_SPECS: dict[str, tuple[str, str, str]] = {
         "tennis_rally",
         "_sp_controller",
     ),
+    "physics_unwelded_fruit_juicing_neural": (
+        "fruit_juicing",
+        "fruit_juicing",
+        "_dom_controller",
+    ),
     "physics_unwelded_pancake_cooking_neural": (
         "pancake_cooking",
         "pancake_cooking",
@@ -2942,7 +2947,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
     ) -> tuple[Any, Any, Any]:
         qp_mod, qp_gen = _get_fresh_qp()
         safety_mod, _ = _get_fresh_safety_rig()
-        if self.play_mode == "physics_unwelded_fruit_juicing_qp":
+        if self.play_mode in (
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_fruit_juicing_neural",
+        ):
             dom_mod, dom_gen = _get_fresh_fruit_juicing()
         elif self.play_mode in (
             "physics_unwelded_pancake_cooking_qp",
@@ -2986,6 +2994,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if self.play_mode == "physics_unwelded_fruit_juicing_qp":
                 self._dom_controller = dom_mod.UnweldedFruitJuicingController(
                     model, self._qp_topology, data_ref=d_ref
+                )
+            elif self.play_mode == "physics_unwelded_fruit_juicing_neural":
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES["fruit_juicing"]
+                pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
+                if pol_path is None:
+                    raise FileNotFoundError(
+                        f"Promoted neural fruit juicing policy not found: {pol_rel}"
+                    )
+                self._dom_controller = ntc.NeuralTaskController(
+                    model,
+                    d_ref,
+                    task="fruit_juicing",
+                    policy_path=pol_path,
                 )
             elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
                 self._dom_controller = dom_mod.UnweldedPancakeCookingController(
@@ -3100,7 +3123,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self._dom_non_rubber_contacts = int(
             rig_snap.get("non_rubber_floor_contacts", 0) or 0
         )
-        if self.play_mode == "physics_unwelded_fruit_juicing_qp":
+        if self.play_mode in (
+            "physics_unwelded_fruit_juicing_qp",
+            "physics_unwelded_fruit_juicing_neural",
+        ):
             lj = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, dom_mod.JUICER_LEVER_JOINT)
             lev_rad = float(data.qpos[int(model.jnt_qposadr[lj])]) if lj >= 0 else 0.0
             fbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, dom_mod.FRUIT_BODY_NAME)
@@ -3108,7 +3134,15 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._dom_primary_metric = lev_rad
             self._dom_secondary_metric = fz
             self._dom_hazard_count = 0
-            self._dom_status = f"stage_{int(info.get('stage', 1))}"
+            if "active_skill" in info:
+                self._dom_status = str(info["active_skill"])
+            else:
+                st_raw = info.get("stage", 1)
+                self._dom_status = (
+                    f"stage_{int(st_raw)}"
+                    if isinstance(st_raw, (int, float))
+                    else str(st_raw)
+                )
         elif self.play_mode in (
             "physics_unwelded_pancake_cooking_qp",
             "physics_unwelded_pancake_cooking_neural",
@@ -3608,7 +3642,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     grid_t, _, st_b, st_a = matching[-1]
                     use_state = st_b if sim_t <= grid_t + 1e-9 else st_a
                     self._dom_controller.restore_state(use_state)
-            if self.play_mode == "physics_unwelded_fruit_juicing_qp":
+            if self.play_mode in (
+                "physics_unwelded_fruit_juicing_qp",
+                "physics_unwelded_fruit_juicing_neural",
+            ):
                 dom_mod, _ = _get_fresh_fruit_juicing()
             elif self.play_mode in (
                 "physics_unwelded_pancake_cooking_qp",
@@ -3730,6 +3767,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.play_mode
             in (
                 "physics_unwelded_tennis_rally_neural",
+                "physics_unwelded_fruit_juicing_neural",
                 "physics_unwelded_pancake_cooking_neural",
                 "physics_unwelded_laundry_handling_neural",
                 "physics_unwelded_modular_assembly_neural",
@@ -4161,15 +4199,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ),
             assembly_status=(self._asm_status if is_asm else ""),
             controller_kind=(
-                "neural_gru"
-                if self._is_neural_task_mode(self.play_mode)
+                "neural_hierarchical_gru"
+                if self.play_mode == "physics_unwelded_fruit_juicing_neural"
                 else (
-                    "kinematic"
-                    if self._is_kinematic_mode(self.play_mode)
+                    "neural_gru"
+                    if self._is_neural_task_mode(self.play_mode)
                     else (
-                        "neural_mlp"
-                        if self._is_policy_mode(self.play_mode)
-                        else ("tonic" if self.play_mode == "physics_tonic" else "qp")
+                        "kinematic"
+                        if self._is_kinematic_mode(self.play_mode)
+                        else (
+                            "neural_mlp"
+                            if self._is_policy_mode(self.play_mode)
+                            else ("tonic" if self.play_mode == "physics_tonic" else "qp")
+                        )
                     )
                 )
             ),
@@ -4704,6 +4746,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_tennis_rally_neural"
         elif self.play_mode == "physics_unwelded_fruit_juicing_qp":
             target_preset = "unwelded_fruit_juicing"
+        elif self.play_mode == "physics_unwelded_fruit_juicing_neural":
+            target_preset = "unwelded_fruit_juicing_neural"
         elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
             target_preset = "unwelded_pancake_cooking"
         elif self.play_mode == "physics_unwelded_pancake_cooking_neural":
@@ -4969,6 +5013,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             elif (
                 self.play_mode
                 in (
+                    "physics_unwelded_fruit_juicing_neural",
                     "physics_unwelded_pancake_cooking_neural",
                     "physics_unwelded_laundry_handling_neural",
                 )

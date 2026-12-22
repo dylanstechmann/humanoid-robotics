@@ -390,12 +390,14 @@ class UnweldedSaplingPlantingController:
         gravity_g: float = 1.0,
         stage1_phase_steps: dict[str, int] | None = None,
         use_initial_pose_feedback: bool = False,
+        stage2_high_clearance: bool = False,
     ) -> None:
         self.model = model
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
         self.covering = str(covering)
         self.gravity_g = float(gravity_g)
         self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
+        self.stage2_high_clearance = bool(stage2_high_clearance)
 
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
@@ -581,8 +583,14 @@ class UnweldedSaplingPlantingController:
         # Keep left hand HIGH & wide left above s1_place's release height (z = 1.185 m)
         # and swing right hand WIDE outside to the right (x = px - 0.195 m) so neither
         # forearm ever clips the seated sapling stem during transition to crouch-tamp.
-        l_clear_up = np.array([px + 0.145, py + 0.070, 1.185], dtype=np.float64)
-        r_clear_up = np.array([px - 0.195, py + 0.130, 1.135], dtype=np.float64)
+        # Opt-in stage2_high_clearance raises left-hand extraction (+60 mm Z, +35 mm X, +45 mm Y)
+        # so dangling distph4_l clears dead-center seated rootballs cleanly during RL distillation.
+        if self.stage2_high_clearance:
+            l_clear_up = np.array([px + 0.180, py + 0.115, 1.245], dtype=np.float64)
+            r_clear_up = np.array([px - 0.195, py + 0.130, 1.155], dtype=np.float64)
+        else:
+            l_clear_up = np.array([px + 0.145, py + 0.070, 1.185], dtype=np.float64)
+            r_clear_up = np.array([px - 0.195, py + 0.130, 1.135], dtype=np.float64)
 
         # Target open fingertips/palms gently onto both compliant front soil-collar pads.
         r_hover = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + 0.075], dtype=np.float64)
@@ -779,7 +787,11 @@ class UnweldedSaplingPlantingController:
 
         s = frac * frac * (3.0 - 2.0 * frac)
         base_drop = sbq.UnweldedStandBalanceController.COM_Z_DROP_M
-        crouch_max = 0.0385 if self._use_grav_scale else self.CROUCH_DROP_M
+        crouch_max = (
+            0.0385
+            if self._use_grav_scale
+            else (0.0440 if self.stage2_high_clearance else self.CROUCH_DROP_M)
+        )
         if phase_name == "s2_lift_clear":
             q_a, q_b = self._q_s2_entry, self._s2_q["s2_lift_clear"]
             crouch_drop = base_drop

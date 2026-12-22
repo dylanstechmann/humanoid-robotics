@@ -349,3 +349,38 @@ def build_manip_torque_synergy_basis(
         "man_dof_count": int(man_op.shape[1]),
         "explained_variance_ratio": float(kept_energy / tot_energy),
     }
+
+
+def build_balance_torque_synergy_basis(
+    model: Any,
+    data_ref: Any | None = None,
+    *,
+    rank: int = 24,
+    bal_indices: list[int] | tuple[int, ...] | None = None,
+) -> dict[str, Any]:
+    """Compute an orthonormal ``(290, rank)`` leg/trunk torque-synergy basis via SVD.
+
+    Extracts the normalized balance-branch moment-arm torque operator
+    ``bal_op (290, n_bal_dofs)`` via :func:`build_muscle_torque_operator` and
+    returns its top-``rank`` left singular vectors ``u_torque`` so hierarchical
+    Stage-2 closed-loop ES perturbs ``branches["balance"]["head_w"]`` strictly
+    along physically coherent hip/knee/ankle/lumbar stabilization torque
+    synergies instead of canceling agonist/antagonist co-contraction noise.
+    """
+    import numpy as np
+
+    ops = build_muscle_torque_operator(model, data_ref=data_ref, bal_indices=bal_indices)
+    bal_op = np.asarray(ops["bal_op"], dtype=np.float64)
+    u_mat, s_vals, _ = np.linalg.svd(bal_op, full_matrices=False)
+    max_r = int(min(u_mat.shape[1], s_vals.shape[0]))
+    r = max(1, min(int(rank), max_r))
+    tot_energy = float(np.sum(s_vals * s_vals)) + 1e-12
+    kept_energy = float(np.sum(s_vals[:r] * s_vals[:r]))
+    return {
+        "u_torque": u_mat[:, :r].astype(np.float32, copy=True),
+        "singular_values": s_vals[:r].astype(np.float32, copy=True),
+        "rank": int(r),
+        "bal_muscle_count": int(bal_op.shape[0]),
+        "bal_dof_count": int(bal_op.shape[1]),
+        "explained_variance_ratio": float(kept_energy / tot_energy),
+    }

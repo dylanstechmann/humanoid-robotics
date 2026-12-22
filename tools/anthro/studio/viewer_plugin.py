@@ -286,13 +286,20 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
     def build_header_gui(self) -> None:
         quality = str(getattr(self.state, "policy_quality", "smoke_untrained"))
         ctrl_kind = str(getattr(self.state, "controller_kind", "qp"))
-        if ctrl_kind == "neural_gru":
+        if ctrl_kind == "neural_hierarchical_gru":
+            imgui.TextUnformatted(
+                "Status: SIMULATION ONLY / NEURAL HIER GRU (zero-QP)"
+            )
+        elif ctrl_kind == "neural_gru":
             imgui.TextUnformatted("Status: SIMULATION ONLY / NEURAL GRU (zero-QP)")
         elif quality == "smoke_untrained":
             imgui.TextUnformatted("Status: SIMULATION ONLY / smoke_untrained")
         else:
             imgui.TextUnformatted(f"Status: SIMULATION ONLY / {quality}")
-        if ctrl_kind == "neural_gru" or quality != "smoke_untrained":
+        if (
+            ctrl_kind in ("neural_gru", "neural_hierarchical_gru")
+            or quality != "smoke_untrained"
+        ):
             imgui.SetItemTooltip(
                 "Digital concept verification only.\n"
                 f"Active simulation-only policy: {quality}.\n"
@@ -426,6 +433,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_fruit_juicing",
                 "Unwelded Fruit Juicing###PresetUnweldedFruitJuicingBtn",
                 "One-click floating-base whole-citrus\npick-to-press & bimanual juicing QP.",
+            ),
+            (
+                "unwelded_fruit_juicing_neural",
+                "Fruit Juicing (Neural Hier GRU)###PresetUnweldedFruitJuicingNeuralBtn",
+                "One-click zero-QP promoted hierarchical 2-skill\nrecurrent GRU whole-citrus juicing (9/12 held-out, 0 pinches).",
             ),
             (
                 "unwelded_pancake_cooking",
@@ -789,7 +801,15 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     ("Sim Time", f"{s.sim_time:.4f} s"),
                     (
                         "Controller",
-                        "NEURAL GRU (zero-QP)" if ctrl_kind == "neural_gru" else ctrl_kind,
+                        (
+                            "NEURAL HIER GRU (zero-QP)"
+                            if ctrl_kind == "neural_hierarchical_gru"
+                            else (
+                                "NEURAL GRU (zero-QP)"
+                                if ctrl_kind == "neural_gru"
+                                else ctrl_kind
+                            )
+                        ),
                     ),
                     ("Policy Quality", policy_quality),
                 ]

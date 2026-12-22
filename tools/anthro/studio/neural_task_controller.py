@@ -32,6 +32,9 @@ PROMOTED_STUDIO_NEURAL_POLICIES: dict[str, str] = {
     "pancake_cooking": (
         "robots/anthro-01/policies/domestic/trained_pancake_cooking_gru_colab.json"
     ),
+    "fruit_juicing": (
+        "robots/anthro-01/policies/domestic/trained_fruit_juicing_gru_colab.json"
+    ),
     "bipedal_step": (
         "robots/anthro-01/policies/trained_bipedal_step_gru_colab.json"
     ),
@@ -132,6 +135,9 @@ class NeuralTaskController:
         del dt_ctrl
         k = self._step_count if ctrl_step is None else int(ctrl_step)
         obs = self.obs_builder.build(model, data, monitor, k)
+        active_skill = (
+            str(self.compiled.active_skill) if self.is_hierarchical else None
+        )
         u_raw = ra.step_any_policy_numpy(self.compiled, obs)
         ctrl = np.clip(
             np.asarray(u_raw[:ACTION_DIM], dtype=np.float64),
@@ -150,7 +156,7 @@ class NeuralTaskController:
             "progress_norm": round(prog, 4),
         }
         if self.is_hierarchical:
-            info["active_skill"] = str(self.compiled.active_skill)
+            info["active_skill"] = str(active_skill)
             info["handoff_step"] = int(self.compiled.handoff_step)
         if self.task == "tennis_rally":
             info["stroke_side"] = "forehand"

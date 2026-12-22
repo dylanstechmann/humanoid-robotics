@@ -11,11 +11,11 @@
 
 ## Overview
 
-[`motion-clips.json`](motion-clips.json) packages fourteen verified floating-base
-(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-31 rollouts (`8` promoted
+[`motion-clips.json`](motion-clips.json) packages fifteen verified floating-base
+(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-32 rollouts (`9` promoted
 zero-QP neural policies + `6` deterministic QP reference scenes) into a single
 pure-ASCII JSON bundle strictly under the **`<= 250 KiB` (`256,000` bytes)**
-budget (`231,677` bytes / `226.25 KiB`, `24,323` bytes headroom) for offline
+budget (`237,663` bytes / `232.09 KiB`, `18,337` bytes headroom) for offline
 playback and `living-settlement-sim` Integration Pulse previews:
 
 | Clip ID | Milestone | Controller | Venue Tag | Props Tracked (7D Pose) |
@@ -27,6 +27,7 @@ playback and `living-settlement-sim` Integration Pulse previews:
 | `tennis_rally_return` | M21 | QP Reference | `recreation_court` | `safety_tennis_racket`, `tennis_ball` |
 | `tennis_rally_gru` | M28 | Promoted Recurrent GRU (`trained_tennis_rally_gru_colab.json`) | `recreation_court` | `safety_tennis_racket`, `tennis_ball` |
 | `fruit_juicing_press` | M22 | QP Reference | `habitat_kitchen` | `citrus_fruit`, `juicer_lever`, `juicer_plunger_body` |
+| `fruit_juicing_gru` | M32 | Promoted Hierarchical 2-Skill GRU (`trained_fruit_juicing_gru_colab.json`, `224+224` x2, `9/12` `75%` `seed=9001`, `18.6 s`) | `habitat_kitchen` | `citrus_fruit`, `juicer_lever`, `juicer_plunger_body` |
 | `pancake_cooking_flip` | M22 | QP Reference | `habitat_kitchen` | `pancake_disc`, `batter_ladle`, `kitchen_spatula` |
 | `pancake_cooking_gru` | M31 | Promoted ES-Tuned Recurrent GRU (`trained_pancake_cooking_gru_colab.json`, `224+224`, `9/12` `75%` `seed=9001`) | `habitat_kitchen` | `pancake_disc`, `batter_ladle`, `kitchen_spatula` |
 | `laundry_handling_fold` | M22 | QP Reference (`6x6 <flexcomp>` cloth) | `habitat_utility` | `board_left_wing`, `board_front_right_wing`, 4 corners of `6x6` `<flexcomp>` cloth |
@@ -41,7 +42,7 @@ playback and `living-settlement-sim` Integration Pulse previews:
 - Humanoid pose stream: `qpos_i16_b64` packs `num_frames x 129` canonical
   Anthro-01 `qpos` values as little-endian signed `int16` scaled by
   `qpos_scale`, preserving **`<= 2e-4` rad/m** max quantization error (measured
-  `<= 3.5e-5` rad/m across all 14 clips).
+  `<= 3.4734e-5` rad/m across all 15 clips).
 - Prop pose stream: `prop_pos_i16_b64` (`[x, y, z]`) and `prop_quat_i16_b64`
   (`[qw, qx, qy, qz]` unit quaternions scaled by `1 / 32760`) decode with zero
   third-party dependencies via `tools.anthro.export_showcase_clips.decode_clip_frames_stdlib`.

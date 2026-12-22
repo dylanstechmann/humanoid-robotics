@@ -7,12 +7,12 @@
 #   "numpy>=2.0,<3",
 # ]
 # ///
-"""Compact M21-M31 floating-base showcase motion-clip exporter & pure-stdlib validator.
+"""Compact M21-M32 floating-base showcase motion-clip exporter & pure-stdlib validator.
 
 Records deterministic 416-muscle floating-base (``pelvis_weld_stand=False``)
-rollouts across the seven Milestone 21-31 tasks (locomotion, sports, domestic,
-printable modular assembly, and non-destructive sapling planting; 14 clips:
-8 promoted zero-QP neural + 6 QP references) and packs them into a
+rollouts across the seven Milestone 21-32 tasks (locomotion, sports, domestic,
+printable modular assembly, and non-destructive sapling planting; 15 clips:
+9 promoted zero-QP neural + 6 QP references) and packs them into a
 self-contained pure-ASCII ``<= 250 KiB`` (``256,000`` bytes) JSON bundle at
 ``robots/anthro-01/showcase/motion-clips.json`` for offline inspection and
 future ``living-settlement-sim`` Integration Pulse previews.
@@ -47,7 +47,7 @@ if str(REPO_ROOT) not in sys.path:
 SHOWCASE_CLIPS_SCHEMA = "humanoid-robotics/anthro-showcase-clips/1"
 MAX_BUNDLE_BYTES = 256_000  # Strict <= 250 KiB budget
 ANTHRO_NQ = 129
-DEFAULT_FRAMES_PER_CLIP = 40
+DEFAULT_FRAMES_PER_CLIP = 38
 QUAT_SCALE = 1.0 / 32760.0
 MAX_QPOS_QUANT_ERR = 2.0e-4
 
@@ -63,6 +63,7 @@ REQUIRED_CLIP_IDS: tuple[str, ...] = (
     "tennis_rally_return",
     "tennis_rally_gru",
     "fruit_juicing_press",
+    "fruit_juicing_gru",
     "pancake_cooking_flip",
     "pancake_cooking_gru",
     "laundry_handling_fold",
@@ -1557,6 +1558,178 @@ def _record_modular_plastic_assembly_gru(num_frames: int) -> dict[str, Any]:
     )
 
 
+def _record_fruit_juicing_gru(num_frames: int) -> dict[str, Any]:
+    import mujoco
+    import numpy as np
+
+    from rl import neural_obs, recurrent_actor as ra
+    from tools.anthro import (
+        compose_anthro_scene,
+        fruit_juicing_qp as fjq,
+        safety_harness_rig as shr,
+        stand_balance_qp as sbq,
+        workbench_reach_qp as wqp,
+    )
+
+    pol_rel = "robots/anthro-01/policies/domestic/trained_fruit_juicing_gru_colab.json"
+    pol = json.loads((REPO_ROOT / pol_rel).read_text(encoding="ascii"))
+    compiled = ra.compile_any_policy_numpy(pol)
+    ra.reset_any_policy_numpy(compiled)
+
+    cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=False,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    spec, _ = fjq.build_fruit_juicing_scene_spec(rig_config=cfg, lod="lod0", covering="none")
+    model = spec.compile()
+    shr.apply_safety_rig_runtime(model, cfg)
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    monitor = shr.SafetyRigMonitor(model, cfg)
+    monitor.sample_substep(model, data)
+    obs_builder = neural_obs.FruitJuicingObsBuilder(model, data, total_steps=1860)
+    obs_builder.reset(model, data)
+
+    prop_names = ["citrus_fruit", "juicer_lever", "juicer_plunger_body"]
+    prop_bids = [int(model.body(n).id) for n in prop_names]
+    pelvis_id = int(model.body("pelvis").id)
+    fruit_bid = int(model.body(fjq.FRUIT_BODY_NAME).id)
+    base_bid = int(model.body(fjq.JUICER_BASE_BODY).id)
+    lever_jid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, fjq.JUICER_LEVER_JOINT))
+    lever_qadr = int(model.jnt_qposadr[lever_jid])
+    fruit_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, fjq.FRUIT_GEOM_NAME))
+    plunger_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, fjq.JUICER_PLUNGER_GEOM))
+    cup_sid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "juicer_press_cup_site"))
+    all_hand_bids = frozenset(
+        int(model.body(nm).id)
+        for nm in (list(wqp.HAND_COLLISION_BODIES_L) + list(wqp.HAND_COLLISION_BODIES_R))
+        if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, nm) >= 0
+    )
+    wb_z = float(compose_anthro_scene.WORKBENCH_SURFACE_Z)
+
+    frame_skip = 5
+    dt_sub = float(model.opt.timestep)
+    step_dt = dt_sub * frame_skip
+    total_steps = int(obs_builder.total_steps)
+    sample_set = set(_select_sample_indices(total_steps, num_frames))
+
+    qpos_seq: list[list[float]] = []
+    prop_pos_seq: list[list[list[float]]] = []
+    prop_quat_seq: list[list[list[float]]] = []
+    fruit_loaded = False
+    max_lever_rad = 0.0
+    max_crush_n = 0.0
+    juice_ml = 0.0
+    min_base_upright_cos = 1.0
+    pinches = 0
+    fbuf = np.zeros(6, dtype=np.float64)
+
+    for k in range(total_steps):
+        obs = obs_builder.build(model, data, monitor, k)
+        u = np.clip(
+            np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64),
+            0.0,
+            1.0,
+        )
+        data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
+        for _ in range(frame_skip):
+            mujoco.mj_step(model, data)
+            monitor.sample_substep(model, data)
+            f_xyz = data.body(fruit_bid).xpos
+            f_up = data.body(fruit_bid).xmat.reshape(3, 3)[:, 2]
+            f_ctr = f_xyz + float(fjq.FRUIT_HALF_CYL_M) * f_up
+            cup_xyz = data.site_xpos[cup_sid]
+            in_cup = (
+                math.hypot(float(f_ctr[0] - cup_xyz[0]), float(f_ctr[1] - cup_xyz[1])) < 0.088
+                and (wb_z + 0.030) <= float(f_ctr[2]) <= (wb_z + 0.185)
+            )
+            if in_cup:
+                fruit_loaded = True
+            bcos = float(data.body(base_bid).xmat.reshape(3, 3)[2, 2])
+            if bcos < min_base_upright_cos:
+                min_base_upright_cos = bcos
+            ang_rad = abs(float(data.qpos[lever_qadr]))
+            if ang_rad > max_lever_rad:
+                max_lever_rad = ang_rad
+            crush = 0.0
+            for cid in range(int(data.ncon)):
+                con = data.contact[cid]
+                g1, g2 = int(con.geom1), int(con.geom2)
+                if (g1 == plunger_gid and g2 == fruit_gid) or (
+                    g2 == plunger_gid and g1 == fruit_gid
+                ):
+                    fbuf.fill(0.0)
+                    mujoco.mj_contactForce(model, data, cid, fbuf)
+                    crush += abs(float(fbuf[0]))
+                elif g1 == plunger_gid or g2 == plunger_gid:
+                    ob = int(model.geom_bodyid[g2 if g1 == plunger_gid else g1])
+                    if ob in all_hand_bids and float(con.dist) < -0.008:
+                        pinches += 1
+            if crush > max_crush_n:
+                max_crush_n = crush
+            if in_cup and crush > float(fjq.CRUSH_FORCE_THRESHOLD_N):
+                juice_ml = min(
+                    float(fjq.MAX_CITRUS_YIELD_ML),
+                    juice_ml
+                    + float(fjq.YIELD_ML_PER_NS)
+                    * (crush - float(fjq.CRUSH_FORCE_THRESHOLD_N))
+                    * dt_sub,
+                )
+        if k in sample_set:
+            _capture_sample(model, data, prop_bids, qpos_seq, prop_pos_seq, prop_quat_seq)
+
+    rig_sum = monitor.summary()
+    end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+    passed = bool(
+        rig_sum["nan_free"]
+        and fruit_loaded
+        and juice_ml >= 30.0
+        and max_lever_rad >= 0.48
+        and min_base_upright_cos >= 0.96
+        and pinches == 0
+        and rig_sum["tether_peak_tension_n"] <= 1e-6
+        and rig_sum["non_rubber_floor_contacts"] == 0
+        and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.80
+        and end_tilt <= 16.0
+    )
+    return _pack_clip_record(
+        clip_id="fruit_juicing_gru",
+        title="Whole-Citrus Fruit Juicing & Toggle-Cam Press (Promoted Zero-QP Hier GRU)",
+        milestone="M32",
+        task_family="domestic",
+        venue_tag="habitat_kitchen",
+        controller_type="neural_hierarchical_gru",
+        policy_relpath=pol_rel,
+        covering="elastomer_rubber",
+        gravity_g=1.0,
+        duration_s=total_steps * step_dt,
+        qpos_seq=qpos_seq,
+        prop_names=prop_names,
+        prop_pos_seq=prop_pos_seq,
+        prop_quat_seq=prop_quat_seq,
+        metrics={
+            "passed": passed,
+            "handoff_step": int(pol.get("handoff_step", 1070)),
+            "fruit_loaded_in_cup": bool(fruit_loaded),
+            "juice_yield_ml": round(float(juice_ml), 2),
+            "max_crush_force_n": round(float(max_crush_n), 2),
+            "max_lever_rad": round(float(max_lever_rad), 4),
+            "max_lever_angle_deg": round(float(math.degrees(max_lever_rad)), 2),
+            "min_base_upright_cos": round(float(min_base_upright_cos), 5),
+            "finger_pinch_penetrations": int(pinches),
+            "tether_peak_tension_n": round(float(rig_sum["tether_peak_tension_n"]), 3),
+            "non_rubber_floor_contacts": int(rig_sum["non_rubber_floor_contacts"]),
+            "min_pelvis_z_m": round(float(rig_sum["min_pelvis_z_m"] or 0.0), 4),
+            "end_pelvis_tilt_deg": round(float(end_tilt), 2),
+        },
+    )
+
+
 def _record_pancake_cooking_gru(num_frames: int) -> dict[str, Any]:
     import mujoco
     import numpy as np
@@ -2131,7 +2304,7 @@ def export_showcase_clips_bundle(
     frames_per_clip: int = DEFAULT_FRAMES_PER_CLIP,
     prefer_promoted_neural: bool = True,
 ) -> dict[str, Any]:
-    """Record all 14 M21-M31 floating-base showcase clips and write validated ASCII JSON."""
+    """Record all 15 M21-M32 floating-base showcase clips and write validated ASCII JSON."""
     _ = prefer_promoted_neural
     clips = [
         _record_bipedal_step_gru(frames_per_clip),
@@ -2141,6 +2314,7 @@ def export_showcase_clips_bundle(
         _record_tennis_rally_return(frames_per_clip),
         _record_tennis_rally_gru(frames_per_clip),
         _record_fruit_juicing_press(frames_per_clip),
+        _record_fruit_juicing_gru(frames_per_clip),
         _record_pancake_cooking_flip(frames_per_clip, neural_policy_relpath=None),
         _record_pancake_cooking_gru(frames_per_clip),
         _record_laundry_handling_fold(frames_per_clip, neural_policy_relpath=None),
@@ -2183,17 +2357,17 @@ def export_showcase_clips_bundle(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Export or validate compact <= 250 KiB M21-M31 showcase motion clips."
+        description="Export or validate compact <= 250 KiB M21-M32 showcase motion clips."
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_exp = sub.add_parser("export", help="Record and export all 14 showcase clips.")
+    p_exp = sub.add_parser("export", help="Record and export all 15 showcase clips.")
     p_exp.add_argument("--out", type=Path, default=DEFAULT_SHOWCASE_PATH)
     p_exp.add_argument("--frames-per-clip", type=int, default=DEFAULT_FRAMES_PER_CLIP)
     p_exp.add_argument(
         "--qp-only",
         action="store_true",
-        help="Legacy compatibility flag (no-op: exports all 14 promoted neural and QP reference clips).",
+        help="Legacy compatibility flag (no-op: exports all 15 promoted neural and QP reference clips).",
     )
 
     p_val = sub.add_parser("validate", help="Pure-stdlib validate a showcase motion-clips JSON.")
