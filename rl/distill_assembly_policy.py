@@ -126,6 +126,8 @@ def _step_assembly_episode(
     stop_step: int | None = None,
     stage1_end_jitter_sigma: float = 0.0,
     pinch_window_weight: float = 1.0,
+    bal_pinch_weight: float = 1.0,
+    hand_muscle_weight: float = 0.0,
     dock_window_weight: float = 1.0,
     handoff_weight: float = 1.0,
 ) -> dict[str, Any]:
@@ -956,6 +958,8 @@ def distill_assembly_policy(
     chunk_len: int = 128,
     transition_weight: float = 0.0,
     pinch_window_weight: float = 1.0,
+    bal_pinch_weight: float = 1.0,
+    hand_muscle_weight: float = 0.0,
     dock_window_weight: float = 1.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
@@ -980,6 +984,7 @@ def distill_assembly_policy(
     stage1_gru_dim: int | None = None,
     stage2_gru_dim: int | None = None,
     stage1_gate_min: int = 0,
+    resume_stage1_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23/24 task."""
     if task not in SUPPORTED_ASSEMBLY_TASKS:
@@ -1001,12 +1006,15 @@ def distill_assembly_policy(
             chunk_len=int(chunk_len),
             transition_weight=float(transition_weight),
             pinch_window_weight=float(pinch_window_weight),
+            bal_pinch_weight=float(bal_pinch_weight),
+            hand_muscle_weight=float(hand_muscle_weight),
             torque_loss_weight=float(torque_loss_weight),
             rescue_tilt_deg=float(rescue_tilt_deg),
             rescue_steps=int(rescue_steps),
             use_initial_pose_feedback=bool(use_initial_pose_feedback),
             select_heldout=int(select_heldout),
             stage1_gate_min=int(stage1_gate_min),
+            resume_stage1_path=resume_stage1_path,
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
@@ -1021,8 +1029,16 @@ def distill_assembly_policy(
 
     t_start = time.monotonic()
     m0 = mujoco.MjModel.from_xml_path(str(da.DEFAULT_PHYSICS_XML_PATH))
-    f0_w = np.clip(compute_f0_loss_weights(m0).astype(np.float32), 0.6, 2.5)
-    f0_w = (f0_w / float(np.mean(f0_w))).astype(np.float32)
+    f0_w_base = np.clip(compute_f0_loss_weights(m0).astype(np.float32), 0.6, 2.5)
+    f0_w_base = (f0_w_base / float(np.mean(f0_w_base))).astype(np.float32)
+    f0_w = (
+        pmu.apply_hand_muscle_weight_boost(
+            m0, f0_w_base, hand_weight=float(hand_muscle_weight)
+        )
+        if float(hand_muscle_weight) > 0.0
+        else f0_w_base
+    )
+    man_w_cap = max(1.8, float(hand_muscle_weight))
     torque_ops = (
         pmu.build_muscle_torque_operator(m0)
         if (arch == "decoupled_gru" and float(torque_loss_weight) > 0.0)
@@ -1240,6 +1256,26 @@ def distill_assembly_policy(
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                ep_bal_step_weights=(
+                    [
+                        (
+                            1.0
+                            + (float(bal_pinch_weight) - 1.0)
+                            * np.clip(
+                                (sw - 1.0) / max(float(pinch_window_weight) - 1.0, 1e-6),
+                                0.0,
+                                1.0,
+                            )
+                        ).astype(np.float32, copy=False)
+                        for sw in win_w
+                    ]
+                    if (
+                        task == "sapling_planting"
+                        and float(pinch_window_weight) > 1.0
+                        and float(bal_pinch_weight) > 1.0
+                    )
+                    else None
+                ),
                 ep_man_step_weights=(
                     win_w
                     if (
@@ -1250,6 +1286,7 @@ def distill_assembly_policy(
                 ),
                 torque_ops=torque_ops,
                 torque_loss_weight=float(torque_loss_weight),
+                man_weight_cap=man_w_cap,
                 rng=rng,
             )
             loss_info = {"loss_bal": round(lb, 6), "loss_man": round(lm, 6)}
@@ -1415,12 +1452,15 @@ def _distill_hierarchical_sapling_planting(
     chunk_len: int,
     transition_weight: float,
     pinch_window_weight: float,
+    bal_pinch_weight: float,
+    hand_muscle_weight: float,
     torque_loss_weight: float,
     rescue_tilt_deg: float,
     rescue_steps: int,
     use_initial_pose_feedback: bool,
     select_heldout: int,
     stage1_gate_min: int,
+    resume_stage1_path: Path | None,
     epochs: int,
     lr: float,
     lr_decay: float,
@@ -1442,8 +1482,16 @@ def _distill_hierarchical_sapling_planting(
     s2_steps = int(round(sum(float(dur) for _, dur in spp.SAPLING_STAGE2_PHASES) / 0.01))
     total_steps = handoff_step + s2_steps + 30
     m0 = mujoco.MjModel.from_xml_path(str(da.DEFAULT_PHYSICS_XML_PATH))
-    f0_w = np.clip(compute_f0_loss_weights(m0).astype(np.float32), 0.6, 2.5)
-    f0_w = (f0_w / float(np.mean(f0_w))).astype(np.float32)
+    f0_w_base = np.clip(compute_f0_loss_weights(m0).astype(np.float32), 0.6, 2.5)
+    f0_w_base = (f0_w_base / float(np.mean(f0_w_base))).astype(np.float32)
+    f0_w = (
+        pmu.apply_hand_muscle_weight_boost(
+            m0, f0_w_base, hand_weight=float(hand_muscle_weight)
+        )
+        if float(hand_muscle_weight) > 0.0
+        else f0_w_base
+    )
+    man_w_cap = max(1.8, float(hand_muscle_weight))
     torque_ops = (
         pmu.build_muscle_torque_operator(m0) if float(torque_loss_weight) > 0.0 else None
     )
@@ -1500,7 +1548,29 @@ def _distill_hierarchical_sapling_planting(
     best_s1_score = -1e9
     s1_hist: list[dict[str, Any]] = []
 
-    for rd in range(int(stage1_rounds)):
+    if resume_stage1_path is not None:
+        best_s1 = json.loads(Path(resume_stage1_path).read_text(encoding="ascii"))
+        ra.validate_recurrent_policy_dict(best_s1)
+        ev1_res = evaluate_sapling_stage1_hybrid(
+            best_s1,
+            handoff_step=handoff_step,
+            use_initial_pose_feedback=use_initial_pose_feedback,
+            workers=min(int(workers), 3),
+        )
+        best_s1_canon = int(ev1_res["passed_count"])
+        best_s1_eval = ev1_res
+        print(
+            json.dumps(
+                {
+                    "stage": "stage1_resumed",
+                    "path": resume_stage1_path.name,
+                    "hybrid_canon": f"{best_s1_canon}/{ev1_res['total_trials']}",
+                }
+            ),
+            flush=True,
+        )
+
+    for rd in () if resume_stage1_path is not None else range(int(stage1_rounds)):
         beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.76 ** (rd - 1)))
         dart_sig = 0.010 if rd == 0 else max(0.003, 0.009 * (0.85**rd))
         dart_push = 16.0 if rd < 2 else 26.0
@@ -1582,9 +1652,26 @@ def _distill_hierarchical_sapling_planting(
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
+            ep_bal_step_weights=(
+                [
+                    (
+                        1.0
+                        + (float(bal_pinch_weight) - 1.0)
+                        * np.clip(
+                            (sw - 1.0) / max(float(pinch_window_weight) - 1.0, 1e-6),
+                            0.0,
+                            1.0,
+                        )
+                    ).astype(np.float32, copy=False)
+                    for sw in w_sw1
+                ]
+                if (float(pinch_window_weight) > 1.0 and float(bal_pinch_weight) > 1.0)
+                else None
+            ),
             ep_man_step_weights=(w_sw1 if float(pinch_window_weight) > 1.0 else None),
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
+            man_weight_cap=man_w_cap,
             rng=rng,
         )
         cur_s1 = ra.build_recurrent_policy_dict(
@@ -1780,15 +1867,16 @@ def _distill_hierarchical_sapling_planting(
         lb, lm = s2_trainer.train_episodes(
             ep_x2,
             w_act,
-            f0_w,
+            f0_w_base,
             epochs=int(epochs),
             ep_batch_size=max(4, min(int(ep_batch_size), len(ep_x2))),
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
-            ep_step_weights=w_sw,
+            ep_man_step_weights=w_sw,
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
+            man_weight_cap=1.8,
             rng=rng,
         )
         cur_s2 = ra.build_recurrent_policy_dict(
@@ -1912,6 +2000,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
     parser.add_argument("--pinch-window-weight", type=float, default=1.0)
+    parser.add_argument("--bal-pinch-weight", type=float, default=1.0)
+    parser.add_argument("--hand-muscle-weight", type=float, default=0.0)
     parser.add_argument("--dock-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
@@ -1930,6 +2020,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stage1-gru-dim", type=int, default=None)
     parser.add_argument("--stage2-gru-dim", type=int, default=None)
     parser.add_argument("--stage1-gate-min", type=int, default=0)
+    parser.add_argument("--resume-stage1", type=Path, default=None)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--max-steps", type=int, default=2000)
@@ -1951,6 +2042,8 @@ def main(argv: list[str] | None = None) -> int:
         chunk_len=args.chunk_len,
         transition_weight=args.transition_weight,
         pinch_window_weight=args.pinch_window_weight,
+        bal_pinch_weight=args.bal_pinch_weight,
+        hand_muscle_weight=args.hand_muscle_weight,
         dock_window_weight=args.dock_window_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
@@ -1975,6 +2068,7 @@ def main(argv: list[str] | None = None) -> int:
         stage1_gru_dim=args.stage1_gru_dim,
         stage2_gru_dim=args.stage2_gru_dim,
         stage1_gate_min=args.stage1_gate_min,
+        resume_stage1_path=args.resume_stage1,
     )
     print(json.dumps(report, indent=2))
     return 0 if (report["best_eval"]["passed"] and report["parity"]["passed"]) else 1

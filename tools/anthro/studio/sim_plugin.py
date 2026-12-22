@@ -901,6 +901,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_lunar_step_neural",
             "physics_unwelded_martian_step_neural",
             "physics_unwelded_tennis_rally_neural",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_neural",
         )
@@ -910,6 +911,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         return mode in (
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_qp",
             "physics_unwelded_laundry_handling_neural",
         )
@@ -942,6 +944,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_qp",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
@@ -977,6 +980,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_qp",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
@@ -2945,7 +2949,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         safety_mod, _ = _get_fresh_safety_rig()
         if self.play_mode == "physics_unwelded_fruit_juicing_qp":
             dom_mod, dom_gen = _get_fresh_fruit_juicing()
-        elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
+        elif self.play_mode in (
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
+        ):
             dom_mod, dom_gen = _get_fresh_pancake()
         else:
             dom_mod, dom_gen = _get_fresh_laundry()
@@ -2988,6 +2995,21 @@ class AnthroSimPlugin(plugin.SimPlugin):
             elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
                 self._dom_controller = dom_mod.UnweldedPancakeCookingController(
                     model, self._qp_topology, data_ref=d_ref, flip_target="plate"
+                )
+            elif self.play_mode == "physics_unwelded_pancake_cooking_neural":
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES["pancake_cooking"]
+                pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
+                if pol_path is None:
+                    raise FileNotFoundError(
+                        f"Promoted neural pancake policy not found: {pol_rel}"
+                    )
+                self._dom_controller = ntc.NeuralTaskController(
+                    model,
+                    d_ref,
+                    task="pancake_cooking",
+                    policy_path=pol_path,
                 )
             elif self.play_mode == "physics_unwelded_laundry_handling_neural":
                 from tools.anthro.studio import neural_task_controller as ntc
@@ -3092,7 +3114,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._dom_secondary_metric = fz
             self._dom_hazard_count = 0
             self._dom_status = f"stage_{int(info.get('stage', 1))}"
-        elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
+        elif self.play_mode in (
+            "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
+        ):
             pbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, dom_mod.PANCAKE_BODY_NAME)
             pk_cos = float(data.body(pbid).xmat[8]) if pbid >= 0 else 1.0
             pk_z = float(data.body(pbid).xpos[2]) if pbid >= 0 else 0.0
@@ -3590,7 +3615,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     self._dom_controller.restore_state(use_state)
             if self.play_mode == "physics_unwelded_fruit_juicing_qp":
                 dom_mod, _ = _get_fresh_fruit_juicing()
-            elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
+            elif self.play_mode in (
+                "physics_unwelded_pancake_cooking_qp",
+                "physics_unwelded_pancake_cooking_neural",
+            ):
                 dom_mod, _ = _get_fresh_pancake()
             else:
                 dom_mod, _ = _get_fresh_laundry()
@@ -3707,6 +3735,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.play_mode
             in (
                 "physics_unwelded_tennis_rally_neural",
+                "physics_unwelded_pancake_cooking_neural",
                 "physics_unwelded_laundry_handling_neural",
                 "physics_unwelded_modular_assembly_neural",
             )
@@ -4682,6 +4711,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_fruit_juicing"
         elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
             target_preset = "unwelded_pancake_cooking"
+        elif self.play_mode == "physics_unwelded_pancake_cooking_neural":
+            target_preset = "unwelded_pancake_cooking_neural"
         elif self.play_mode == "physics_unwelded_laundry_handling_qp":
             target_preset = "unwelded_laundry_handling"
         elif self.play_mode == "physics_unwelded_laundry_handling_neural":
@@ -4941,7 +4972,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ):
                 self._sp_monitor.sample_substep(event.model, event.data)
             elif (
-                self.play_mode == "physics_unwelded_laundry_handling_neural"
+                self.play_mode
+                in (
+                    "physics_unwelded_pancake_cooking_neural",
+                    "physics_unwelded_laundry_handling_neural",
+                )
                 and self._dom_monitor is not None
             ):
                 self._dom_monitor.sample_substep(event.model, event.data)

@@ -46,7 +46,7 @@ if str(REPO_ROOT) not in sys.path:
 SHOWCASE_CLIPS_SCHEMA = "humanoid-robotics/anthro-showcase-clips/1"
 MAX_BUNDLE_BYTES = 256_000  # Strict <= 250 KiB budget
 ANTHRO_NQ = 129
-DEFAULT_FRAMES_PER_CLIP = 44
+DEFAULT_FRAMES_PER_CLIP = 40
 QUAT_SCALE = 1.0 / 32760.0
 MAX_QPOS_QUANT_ERR = 2.0e-4
 
@@ -63,6 +63,7 @@ REQUIRED_CLIP_IDS: tuple[str, ...] = (
     "tennis_rally_gru",
     "fruit_juicing_press",
     "pancake_cooking_flip",
+    "pancake_cooking_gru",
     "laundry_handling_fold",
     "laundry_handling_gru",
     "modular_plastic_assembly",
@@ -1553,6 +1554,115 @@ def _record_modular_plastic_assembly_gru(num_frames: int) -> dict[str, Any]:
     )
 
 
+def _record_pancake_cooking_gru(num_frames: int) -> dict[str, Any]:
+    import mujoco
+    import numpy as np
+
+    from rl import neural_obs, recurrent_actor as ra
+    from tools.anthro import (
+        pancake_cooking_qp as pcq,
+        safety_harness_rig as shr,
+        stand_balance_qp as sbq,
+        workbench_reach_qp as wqp,
+    )
+
+    pol_rel = "robots/anthro-01/policies/domestic/trained_pancake_cooking_gru_colab.json"
+    pol = json.loads((REPO_ROOT / pol_rel).read_text(encoding="ascii"))
+    compiled = ra.compile_any_policy_numpy(pol)
+    ra.reset_any_policy_numpy(compiled)
+
+    cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=False,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    spec, _ = pcq.build_pancake_cooking_scene_spec(rig_config=cfg, lod="lod0", covering="none")
+    model = spec.compile()
+    shr.apply_safety_rig_runtime(model, cfg)
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    monitor = shr.SafetyRigMonitor(model, cfg)
+    monitor.sample_substep(model, data)
+    obs_builder = neural_obs.PancakeObsBuilder(
+        model, data, flip_target="plate", total_steps=1150
+    )
+    obs_builder.reset(model, data)
+
+    prop_names = ["pancake_disc", "batter_ladle", "kitchen_spatula"]
+    prop_bids = [int(model.body(n).id) for n in prop_names]
+    pelvis_id = int(model.body("pelvis").id)
+    pancake_bid = int(model.body(pcq.PANCAKE_BODY_NAME).id)
+    px, py = pcq.PLATE_CENTER_XY
+
+    frame_skip = 5
+    step_dt = float(model.opt.timestep) * frame_skip
+    total_steps = int(obs_builder.total_steps)
+    sample_set = set(_select_sample_indices(total_steps, num_frames))
+
+    qpos_seq: list[list[float]] = []
+    prop_pos_seq: list[list[list[float]]] = []
+    prop_quat_seq: list[list[list[float]]] = []
+
+    for k in range(total_steps):
+        obs = obs_builder.build(model, data, monitor, k)
+        u = np.clip(
+            np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64),
+            0.0,
+            1.0,
+        )
+        data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
+        for _ in range(frame_skip):
+            mujoco.mj_step(model, data)
+            monitor.sample_substep(model, data)
+        if k in sample_set:
+            _capture_sample(model, data, prop_bids, qpos_seq, prop_pos_seq, prop_quat_seq)
+
+    rig_sum = monitor.summary()
+    end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+    pk_xyz = data.body(pancake_bid).xpos
+    up_cos = float(data.body(pancake_bid).xmat[8])
+    on_plate = bool(
+        math.hypot(float(pk_xyz[0]) - px, float(pk_xyz[1]) - py) <= 0.138
+        and abs(float(pk_xyz[2]) - (pcq.PLATE_SURFACE_Z + pcq.PANCAKE_HALF_H_M)) <= 0.025
+    )
+    passed = bool(
+        rig_sum["nan_free"]
+        and on_plate
+        and up_cos <= -0.95
+        and rig_sum["tether_peak_tension_n"] <= 1e-6
+        and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.80
+        and end_tilt <= 16.0
+    )
+    return _pack_clip_record(
+        clip_id="pancake_cooking_gru",
+        title="Pancake Cooking & 180-deg Spatula Flip (Promoted Zero-QP Recurrent GRU)",
+        milestone="M31",
+        task_family="domestic",
+        venue_tag="habitat_kitchen",
+        controller_type="neural_decoupled_gru",
+        policy_relpath=pol_rel,
+        covering="elastomer_rubber",
+        gravity_g=1.0,
+        duration_s=total_steps * step_dt,
+        qpos_seq=qpos_seq,
+        prop_names=prop_names,
+        prop_pos_seq=prop_pos_seq,
+        prop_quat_seq=prop_quat_seq,
+        metrics={
+            "passed": passed,
+            "end_on_plate": on_plate,
+            "end_pancake_up_cos": round(float(up_cos), 4),
+            "tether_peak_tension_n": round(float(rig_sum["tether_peak_tension_n"]), 3),
+            "min_pelvis_z_m": round(float(rig_sum["min_pelvis_z_m"] or 0.0), 4),
+            "end_pelvis_tilt_deg": round(float(end_tilt), 2),
+        },
+    )
+
+
 def _record_laundry_handling_gru(num_frames: int) -> dict[str, Any]:
     import mujoco
 
@@ -1987,7 +2097,7 @@ def export_showcase_clips_bundle(
     frames_per_clip: int = DEFAULT_FRAMES_PER_CLIP,
     prefer_promoted_neural: bool = True,
 ) -> dict[str, Any]:
-    """Record all 13 M21-M28 floating-base showcase clips and write validated ASCII JSON."""
+    """Record all 14 M21-M31 floating-base showcase clips and write validated ASCII JSON."""
     _ = prefer_promoted_neural
     clips = [
         _record_bipedal_step_gru(frames_per_clip),
@@ -1998,6 +2108,7 @@ def export_showcase_clips_bundle(
         _record_tennis_rally_gru(frames_per_clip),
         _record_fruit_juicing_press(frames_per_clip),
         _record_pancake_cooking_flip(frames_per_clip, neural_policy_relpath=None),
+        _record_pancake_cooking_gru(frames_per_clip),
         _record_laundry_handling_fold(frames_per_clip, neural_policy_relpath=None),
         _record_laundry_handling_gru(frames_per_clip),
         _record_modular_plastic_assembly(frames_per_clip, neural_policy_relpath=None),

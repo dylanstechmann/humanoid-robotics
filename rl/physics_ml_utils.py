@@ -38,6 +38,78 @@ from typing import Any
 STANDARD_GRAVITY_MPS2 = 9.81
 ANTHRO_NU = 416
 
+# Canonical base names (right + left `_l` = 62 actuators) of extrinsic and
+# intrinsic hand/finger/thumb muscles whose small isometric F0 (46-259 N vs
+# 1052-2151 N shoulder/arm muscles) gets starved by pure F0-weighted MSE.
+HAND_FINGER_MUSCLE_BASE_NAMES: frozenset[str] = frozenset(
+    {
+        "FDS2",
+        "FDS3",
+        "FDS4",
+        "FDS5",
+        "FDP2",
+        "FDP3",
+        "FDP4",
+        "FDP5",
+        "EDC2",
+        "EDC3",
+        "EDC4",
+        "EDC5",
+        "EDM",
+        "EIP",
+        "EPL",
+        "EPB",
+        "FPL",
+        "APL",
+        "OP",
+        "RI2",
+        "RI3",
+        "RI4",
+        "RI5",
+        "LU_RB2",
+        "LU_RB3",
+        "LU_RB4",
+        "LU_RB5",
+        "UI_UB2",
+        "UI_UB3",
+        "UI_UB4",
+        "UI_UB5",
+    }
+)
+
+
+def apply_hand_muscle_weight_boost(
+    model: Any,
+    base_weights: Any,
+    *,
+    hand_weight: float = 3.5,
+) -> Any:
+    """Boost finger/thumb actuator loss weights to counter F0-weighting starvation.
+
+    When ``hand_weight <= 0.0``, returns a float32 copy of ``base_weights``
+    unchanged (100% invariant default). Otherwise raises every actuator whose
+    base name (ignoring trailing ``_l`` / ``_r``) belongs to
+    :data:`HAND_FINGER_MUSCLE_BASE_NAMES` to ``max(base_weight, hand_weight)``
+    while leaving balance-branch (leg/trunk) and shoulder/elbow weights untouched.
+    """
+    import mujoco
+    import numpy as np
+
+    out = np.asarray(base_weights, dtype=np.float32).copy()
+    hw = float(hand_weight)
+    if hw <= 0.0:
+        return out
+    nu = min(int(model.nu), int(out.shape[0]))
+    for i in range(nu):
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, i)
+        if not name:
+            continue
+        base = name[:-2] if (name.endswith("_l") or name.endswith("_r")) else name
+        if base in HAND_FINGER_MUSCLE_BASE_NAMES:
+            if float(out[i]) < hw:
+                out[i] = np.float32(hw)
+    return out
+
 
 def compute_pancake_flip_kinematics(
     *,

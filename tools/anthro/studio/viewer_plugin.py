@@ -167,6 +167,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_qp",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
@@ -186,6 +187,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         is_dom_mode = mode in (
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_qp",
             "physics_unwelded_laundry_handling_neural",
         )
@@ -464,6 +466,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_pancake_cooking",
                 "Unwelded Pancake Cooking###PresetUnweldedPancakeCookingBtn",
                 "One-click floating-base ladle pour &\nbeveled-spatula pancake flip QP.",
+            ),
+            (
+                "unwelded_pancake_cooking_neural",
+                "Pancake Cooking (Neural GRU)###PresetUnweldedPancakeNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU pancake scoop & 180-deg flip (9/12 held-out).",
             ),
             (
                 "unwelded_laundry_handling",
@@ -1409,6 +1416,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_qp",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
@@ -1446,6 +1454,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             "physics_unwelded_tennis_rally_neural",
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_qp",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",
@@ -1465,6 +1474,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         if self.state.play_mode in (
             "physics_unwelded_fruit_juicing_qp",
             "physics_unwelded_pancake_cooking_qp",
+            "physics_unwelded_pancake_cooking_neural",
             "physics_unwelded_laundry_handling_qp",
             "physics_unwelded_laundry_handling_neural",
             "physics_unwelded_modular_assembly_qp",

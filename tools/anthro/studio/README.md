@@ -368,3 +368,21 @@ status clarity, and `smoke_untrained.json` index-0 policy discovery order:
   `0.0 N` tether, `0` scrapes, live `forehand_struck` telemetry, and
   `0.000e+00` pre-launch, launch-step, post-launch on-grid, and mid-hold
   `SimHistory` scrub/resume parity).
+
+## Milestone 31 Preset: Zero-QP Pancake Cooking Recurrent GRU Playback (`29` Total Presets)
+
+One additional Milestone 31 floating-base (`pelvis_weld_stand=False`) zero-QP
+domestic recurrent preset extends the studio workspace to `29` presets while
+preserving all `28` M14-M28 presets, `OBS_DIM=1515`, `SIMULATION ONLY / smoke_untrained`
+status clarity, and `smoke_untrained.json` index-0 policy discovery order:
+
+- `unwelded_pancake_cooking_neural` -> `physics_unwelded_pancake_cooking_neural`:
+  zero-QP promoted `224+224` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/domestic/trained_pancake_cooking_gru_colab.json`,
+  promoted in M31 via two-round ultra-gentle `504`-dim full-horizon ES with
+  `3/3` canonical and `9/12` `75.0%` unseen `seed=9001` held-out, `11/12` plate
+  landings, `12/12` `0.0 N` tether, `0` hot-zone hand contacts, `0` drops)
+  executing floating-base `416`-muscle pancake cooking, beveled-spatula scoop,
+  and 180-deg inverted plate landing (`11.50 s` rollout, live `NEURAL GRU (zero-QP)`
+  and `inverted` domestic telemetry, `0.0 N` tether, and `<= 1e-12` on-grid and
+  mid-hold `SimHistory` scrub/resume parity).

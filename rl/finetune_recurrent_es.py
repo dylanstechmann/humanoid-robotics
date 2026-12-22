@@ -100,6 +100,7 @@ def compute_es_param_layout(
     out_dim: int = 126,
     extra_obs_dim: int = 16,
     adapt_extra_enc: bool = True,
+    adapt_gru_hh: bool = False,
     project_bias: bool = True,
     hidden_rank: int = 0,
     enc_rank: int = 0,
@@ -110,6 +111,7 @@ def compute_es_param_layout(
     n_z = int(rank) * eff_h
     n_b = int(rank) if project_bias else int(out_dim)
     n_enc = eff_e * int(extra_obs_dim) if adapt_extra_enc else 0
+    n_hh = 3 * eff_h * eff_h if adapt_gru_hh else 0
     return {
         "rank": int(rank),
         "hidden_dim": int(hidden_dim),
@@ -121,11 +123,13 @@ def compute_es_param_layout(
         "out_dim": int(out_dim),
         "extra_obs_dim": int(extra_obs_dim),
         "adapt_extra_enc": bool(adapt_extra_enc),
+        "adapt_gru_hh": bool(adapt_gru_hh),
         "project_bias": bool(project_bias),
         "n_z": n_z,
         "n_b": n_b,
         "n_enc": n_enc,
-        "total_dim": n_z + n_b + n_enc,
+        "n_hh": n_hh,
+        "total_dim": n_z + n_b + n_enc + n_hh,
     }
 
 
@@ -164,14 +168,44 @@ def unpack_manip_es_delta(
         d_head_b = b_raw.astype(np.float32, copy=True)
 
     d_enc_extra: np.ndarray | None = None
-    if bool(layout["adapt_extra_enc"]) and int(layout["n_enc"]) > 0:
-        e_mat = v[n_z + n_b :].reshape(eff_e, int(layout["extra_obs_dim"]))
+    n_enc = int(layout.get("n_enc", 0))
+    if bool(layout["adapt_extra_enc"]) and n_enc > 0:
+        e_mat = v[n_z + n_b : n_z + n_b + n_enc].reshape(eff_e, int(layout["extra_obs_dim"]))
         if v_enc is not None:
             ve = np.asarray(v_enc, dtype=np.float32)  # (enc_dim, eff_e)
             d_enc_extra = (ve @ e_mat).astype(np.float32, copy=False)
         else:
             d_enc_extra = e_mat
     return d_head_w, d_head_b, d_enc_extra
+
+
+def unpack_manip_es_gru_hh_delta(
+    theta: np.ndarray,
+    layout: dict[str, Any],
+    *,
+    v_h: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """Unpack low-rank bilateral ``gru_w_hh`` delta ``(3*H, H)`` when ``adapt_gru_hh`` is enabled."""
+    n_hh = int(layout.get("n_hh", 0))
+    if not bool(layout.get("adapt_gru_hh", False)) or n_hh <= 0:
+        return None
+    v = np.asarray(theta, dtype=np.float32).reshape(-1)
+    if int(v.shape[0]) != int(layout["total_dim"]):
+        raise ValueError(
+            f"theta length {v.shape[0]} != expected {layout['total_dim']}"
+        )
+    off = int(layout["n_z"]) + int(layout["n_b"]) + int(layout.get("n_enc", 0))
+    eff_h = int(layout.get("eff_h", layout["hidden_dim"]))
+    r_blocks = v[off : off + n_hh].reshape(3, eff_h, eff_h)
+    if v_h is not None:
+        vh = np.asarray(v_h, dtype=np.float32)  # (H, eff_h)
+        h_dim = int(vh.shape[0])
+        out = np.empty((3 * h_dim, h_dim), dtype=np.float32)
+        for g in range(3):
+            out[g * h_dim : (g + 1) * h_dim, :] = (vh @ r_blocks[g]) @ vh.T
+        return out
+    h_dim = int(layout["hidden_dim"])
+    return r_blocks.reshape(3 * h_dim, h_dim).astype(np.float32, copy=False)
 
 
 def fold_manip_es_delta_into_policy(
@@ -192,6 +226,7 @@ def fold_manip_es_delta_into_policy(
     d_hw, d_hb, d_enc = unpack_manip_es_delta(
         theta, u_torque, layout, v_h=v_h, v_enc=v_enc
     )
+    d_hh = unpack_manip_es_gru_hh_delta(theta, layout, v_h=v_h)
 
     man = compiled._br["manip"]
     new_hw = (man["head_w"] + d_hw).astype(np.float32, copy=False)
@@ -208,6 +243,10 @@ def fold_manip_es_delta_into_policy(
             new_enc[:, base_obs_dim:] + d_enc
         ).astype(np.float32, copy=False)
         br_out["enc_w_f32_b64"] = encode_f32_b64(new_enc.reshape(-1).tolist())
+
+    if d_hh is not None:
+        new_hh = (man["w_hh"] + d_hh).astype(np.float32, copy=False)
+        br_out["gru_w_hh_f32_b64"] = encode_f32_b64(new_hh.reshape(-1).tolist())
 
     if policy_quality is not None:
         out["policy_quality"] = str(policy_quality)
@@ -238,17 +277,21 @@ def _apply_theta_to_compiled(
     *,
     v_h: np.ndarray | None = None,
     v_enc: np.ndarray | None = None,
+    base_w_hh: np.ndarray | None = None,
 ) -> None:
     """Mutate compiled manip branch weights in-place (zero allocation, balance untouched)."""
     d_hw, d_hb, d_enc = unpack_manip_es_delta(
         theta, u_torque, layout, v_h=v_h, v_enc=v_enc
     )
+    d_hh = unpack_manip_es_gru_hh_delta(theta, layout, v_h=v_h)
     man = compiled._br["manip"]
     np.add(base_hw, d_hw, out=man["head_w"])
     np.add(base_hb, d_hb, out=man["head_b"])
     if d_enc is not None:
         base_obs_dim = int(compiled.obs_dim) - int(layout["extra_obs_dim"])
         man["enc_w"][:, base_obs_dim:] = base_enc_w[:, base_obs_dim:] + d_enc
+    if d_hh is not None and base_w_hh is not None:
+        np.add(base_w_hh, d_hh, out=man["w_hh"])
 
 
 def build_gru_manifold_bases(
@@ -1043,6 +1086,7 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
     base_hw = man["head_w"].copy()
     base_hb = man["head_b"].copy()
     base_enc_w = man["enc_w"].copy()
+    base_w_hh = man["w_hh"].copy()
 
     u_torque = np.asarray(cfg_payload["u_torque"], dtype=np.float32)
     v_h = (
@@ -1081,6 +1125,7 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
             "base_hw": base_hw,
             "base_hb": base_hb,
             "base_enc_w": base_enc_w,
+            "base_w_hh": base_w_hh,
             "u_torque": u_torque,
             "v_h": v_h,
             "v_enc": v_enc,
@@ -1118,6 +1163,7 @@ def _eval_es_pair_worker(job: dict[str, Any]) -> dict[str, Any]:
             ctx["layout"],
             v_h=ctx["v_h"],
             v_enc=ctx["v_enc"],
+            base_w_hh=ctx["base_w_hh"],
         )
         tot_r = 0.0
         tot_w = 0.0
@@ -1254,7 +1300,9 @@ def finetune_recurrent_es(
     sigma_head: float = 0.012,
     sigma_bias: float = 0.008,
     sigma_enc: float = 0.015,
+    sigma_hh: float = 0.010,
     adapt_extra_enc: bool = True,
+    adapt_gru_hh: bool = False,
     project_bias: bool = True,
     lr: float = 0.35,
     lr_decay: float = 0.985,
@@ -1325,6 +1373,7 @@ def finetune_recurrent_es(
         out_dim=len(man_idx),
         extra_obs_dim=max(0, int(base_policy["obs_dim"]) - 1515),
         adapt_extra_enc=bool(adapt_extra_enc and int(base_policy["obs_dim"]) > 1515),
+        adapt_gru_hh=bool(adapt_gru_hh),
         project_bias=bool(project_bias),
         hidden_rank=eff_hr,
         enc_rank=eff_er,
@@ -1333,10 +1382,14 @@ def finetune_recurrent_es(
     sigma_vec = np.empty((layout["total_dim"],), dtype=np.float32)
     n_z = int(layout["n_z"])
     n_b = int(layout["n_b"])
+    n_enc = int(layout["n_enc"])
+    n_hh = int(layout.get("n_hh", 0))
     sigma_vec[:n_z] = np.float32(sigma_head)
     sigma_vec[n_z : n_z + n_b] = np.float32(sigma_bias)
-    if int(layout["n_enc"]) > 0:
-        sigma_vec[n_z + n_b :] = np.float32(sigma_enc)
+    if n_enc > 0:
+        sigma_vec[n_z + n_b : n_z + n_b + n_enc] = np.float32(sigma_enc)
+    if n_hh > 0:
+        sigma_vec[n_z + n_b + n_enc :] = np.float32(sigma_hh)
 
     theta = np.zeros((layout["total_dim"],), dtype=np.float32)
     mom = np.zeros_like(theta)
@@ -1510,6 +1563,7 @@ def finetune_recurrent_es(
                             "rank": int(basis_info["rank"]),
                             "hidden_rank": eff_hr,
                             "enc_rank": eff_er,
+                            "adapt_gru_hh": bool(adapt_gru_hh),
                             "explained_variance_ratio": round(
                                 float(basis_info["explained_variance_ratio"]), 4
                             ),
@@ -1593,6 +1647,7 @@ def finetune_recurrent_es(
             "rank": int(basis_info["rank"]),
             "hidden_rank": eff_hr,
             "enc_rank": eff_er,
+            "adapt_gru_hh": bool(adapt_gru_hh),
             "explained_variance_ratio": round(float(basis_info["explained_variance_ratio"]), 4),
             "train_seed": tr_seed,
             "select_seed": sel_seed,
@@ -1641,7 +1696,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sigma-head", type=float, default=0.012)
     parser.add_argument("--sigma-bias", type=float, default=0.008)
     parser.add_argument("--sigma-enc", type=float, default=0.015)
+    parser.add_argument("--sigma-hh", type=float, default=0.010)
     parser.add_argument("--no-adapt-extra-enc", action="store_true")
+    parser.add_argument("--adapt-gru-hh", action="store_true")
     parser.add_argument("--no-project-bias", action="store_true")
     parser.add_argument("--lr", type=float, default=0.35)
     parser.add_argument("--lr-decay", type=float, default=0.985)
@@ -1686,7 +1743,9 @@ def main(argv: list[str] | None = None) -> int:
         sigma_head=args.sigma_head,
         sigma_bias=args.sigma_bias,
         sigma_enc=args.sigma_enc,
+        sigma_hh=args.sigma_hh,
         adapt_extra_enc=not args.no_adapt_extra_enc,
+        adapt_gru_hh=bool(args.adapt_gru_hh),
         project_bias=not args.no_project_bias,
         lr=args.lr,
         lr_decay=args.lr_decay,

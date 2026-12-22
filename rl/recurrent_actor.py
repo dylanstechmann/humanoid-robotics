@@ -974,6 +974,7 @@ class DecoupledGRUSequenceTrainer:
         ep_man_step_weights: Sequence[Any] | None = None,
         torque_ops: dict[str, Any] | None = None,
         torque_loss_weight: float = 0.0,
+        man_weight_cap: float = 1.8,
         rng: Any = None,
     ) -> tuple[float, float]:
         import numpy as np
@@ -1001,7 +1002,9 @@ class DecoupledGRUSequenceTrainer:
         w_all = torch.from_numpy(np.asarray(f0_weights, dtype=np.float32)).to(self.device)
         w_bal = torch.clamp(w_all.index_select(0, bal_idx), 0.6, 2.5).reshape(1, 1, -1)
         w_bal = w_bal / torch.mean(w_bal)
-        w_man = torch.clamp(w_all.index_select(0, man_idx), 0.8, 1.8).reshape(1, 1, -1)
+        w_man = torch.clamp(
+            w_all.index_select(0, man_idx), 0.8, max(1.8, float(man_weight_cap))
+        ).reshape(1, 1, -1)
         w_man = w_man / torch.mean(w_man)
 
         t_w = max(0.0, float(torque_loss_weight))

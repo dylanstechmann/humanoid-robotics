@@ -101,6 +101,7 @@ def _step_domestic_episode(
     fold_window_weight: float = 1.0,
     pinch_window_weight: float = 1.0,
     handoff_weight: float = 1.0,
+    stage2_man_ema_alpha: float = 1.0,
 ) -> dict[str, Any]:
     """Run one domestic episode (teacher/DAgger collection, hybrid, or pure zero-QP eval)."""
     pelvis_id = int(model.body("pelvis").id)
@@ -126,6 +127,10 @@ def _step_domestic_episode(
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
     weight_list: list[float] = []
+    s2_ema_a = float(stage2_man_ema_alpha)
+    use_s2_man_ema = bool(stage1_compiled is not None and 0.0 < s2_ema_a < 1.0)
+    s2_man_idx: list[int] = list(da.load_muscle_branch_partition()[1]) if use_s2_man_ema else []
+    s2_man_ema_buf: np.ndarray | None = None
     ra.reset_any_policy_numpy(compiled)
     ra.reset_any_policy_numpy(stage1_compiled)
     end_tilt = 0.0
@@ -280,6 +285,8 @@ def _step_domestic_episode(
         u_teacher: np.ndarray | None = None
         if in_frozen_s1:
             ctrl = np.asarray(ra.step_any_policy_numpy(stage1_compiled, obs), dtype=np.float64)
+            if use_s2_man_ema:
+                s2_man_ema_buf = ctrl.copy()
             if (
                 float(stage1_end_jitter_sigma) > 0.0
                 and rng is not None
@@ -305,6 +312,14 @@ def _step_domestic_episode(
             t_info: dict[str, Any] | None = None
             if teacher is not None:
                 u_teacher, t_info = teacher.compute_ctrl(model, data)
+                if use_s2_man_ema and s2_man_idx:
+                    u_t_raw = np.asarray(u_teacher, dtype=np.float64)
+                    if s2_man_ema_buf is None:
+                        s2_man_ema_buf = u_t_raw.copy()
+                    else:
+                        s2_man_ema_buf = (1.0 - s2_ema_a) * s2_man_ema_buf + s2_ema_a * u_t_raw
+                    u_teacher = u_t_raw.copy()
+                    u_teacher[s2_man_idx] = s2_man_ema_buf[s2_man_idx]
                 if collect and c_lo <= step_k < c_hi:
                     obs_list.append(obs)
                     act_list.append(np.asarray(u_teacher, dtype=np.float32))
@@ -651,6 +666,7 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
     fold_window_weight = float(job.get("fold_window_weight", 1.0))
     pinch_window_weight = float(job.get("pinch_window_weight", 1.0))
     handoff_weight = float(job.get("handoff_weight", 1.0))
+    stage2_man_ema_alpha = float(job.get("stage2_man_ema_alpha", 1.0))
     compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
     stage1_compiled = (
         ra.compile_any_policy_numpy(stage1_policy_dict)
@@ -816,6 +832,7 @@ def _collect_domestic_episode(job: dict[str, Any]) -> dict[str, Any]:
         fold_window_weight=fold_window_weight,
         pinch_window_weight=pinch_window_weight,
         handoff_weight=handoff_weight,
+        stage2_man_ema_alpha=stage2_man_ema_alpha,
     )
 
 
@@ -1309,6 +1326,8 @@ def distill_domestic_policy(
     flip_window_weight: float = 1.0,
     fold_window_weight: float = 1.0,
     pinch_window_weight: float = 1.0,
+    bal_pinch_weight: float = 1.0,
+    hand_muscle_weight: float = 0.0,
     torque_loss_weight: float = 0.0,
     rescue_tilt_deg: float = 0.0,
     rescue_steps: int = 35,
@@ -1331,6 +1350,8 @@ def distill_domestic_policy(
     stage1_gru_dim: int | None = None,
     stage2_gru_dim: int | None = None,
     stage1_gate_min: int = 0,
+    resume_stage1_path: Path | None = None,
+    stage2_man_ema_alpha: float = 1.0,
 ) -> dict[str, Any]:
     """Run F0-weighted beta-annealed DAgger distillation for a Milestone 22 domestic task."""
     if task not in SUPPORTED_DOMESTIC_TASKS:
@@ -1350,12 +1371,16 @@ def distill_domestic_policy(
             chunk_len=int(chunk_len),
             transition_weight=float(transition_weight),
             pinch_window_weight=float(pinch_window_weight),
+            bal_pinch_weight=float(bal_pinch_weight),
+            hand_muscle_weight=float(hand_muscle_weight),
             torque_loss_weight=float(torque_loss_weight),
             rescue_tilt_deg=float(rescue_tilt_deg),
             rescue_steps=int(rescue_steps),
             use_initial_pose_feedback=bool(use_initial_pose_feedback),
             select_heldout=int(select_heldout),
             stage1_gate_min=int(stage1_gate_min),
+            resume_stage1_path=resume_stage1_path,
+            stage2_man_ema_alpha=float(stage2_man_ema_alpha),
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
@@ -1383,6 +1408,11 @@ def distill_domestic_policy(
     # keeping low-inertia wrist/finger muscles accurately supervised (prevents
     # 50 ms finger-velocity explosions that destabilize closed-loop MLP balance).
     f0_weights = compute_f0_loss_weights(m0, min_weight=0.6, max_weight=2.5)
+    if float(hand_muscle_weight) > 0.0:
+        f0_weights = pmu.apply_hand_muscle_weight_boost(
+            m0, f0_weights, hand_weight=float(hand_muscle_weight)
+        )
+    man_w_cap = max(1.8, float(hand_muscle_weight))
     torque_ops = (
         pmu.build_muscle_torque_operator(m0)
         if (arch == "decoupled_gru" and float(torque_loss_weight) > 0.0)
@@ -1577,6 +1607,26 @@ def distill_domestic_policy(
                 chunk_len=int(chunk_len),
                 lr=lr_now,
                 transition_weight=float(transition_weight),
+                ep_bal_step_weights=(
+                    [
+                        (
+                            1.0
+                            + (float(bal_pinch_weight) - 1.0)
+                            * np.clip(
+                                (sw - 1.0) / max(float(pinch_window_weight) - 1.0, 1e-6),
+                                0.0,
+                                1.0,
+                            )
+                        ).astype(np.float32, copy=False)
+                        for sw in win_w
+                    ]
+                    if (
+                        task == "fruit_juicing"
+                        and float(pinch_window_weight) > 1.0
+                        and float(bal_pinch_weight) > 1.0
+                    )
+                    else None
+                ),
                 ep_man_step_weights=(
                     win_w
                     if (
@@ -1588,6 +1638,7 @@ def distill_domestic_policy(
                 ),
                 torque_ops=torque_ops,
                 torque_loss_weight=float(torque_loss_weight),
+                man_weight_cap=man_w_cap,
                 rng=train_rng,
             )
             train_loss = 0.5 * (lb + lm)
@@ -1766,12 +1817,16 @@ def _distill_hierarchical_fruit_juicing(
     chunk_len: int,
     transition_weight: float,
     pinch_window_weight: float,
+    bal_pinch_weight: float,
+    hand_muscle_weight: float,
     torque_loss_weight: float,
     rescue_tilt_deg: float,
     rescue_steps: int,
     use_initial_pose_feedback: bool,
     select_heldout: int,
     stage1_gate_min: int,
+    resume_stage1_path: Path | None,
+    stage2_man_ema_alpha: float,
     epochs: int,
     lr: float,
     lr_decay: float,
@@ -1798,7 +1853,15 @@ def _distill_hierarchical_fruit_juicing(
     cfg0 = shr.SafetyHarnessConfig()
     spec0, _ = fjq.build_fruit_juicing_scene_spec(rig_config=cfg0, lod="lod0", covering="none")
     m0 = spec0.compile()
-    f0_weights = compute_f0_loss_weights(m0, min_weight=0.6, max_weight=2.5)
+    f0_weights_base = compute_f0_loss_weights(m0, min_weight=0.6, max_weight=2.5)
+    f0_weights = (
+        pmu.apply_hand_muscle_weight_boost(
+            m0, f0_weights_base, hand_weight=float(hand_muscle_weight)
+        )
+        if float(hand_muscle_weight) > 0.0
+        else f0_weights_base
+    )
+    man_w_cap = max(1.8, float(hand_muscle_weight))
     torque_ops = (
         pmu.build_muscle_torque_operator(m0) if float(torque_loss_weight) > 0.0 else None
     )
@@ -1832,7 +1895,24 @@ def _distill_hierarchical_fruit_juicing(
     best_s1_rank: tuple[int, int, int, int, float, float] = (-1, -1, -1, -1, -1e9, -1e9)
     s1_logs: list[dict[str, Any]] = []
 
-    for r_idx in range(int(stage1_rounds)):
+    if resume_stage1_path is not None:
+        best_s1 = json.loads(Path(resume_stage1_path).read_text(encoding="ascii"))
+        ra.validate_recurrent_policy_dict(best_s1)
+        ev1_res = evaluate_fruit_juicing_stage1_hybrid(
+            best_s1,
+            handoff_step=handoff_step,
+            use_initial_pose_feedback=use_initial_pose_feedback,
+            workers=min(int(workers), 3),
+        )
+        best_s1_canon = int(ev1_res["passed_count"])
+        best_s1_eval = ev1_res
+        print(
+            f"[fruit_juicing:S1] RESUMED {resume_stage1_path.name}: "
+            f"hybrid_canon={best_s1_canon}/{ev1_res['total_trials']}",
+            flush=True,
+        )
+
+    for r_idx in () if resume_stage1_path is not None else range(int(stage1_rounds)):
         base_beta = 1.0 if r_idx == 0 else max(float(beta_min), 0.72 * (0.74 ** (r_idx - 1)))
         n_eps = max(int(episodes_per_round), 10) if (r_idx == 0 and int(stage1_rounds) > 1) else int(episodes_per_round)
         jobs = []
@@ -1902,9 +1982,26 @@ def _distill_hierarchical_fruit_juicing(
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
+            ep_bal_step_weights=(
+                [
+                    (
+                        1.0
+                        + (float(bal_pinch_weight) - 1.0)
+                        * np.clip(
+                            (sw - 1.0) / max(float(pinch_window_weight) - 1.0, 1e-6),
+                            0.0,
+                            1.0,
+                        )
+                    ).astype(np.float32, copy=False)
+                    for sw in w_sw1
+                ]
+                if (float(pinch_window_weight) > 1.0 and float(bal_pinch_weight) > 1.0)
+                else None
+            ),
             ep_man_step_weights=(w_sw1 if float(pinch_window_weight) > 1.0 else None),
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
+            man_weight_cap=man_w_cap,
             rng=train_rng,
         )
         tloss = 0.5 * (lb + lm)
@@ -2061,6 +2158,7 @@ def _distill_hierarchical_fruit_juicing(
                     "collect_range": (handoff_step, total_steps),
                     "stage1_end_jitter_sigma": float(s1_jit),
                     "handoff_weight": 3.0,
+                    "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
                 }
             )
         if int(workers) > 1 and len(jobs) > 1:
@@ -2098,15 +2196,28 @@ def _distill_hierarchical_fruit_juicing(
         lb, lm = s2_trainer.train_episodes(
             ep_x2,
             w_act,
-            f0_weights,
+            f0_weights_base,
             epochs=int(epochs),
             ep_batch_size=max(4, min(int(ep_batch_size), len(ep_x2))),
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
-            ep_step_weights=w_sw,
+            ep_bal_step_weights=(
+                [
+                    (
+                        1.0
+                        + (float(bal_pinch_weight) - 1.0)
+                        * np.clip((sw - 1.0) / 2.0, 0.0, 1.0)
+                    ).astype(np.float32, copy=False)
+                    for sw in w_sw
+                ]
+                if float(bal_pinch_weight) > 1.0
+                else None
+            ),
+            ep_man_step_weights=w_sw,
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
+            man_weight_cap=1.8,
             rng=train_rng,
         )
         tloss = 0.5 * (lb + lm)
@@ -2245,6 +2356,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--flip-window-weight", type=float, default=1.0)
     parser.add_argument("--fold-window-weight", type=float, default=1.0)
     parser.add_argument("--pinch-window-weight", type=float, default=1.0)
+    parser.add_argument("--bal-pinch-weight", type=float, default=1.0)
+    parser.add_argument("--hand-muscle-weight", type=float, default=0.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=35)
@@ -2262,6 +2375,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stage1-gru-dim", type=int, default=None)
     parser.add_argument("--stage2-gru-dim", type=int, default=None)
     parser.add_argument("--stage1-gate-min", type=int, default=0)
+    parser.add_argument("--resume-stage1", type=Path, default=None)
+    parser.add_argument("--stage2-man-ema-alpha", type=float, default=1.0)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", choices=("auto", "cuda", "torch_cpu", "numpy"), default="auto")
     parser.add_argument("--out", type=Path, required=True)
@@ -2282,6 +2397,8 @@ def main(argv: list[str] | None = None) -> int:
         flip_window_weight=args.flip_window_weight,
         fold_window_weight=args.fold_window_weight,
         pinch_window_weight=args.pinch_window_weight,
+        bal_pinch_weight=args.bal_pinch_weight,
+        hand_muscle_weight=args.hand_muscle_weight,
         torque_loss_weight=args.torque_loss_weight,
         rescue_tilt_deg=args.rescue_tilt_deg,
         rescue_steps=args.rescue_steps,
@@ -2304,6 +2421,8 @@ def main(argv: list[str] | None = None) -> int:
         stage1_gru_dim=args.stage1_gru_dim,
         stage2_gru_dim=args.stage2_gru_dim,
         stage1_gate_min=args.stage1_gate_min,
+        resume_stage1_path=args.resume_stage1,
+        stage2_man_ema_alpha=args.stage2_man_ema_alpha,
     )
     print(json.dumps(rep, indent=2, sort_keys=True))
     return 0 if rep["passed"] else 1

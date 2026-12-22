@@ -161,7 +161,7 @@ class AnthroM30StdlibTests(unittest.TestCase):
             sc_bundle, raw_bytes=len(sc_bytes), raw_text=sc_text
         )
         self.assertTrue(summary["valid"])
-        self.assertEqual(int(summary["clip_count"]), 13)
+        self.assertGreaterEqual(int(summary["clip_count"]), 13)
         self.assertLessEqual(int(summary["size_bytes"]), esc.MAX_BUNDLE_BYTES)
         self.assertTrue(summary["clips"]["modular_plastic_assembly_gru"]["passed"])
 

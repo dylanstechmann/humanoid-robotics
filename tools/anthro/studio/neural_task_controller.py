@@ -29,6 +29,9 @@ PROMOTED_STUDIO_NEURAL_POLICIES: dict[str, str] = {
     "laundry_handling": (
         "robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json"
     ),
+    "pancake_cooking": (
+        "robots/anthro-01/policies/domestic/trained_pancake_cooking_gru_colab.json"
+    ),
     "bipedal_step": (
         "robots/anthro-01/policies/trained_bipedal_step_gru_colab.json"
     ),

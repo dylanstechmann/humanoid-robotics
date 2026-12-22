@@ -481,6 +481,46 @@ verification:
 
 ---
 
+## Milestone 31: Promoted 9/12 Pancake Cooking GRU, First 3/3 Canonical End-to-End 18.6 s Fruit Juicing Breakthrough, Studio Preset #29 & 14-Clip Showcase Bundle -- Completed (Simulation Only)
+
+> **Status (2026-12-22, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` (`62`-muscle
+> `apply_hand_muscle_weight_boost`, unclamped `man_weight_cap`, `--resume-stage1`,
+> `--stage2-man-ema-alpha`, Stage-2 handoff balance weighting, and opt-in
+> `936`-dim `--adapt-gru-hh` recurrent ES; MuJoCo Studio Preset #29
+> `unwelded_pancake_cooking_neural` with `<= 1e-12` scrub/resume parity;
+> `14/14` showcase bundle at `226.14 KiB <= 250 KiB` SHA-256
+> `8399a5fedb7231766ffd0efbe182d249e70fe3d352cf0d91f193f55bac4af414`; and `34`
+> CI unit test modules). Colab **NVIDIA L4** + local 12-core float64 campaigns
+> (`23.65 CU` total account balance delta from `2,303.30` to `2,279.65 CU`,
+> strictly below the `35.00 CU` budget cap with `0` active sessions verified)
+> promoted the repository's **seventh zero-QP floating-base recurrent GRU**:
+> `pancake_cooking`
+> (`robots/anthro-01/policies/domestic/trained_pancake_cooking_gru_colab.json`,
+> `policy_quality: "distilled_es_pancake_cooking_gru_colab_m31"`, `3.159e-6`
+> 16-step parity), passing **`3/3` (`100%`) canonical + `9/12` (`75.0% >= 9/12`)
+> unseen `seed=9001`** (`11/12` plate landings, `10/12` inverted, `12/12`
+> upright `0.0 N` tether, `0` hot contacts, `0` drops) via two-round ultra-gentle
+> `504`-dim full-horizon low-norm ES with zero demotions across all 7 promoted
+> recurrent policies. Honest non-promoted breakthroughs: `fruit_juicing`
+> shattered the 5-milestone `0/3` 5-finger pinch barrier (`--hand-muscle-weight
+> 6.0` + `enc_w[:, 1515:]` servo ES -> **`9/12` `seed=9001` and `8/12` `seed=7777`
+> Stage-1 cup loads**, `19/24` `seed=30603`, `3/3` canonical hybrid) and with
+> `--stage2-man-ema-alpha 0.30` + `--bal-pinch-weight 1.80` achieved the
+> repository's **first-ever `3/3` (`100%`) canonical end-to-end `18.6 s` zero-QP
+> floating-base juicing** (`85.0 mL`, `0.0 N` tether, `0` pinches, `1.848e-6`
+> parity) and **`5/12` (`41.7%`) unseen `seed=9001` (`9/12` loaded, `7/12`
+> juiced `>= 50 mL`) + `3/12` `seed=7777`**; `sapling_planting` stretch hit
+> `3/3` upright (`0.0 N` tether) with `+31.55 mm` sapling lift on `perturbed_wet`.
+> Next direction (M32): Stage-2 balance recovery ES/DAgger on `fruit_juicing`
+> (`5/12 -> >= 9/12` using `servo3`'s `9/12` Stage-1 base), `sapling_planting`
+> Stage-1 stem-pinch servo ES, and a cross-repo Integration Pulse to sync the
+> 14-clip showcase bundle into `living-settlement-sim`. All safety checks remain
+> simulation-only (`protective_functions_qualified: false`, `BG-001..015`
+> `UNRESOLVED`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP
