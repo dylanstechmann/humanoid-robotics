@@ -33,7 +33,7 @@ Strictly simulation-only (``simulation_only: true``,
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Sequence
 
 STANDARD_GRAVITY_MPS2 = 9.81
 ANTHRO_NU = 416
@@ -76,6 +76,42 @@ HAND_FINGER_MUSCLE_BASE_NAMES: frozenset[str] = frozenset(
         "UI_UB5",
     }
 )
+
+# Canonical wrist actuator base names (6 bases = 12 bilateral actuators).
+WRIST_MUSCLE_BASE_NAMES: frozenset[str] = frozenset(
+    {
+        "ECRL",
+        "ECRB",
+        "ECU",
+        "FCR",
+        "FCU",
+        "PL",
+    }
+)
+
+# Complete manipulation-hand base set (37 bases = 31 finger/thumb + 6 wrist = 74 actuators).
+HAND_MUSCLE_BASE_NAMES: frozenset[str] = HAND_FINGER_MUSCLE_BASE_NAMES | WRIST_MUSCLE_BASE_NAMES
+
+
+def remap_step_window_weights(
+    step_weights: Sequence[Any],
+    *,
+    source_peak_weight: float,
+    target_weight: float,
+) -> list[Any]:
+    """Linearly remap step weights from [1.0, source_peak_weight] to [1.0, target_weight]."""
+    import numpy as np
+
+    denom = max(float(source_peak_weight) - 1.0, 1e-6)
+    tgt = float(target_weight)
+    return [
+        (
+            1.0
+            + (tgt - 1.0)
+            * np.clip((np.asarray(sw, dtype=np.float32) - 1.0) / denom, 0.0, 1.0)
+        ).astype(np.float32, copy=False)
+        for sw in step_weights
+    ]
 
 
 def apply_hand_muscle_weight_boost(

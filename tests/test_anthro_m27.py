@@ -214,7 +214,10 @@ class AnthroM27StdlibTests(unittest.TestCase):
             REPO_ROOT / "tools" / "anthro" / "studio" / "viewer_plugin.py"
         ).read_text(encoding="ascii")
         self.assertIn("unwelded_martian_step_neural", viewer_src)
-        self.assertIn("physics_unwelded_martian_step_neural", viewer_src)
+        self.assertTrue(msg.is_bipedal_step_mode("physics_unwelded_martian_step_neural"))
+        self.assertTrue(msg.is_balance_mode("physics_unwelded_martian_step_neural"))
+        self.assertIn("user_messages.is_bipedal_step_mode(", viewer_src)
+        self.assertIn("user_messages.is_balance_mode(", viewer_src)
         ntc_src = (
             REPO_ROOT / "tools" / "anthro" / "studio" / "neural_task_controller.py"
         ).read_text(encoding="ascii")

@@ -141,39 +141,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         shears = self._trace_court_shear_n
         dom_prim = self._trace_domestic_primary
         mode = snapshot.play_mode
-        is_physics = mode in (
-            "physics_tonic",
-            "physics_smoke_untrained",
-            "physics_policy",
-            "physics_workbench_qp",
-            "physics_pick_place_qp",
-            "physics_vial_to_tote_qp",
-            "physics_bimanual_tote_qp",
-            "physics_stand_balance_qp",
-            "physics_tactile_bimanual_tote_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-            "physics_unwelded_chained_workflow_qp",
-            "physics_unwelded_bipedal_step_qp",
-            "physics_unwelded_bipedal_step_neural",
-            "physics_unwelded_yaw_turn_qp",
-            "physics_unwelded_loco_manip_qp",
-            "physics_unwelded_lunar_step_qp",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-            "physics_unwelded_soccer_goalie_qp",
-            "physics_unwelded_tennis_rally_qp",
-            "physics_unwelded_tennis_rally_neural",
-            "physics_unwelded_fruit_juicing_qp",
-            "physics_unwelded_pancake_cooking_qp",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_qp",
-            "physics_unwelded_laundry_handling_neural",
-            "physics_unwelded_modular_assembly_qp",
-            "physics_unwelded_modular_assembly_neural",
-            "physics_unwelded_sapling_planting_qp",
-        )
+        is_physics = user_messages.is_physics_mode(mode)
         if mode != self._trace_mode:
             self._clear_traces()
             self._trace_mode = mode
@@ -184,18 +152,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         yaw_val = float(getattr(snapshot, "pelvis_yaw_deg", 0.0))
         w_raw = getattr(snapshot, "stance_width_mm", None)
         w_val = 0.0 if w_raw is None else float(w_raw)
-        is_dom_mode = mode in (
-            "physics_unwelded_fruit_juicing_qp",
-            "physics_unwelded_pancake_cooking_qp",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_qp",
-            "physics_unwelded_laundry_handling_neural",
-        )
-        is_asm_mode = mode in (
-            "physics_unwelded_modular_assembly_qp",
-            "physics_unwelded_modular_assembly_neural",
-            "physics_unwelded_sapling_planting_qp",
-        )
+        is_dom_mode = user_messages.is_domestic_mode(mode)
+        is_asm_mode = user_messages.is_assembly_mode(mode)
         tet_val = float(
             getattr(snapshot, "assembly_tether_tension_n", 0.0)
             if is_asm_mode
@@ -334,11 +292,18 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             imgui.TextUnformatted("Status: SIMULATION ONLY / smoke_untrained")
         else:
             imgui.TextUnformatted(f"Status: SIMULATION ONLY / {quality}")
-        imgui.SetItemTooltip(
-            "Digital concept verification only.\n"
-            "smoke_untrained policy is untrained\n"
-            "and not for physical operation."
-        )
+        if ctrl_kind == "neural_gru" or quality != "smoke_untrained":
+            imgui.SetItemTooltip(
+                "Digital concept verification only.\n"
+                f"Active simulation-only policy: {quality}.\n"
+                "Not qualified for physical operation."
+            )
+        else:
+            imgui.SetItemTooltip(
+                "Digital concept verification only.\n"
+                "smoke_untrained policy is untrained\n"
+                "and not for physical operation."
+            )
         imgui.TextUnformatted(f"Workspace: {_short_path(_STUDIO_DIR)}")
         imgui.SetItemTooltip(
             "Hot-reloaded files (workspace)\n"
@@ -470,7 +435,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             (
                 "unwelded_pancake_cooking_neural",
                 "Pancake Cooking (Neural GRU)###PresetUnweldedPancakeNeuralBtn",
-                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU pancake scoop & 180-deg flip (9/12 held-out).",
+                "One-click zero-QP promoted recurrent\nneural GRU pancake scoop & 180-deg flip\n(9/12 held-out).",
             ),
             (
                 "unwelded_laundry_handling",
@@ -828,15 +793,10 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     ),
                     ("Policy Quality", policy_quality),
                 ]
-                if s.play_mode in (
-                    "physics_workbench_qp",
-                    "physics_pick_place_qp",
-                    "physics_vial_to_tote_qp",
-                    "physics_bimanual_tote_qp",
-                    "physics_tactile_bimanual_tote_qp",
-                    "physics_unwelded_pick_place_qp",
-                    "physics_unwelded_vial_to_tote_qp",
-                    "physics_unwelded_bimanual_tote_qp",
+                if (
+                    user_messages.is_workbench_qp_mode(s.play_mode)
+                    or user_messages.is_pick_place_mode(s.play_mode)
+                    or user_messages.is_bimanual_mode(s.play_mode)
                 ):
                     telemetry_rows.append(
                         (
@@ -844,12 +804,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(getattr(s, 'qp_wrist_error_mm', 0.0)):.2f} mm",
                         )
                     )
-                if s.play_mode in (
-                    "physics_pick_place_qp",
-                    "physics_vial_to_tote_qp",
-                    "physics_unwelded_pick_place_qp",
-                    "physics_unwelded_vial_to_tote_qp",
-                ):
+                if user_messages.is_pick_place_mode(s.play_mode):
                     telemetry_rows.append(
                         (
                             "Pick/Place Phase",
@@ -921,11 +876,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     else:
                         reactive_label = "-"
                     telemetry_rows.append(("Reactive Grasp", reactive_label))
-                if s.play_mode in (
-                    "physics_bimanual_tote_qp",
-                    "physics_tactile_bimanual_tote_qp",
-                    "physics_unwelded_bimanual_tote_qp",
-                ):
+                if user_messages.is_bimanual_mode(s.play_mode):
                     bm_r = getattr(s, "bimanual_right_force_n", None)
                     bm_l = getattr(s, "bimanual_left_force_n", None)
                     bm_lift = getattr(s, "bimanual_tote_lift_mm", None)
@@ -1017,7 +968,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             else "-",
                         )
                     )
-                if s.play_mode == "physics_unwelded_chained_workflow_qp":
+                if user_messages.is_chained_mode(s.play_mode):
                     ch_stage = int(getattr(s, "chained_stage", 0))
                     stage_lbl = (
                         "1: Vial -> Tote"
@@ -1115,14 +1066,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(ch_shift):.2f} mm" if ch_shift is not None else "-",
                         )
                     )
-                if s.play_mode in (
-                    "physics_unwelded_bipedal_step_qp",
-                    "physics_unwelded_bipedal_step_neural",
-                    "physics_unwelded_yaw_turn_qp",
-                    "physics_unwelded_lunar_step_qp",
-                    "physics_unwelded_lunar_step_neural",
-                    "physics_unwelded_martian_step_neural",
-                ):
+                if user_messages.is_bipedal_step_mode(s.play_mode):
                     st_r_clr = getattr(s, "step_r_foot_clearance_mm", None)
                     st_l_clr = getattr(s, "step_l_foot_clearance_mm", None)
                     st_sw_clr = getattr(s, "step_swing_foot_clearance_mm", None)
@@ -1183,7 +1127,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(st_width):.1f} mm" if st_width is not None else "-",
                         )
                     )
-                if s.play_mode == "physics_unwelded_loco_manip_qp":
+                if user_messages.is_loco_manip_mode(s.play_mode):
                     lm_stage = int(getattr(s, "loco_manip_stage", 0))
                     lm_lbl = (
                         "1: Approach Walk"
@@ -1216,11 +1160,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(lm_w):.1f} mm" if lm_w is not None else "-",
                         )
                     )
-                if s.play_mode in (
-                    "physics_unwelded_soccer_goalie_qp",
-                    "physics_unwelded_tennis_rally_qp",
-                    "physics_unwelded_tennis_rally_neural",
-                ):
+                if user_messages.is_sports_mode(s.play_mode):
                     telemetry_rows.append(
                         ("Sports Phase", str(getattr(s, "sports_phase", "") or "-"))
                     )
@@ -1262,12 +1202,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{str(getattr(s, 'sports_shot_outcome', '') or '-')}",
                         )
                     )
-                if s.play_mode in (
-                    "physics_unwelded_fruit_juicing_qp",
-                    "physics_unwelded_pancake_cooking_qp",
-                    "physics_unwelded_laundry_handling_qp",
-                    "physics_unwelded_laundry_handling_neural",
-                ):
+                if user_messages.is_domestic_mode(s.play_mode):
                     telemetry_rows.append(
                         ("Domestic Phase", str(getattr(s, "domestic_phase", "") or "-"))
                     )
@@ -1297,11 +1232,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{int(getattr(s, 'domestic_non_rubber_contacts', 0))}",
                         )
                     )
-                if s.play_mode in (
-                    "physics_unwelded_modular_assembly_qp",
-                    "physics_unwelded_modular_assembly_neural",
-                    "physics_unwelded_sapling_planting_qp",
-                ):
+                if user_messages.is_assembly_mode(s.play_mode):
                     telemetry_rows.append(
                         ("Assembly Phase", str(getattr(s, "assembly_phase", "") or "-"))
                     )
@@ -1330,28 +1261,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 if abs(grav_g - 1.0) > 1e-4 or phys_cov != "none":
                     telemetry_rows.append(("Gravity", f"{grav_g:.3f} g"))
                     telemetry_rows.append(("Physical Covering", phys_cov))
-                if s.play_mode in (
-                    "physics_stand_balance_qp",
-                    "physics_unwelded_pick_place_qp",
-                    "physics_unwelded_vial_to_tote_qp",
-                    "physics_unwelded_bimanual_tote_qp",
-                    "physics_unwelded_chained_workflow_qp",
-                    "physics_unwelded_bipedal_step_qp",
-                    "physics_unwelded_bipedal_step_neural",
-                    "physics_unwelded_yaw_turn_qp",
-                    "physics_unwelded_loco_manip_qp",
-                    "physics_unwelded_lunar_step_qp",
-                    "physics_unwelded_lunar_step_neural",
-                    "physics_unwelded_soccer_goalie_qp",
-                    "physics_unwelded_tennis_rally_qp",
-                    "physics_unwelded_fruit_juicing_qp",
-                    "physics_unwelded_pancake_cooking_qp",
-                    "physics_unwelded_laundry_handling_qp",
-                    "physics_unwelded_laundry_handling_neural",
-                    "physics_unwelded_modular_assembly_qp",
-                    "physics_unwelded_modular_assembly_neural",
-                    "physics_unwelded_sapling_planting_qp",
-                ):
+                if user_messages.is_balance_mode(s.play_mode):
                     telemetry_rows.append(
                         (
                             "Pelvis Tilt",
@@ -1390,39 +1300,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         ):
             return
         xs, coms, tilts, rfs, lfs, sws = self._ensure_trace_buffers()
-        is_physics = self.state.play_mode in (
-            "physics_tonic",
-            "physics_smoke_untrained",
-            "physics_policy",
-            "physics_workbench_qp",
-            "physics_pick_place_qp",
-            "physics_vial_to_tote_qp",
-            "physics_bimanual_tote_qp",
-            "physics_stand_balance_qp",
-            "physics_tactile_bimanual_tote_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-            "physics_unwelded_chained_workflow_qp",
-            "physics_unwelded_bipedal_step_qp",
-            "physics_unwelded_bipedal_step_neural",
-            "physics_unwelded_yaw_turn_qp",
-            "physics_unwelded_loco_manip_qp",
-            "physics_unwelded_lunar_step_qp",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-            "physics_unwelded_soccer_goalie_qp",
-            "physics_unwelded_tennis_rally_qp",
-            "physics_unwelded_tennis_rally_neural",
-            "physics_unwelded_fruit_juicing_qp",
-            "physics_unwelded_pancake_cooking_qp",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_qp",
-            "physics_unwelded_laundry_handling_neural",
-            "physics_unwelded_modular_assembly_qp",
-            "physics_unwelded_modular_assembly_neural",
-            "physics_unwelded_sapling_planting_qp",
-        )
+        is_physics = user_messages.is_physics_mode(self.state.play_mode)
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
 
@@ -1436,31 +1314,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             finally:
                 implot.EndPlot()
 
-        if self.state.play_mode in (
-            "physics_stand_balance_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-            "physics_unwelded_chained_workflow_qp",
-            "physics_unwelded_bipedal_step_qp",
-            "physics_unwelded_bipedal_step_neural",
-            "physics_unwelded_yaw_turn_qp",
-            "physics_unwelded_loco_manip_qp",
-            "physics_unwelded_lunar_step_qp",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-            "physics_unwelded_soccer_goalie_qp",
-            "physics_unwelded_tennis_rally_qp",
-            "physics_unwelded_tennis_rally_neural",
-            "physics_unwelded_fruit_juicing_qp",
-            "physics_unwelded_pancake_cooking_qp",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_qp",
-            "physics_unwelded_laundry_handling_neural",
-            "physics_unwelded_modular_assembly_qp",
-            "physics_unwelded_modular_assembly_neural",
-            "physics_unwelded_sapling_planting_qp",
-        ):
+        if user_messages.is_balance_mode(self.state.play_mode):
             if implot.BeginPlot(
                 "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
             ):
@@ -1471,25 +1325,13 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 finally:
                     implot.EndPlot()
 
-        if self.state.play_mode in (
-            "physics_unwelded_fruit_juicing_qp",
-            "physics_unwelded_pancake_cooking_qp",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_qp",
-            "physics_unwelded_laundry_handling_neural",
-            "physics_unwelded_modular_assembly_qp",
-            "physics_unwelded_modular_assembly_neural",
-            "physics_unwelded_sapling_planting_qp",
-        ):
+        is_dom_trace = user_messages.is_domestic_mode(self.state.play_mode)
+        is_asm_trace = user_messages.is_assembly_mode(self.state.play_mode)
+        if is_dom_trace or is_asm_trace:
             assert self._trace_domestic_primary is not None and self._trace_tether_n is not None
             plot_title = (
                 "Assembly XY Error & Tether##AnthroAssemblyPlot"
-                if self.state.play_mode
-                in (
-                    "physics_unwelded_modular_assembly_qp",
-                    "physics_unwelded_modular_assembly_neural",
-                    "physics_unwelded_sapling_planting_qp",
-                )
+                if is_asm_trace
                 else "Domestic Metric & Tether##AnthroDomesticPlot"
             )
             if implot.BeginPlot(
@@ -1504,11 +1346,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 finally:
                     implot.EndPlot()
 
-        if self.state.play_mode in (
-            "physics_unwelded_soccer_goalie_qp",
-            "physics_unwelded_tennis_rally_qp",
-            "physics_unwelded_tennis_rally_neural",
-        ):
+        if user_messages.is_sports_mode(self.state.play_mode):
             assert self._trace_tether_n is not None and self._trace_court_shear_n is not None
             if implot.BeginPlot(
                 "Safety Harness & Court Shear##AnthroSportsSafetyPlot",
@@ -1522,14 +1360,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 finally:
                     implot.EndPlot()
 
-        if self.state.play_mode in (
-            "physics_unwelded_bipedal_step_qp",
-            "physics_unwelded_bipedal_step_neural",
-            "physics_unwelded_yaw_turn_qp",
-            "physics_unwelded_lunar_step_qp",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-        ):
+        if user_messages.is_bipedal_step_mode(self.state.play_mode):
             if implot.BeginPlot(
                 "Swing Foot Clearance##AnthroSwingClearancePlot",
                 imgui.Vec2(-1.0, 110.0),
@@ -1541,13 +1372,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 finally:
                     implot.EndPlot()
 
-        if self.state.play_mode in (
-            "physics_unwelded_yaw_turn_qp",
-            "physics_unwelded_loco_manip_qp",
-            "physics_unwelded_lunar_step_qp",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-        ):
+        if user_messages.is_yaw_width_trace_mode(self.state.play_mode):
             assert self._trace_yaw_deg is not None and self._trace_stance_w is not None
             if implot.BeginPlot(
                 "Pelvis Yaw & Stance Width##AnthroYawWidthPlot",

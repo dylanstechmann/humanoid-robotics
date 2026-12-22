@@ -252,6 +252,10 @@ def fold_manip_es_delta_into_policy(
         out["policy_quality"] = str(policy_quality)
     meta = dict(out.get("training_metadata", {}))
     if es_metadata:
+        if isinstance(meta.get("m30_closed_loop_es"), dict):
+            history = list(meta.get("m30_closed_loop_es_history", []))
+            history.append(dict(meta["m30_closed_loop_es"]))
+            meta["m30_closed_loop_es_history"] = history
         meta["m30_closed_loop_es"] = dict(es_metadata)
     out["training_metadata"] = meta
 
@@ -290,7 +294,9 @@ def _apply_theta_to_compiled(
     if d_enc is not None:
         base_obs_dim = int(compiled.obs_dim) - int(layout["extra_obs_dim"])
         man["enc_w"][:, base_obs_dim:] = base_enc_w[:, base_obs_dim:] + d_enc
-    if d_hh is not None and base_w_hh is not None:
+    if d_hh is not None:
+        if base_w_hh is None:
+            raise ValueError("base_w_hh is required when adapt_gru_hh is enabled")
         np.add(base_w_hh, d_hh, out=man["w_hh"])
 
 
@@ -1081,12 +1087,13 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
     os.environ["MKL_NUM_THREADS"] = "1"
 
     base_policy = cfg_payload["base_policy"]
+    layout = dict(cfg_payload["layout"])
     compiled = ra.compile_recurrent_policy_numpy(base_policy)
     man = compiled._br["manip"]
     base_hw = man["head_w"].copy()
     base_hb = man["head_b"].copy()
     base_enc_w = man["enc_w"].copy()
-    base_w_hh = man["w_hh"].copy()
+    base_w_hh = man["w_hh"].copy() if bool(layout.get("adapt_gru_hh", False)) else None
 
     u_torque = np.asarray(cfg_payload["u_torque"], dtype=np.float32)
     v_h = (
@@ -1099,7 +1106,6 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
         if cfg_payload.get("v_enc") is not None
         else None
     )
-    layout = dict(cfg_payload["layout"])
     ckpt_step = int(cfg_payload["checkpoint_step"])
     scenarios = list(cfg_payload["scenarios"])
     canon_weight = float(cfg_payload.get("canon_weight", 1.5))
@@ -1323,6 +1329,8 @@ def finetune_recurrent_es(
     """Run frozen-balance bilateral-SVD torque-space antithetic ARS/NES fine-tuning."""
     if task not in SUPPORTED_ES_TASKS:
         raise ValueError(f"Unsupported task {task!r}; expected {SUPPORTED_ES_TASKS}")
+    if bool(adapt_gru_hh) and int(hidden_rank) <= 0:
+        raise ValueError("--adapt-gru-hh requires --hidden-rank > 0")
 
     t0 = time.monotonic()
     base_policy = json.loads(base_policy_path.read_text(encoding="ascii"))
@@ -1564,6 +1572,9 @@ def finetune_recurrent_es(
                             "hidden_rank": eff_hr,
                             "enc_rank": eff_er,
                             "adapt_gru_hh": bool(adapt_gru_hh),
+                            "sigma_hh": float(sigma_hh),
+                            "n_hh": int(n_hh),
+                            "best_theta_l2": round(float(np.linalg.norm(cand_th)), 4),
                             "explained_variance_ratio": round(
                                 float(basis_info["explained_variance_ratio"]), 4
                             ),
@@ -1648,6 +1659,9 @@ def finetune_recurrent_es(
             "hidden_rank": eff_hr,
             "enc_rank": eff_er,
             "adapt_gru_hh": bool(adapt_gru_hh),
+            "sigma_hh": float(sigma_hh),
+            "n_hh": int(n_hh),
+            "best_theta_l2": round(float(np.linalg.norm(best_theta)), 4),
             "explained_variance_ratio": round(float(basis_info["explained_variance_ratio"]), 4),
             "train_seed": tr_seed,
             "select_seed": sel_seed,
@@ -1696,9 +1710,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sigma-head", type=float, default=0.012)
     parser.add_argument("--sigma-bias", type=float, default=0.008)
     parser.add_argument("--sigma-enc", type=float, default=0.015)
-    parser.add_argument("--sigma-hh", type=float, default=0.010)
+    parser.add_argument(
+        "--sigma-hh",
+        type=float,
+        default=0.010,
+        help="ES exploration std for low-rank gru_w_hh perturbations when --adapt-gru-hh is set",
+    )
     parser.add_argument("--no-adapt-extra-enc", action="store_true")
-    parser.add_argument("--adapt-gru-hh", action="store_true")
+    parser.add_argument(
+        "--adapt-gru-hh",
+        action="store_true",
+        help="Adapt low-rank bilateral manip gru_w_hh recurrent matrix (requires --hidden-rank > 0)",
+    )
     parser.add_argument("--no-project-bias", action="store_true")
     parser.add_argument("--lr", type=float, default=0.35)
     parser.add_argument("--lr-decay", type=float, default=0.985)

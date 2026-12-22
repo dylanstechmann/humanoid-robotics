@@ -170,7 +170,10 @@ class AnthroM28StdlibTests(unittest.TestCase):
             REPO_ROOT / "tools" / "anthro" / "studio" / "viewer_plugin.py"
         ).read_text(encoding="ascii")
         self.assertIn("unwelded_tennis_rally_neural", viewer_src)
-        self.assertIn("physics_unwelded_tennis_rally_neural", viewer_src)
+        self.assertTrue(msg.is_sports_mode("physics_unwelded_tennis_rally_neural"))
+        self.assertTrue(msg.is_balance_mode("physics_unwelded_tennis_rally_neural"))
+        self.assertIn("user_messages.is_sports_mode(", viewer_src)
+        self.assertIn("user_messages.is_balance_mode(", viewer_src)
         ntc_src = (
             REPO_ROOT / "tools" / "anthro" / "studio" / "neural_task_controller.py"
         ).read_text(encoding="ascii")

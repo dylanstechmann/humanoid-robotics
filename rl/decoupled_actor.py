@@ -34,50 +34,11 @@ import xml.etree.ElementTree as ET
 from typing import Any, Sequence
 
 from rl.export_policy import ACTION_DIM, DEFAULT_PHYSICS_XML_PATH, encode_f32_b64
+from rl.physics_ml_utils import HAND_MUSCLE_BASE_NAMES
 
 # Canonical anatomical muscle classification matching tools/anthro/studio/messages.py
-# (replicated here without importing mujoco.studio so this module stays pure-stdlib).
-_HAND_MUSCLE_BASES: frozenset[str] = frozenset(
-    (
-        "ECRL",
-        "ECRB",
-        "ECU",
-        "FCR",
-        "FCU",
-        "PL",
-        "FDS5",
-        "FDS4",
-        "FDS3",
-        "FDS2",
-        "FDP5",
-        "FDP4",
-        "FDP3",
-        "FDP2",
-        "EDC5",
-        "EDC4",
-        "EDC3",
-        "EDC2",
-        "EDM",
-        "EIP",
-        "EPL",
-        "EPB",
-        "FPL",
-        "APL",
-        "OP",
-        "RI2",
-        "LU_RB2",
-        "UI_UB2",
-        "RI3",
-        "LU_RB3",
-        "UI_UB3",
-        "RI4",
-        "LU_RB4",
-        "UI_UB4",
-        "RI5",
-        "LU_RB5",
-        "UI_UB5",
-    )
-)
+# (shared via rl.physics_ml_utils so this module stays pure-stdlib with zero duplication).
+_HAND_MUSCLE_BASES: frozenset[str] = HAND_MUSCLE_BASE_NAMES
 
 _ARM_MUSCLE_BASES: frozenset[str] = frozenset(
     (

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+import functools
 import json
 import math
 import multiprocessing
@@ -73,6 +74,12 @@ from tools.anthro import (  # noqa: E402
     stand_balance_qp as sbq,
     workbench_reach_qp as wqp,
 )
+
+
+@functools.lru_cache(maxsize=1)
+def _get_manip_muscle_indices() -> tuple[int, ...]:
+    """Return cached 126 manipulation-branch actuator indices."""
+    return da.load_muscle_branch_partition()[1]
 
 
 def _sync_teacher_aprev(teacher: Any, ctrl: np.ndarray) -> None:
@@ -126,10 +133,9 @@ def _step_assembly_episode(
     stop_step: int | None = None,
     stage1_end_jitter_sigma: float = 0.0,
     pinch_window_weight: float = 1.0,
-    bal_pinch_weight: float = 1.0,
-    hand_muscle_weight: float = 0.0,
     dock_window_weight: float = 1.0,
     handoff_weight: float = 1.0,
+    stage2_man_ema_alpha: float = 1.0,
 ) -> dict[str, Any]:
     """Run one Milestone 23 episode (teacher/DAgger collection, hybrid, or pure zero-QP eval)."""
     pelvis_id = int(model.body("pelvis").id)
@@ -177,6 +183,10 @@ def _step_assembly_episode(
     obs_list: list[np.ndarray] = []
     act_list: list[np.ndarray] = []
     weight_list: list[float] = []
+    s2_ema_a = float(stage2_man_ema_alpha)
+    use_s2_man_ema = bool(stage1_compiled is not None and 0.0 < s2_ema_a < 1.0)
+    s2_man_idx: list[int] = list(_get_manip_muscle_indices()) if use_s2_man_ema else []
+    s2_man_ema_buf: np.ndarray | None = None
     ra.reset_any_policy_numpy(compiled)
     ra.reset_any_policy_numpy(stage1_compiled)
     rescue_rem = 0
@@ -228,6 +238,8 @@ def _step_assembly_episode(
                 0.0,
                 1.0,
             )
+            if use_s2_man_ema:
+                s2_man_ema_buf = ctrl.copy()
             if (
                 float(stage1_end_jitter_sigma) > 0.0
                 and rng is not None
@@ -251,6 +263,14 @@ def _step_assembly_episode(
             if teacher is not None:
                 u_teacher, _ = teacher.compute_ctrl(model, data, ctrl_step=k, dt_ctrl=dt_ctrl)
                 u_teacher = np.clip(np.asarray(u_teacher, dtype=np.float64), 0.0, 1.0)
+                if use_s2_man_ema and s2_man_idx:
+                    u_t_raw = u_teacher
+                    if s2_man_ema_buf is None:
+                        s2_man_ema_buf = u_t_raw.copy()
+                    else:
+                        s2_man_ema_buf = (1.0 - s2_ema_a) * s2_man_ema_buf + s2_ema_a * u_t_raw
+                    u_teacher = u_t_raw.copy()
+                    u_teacher[s2_man_idx] = s2_man_ema_buf[s2_man_idx]
 
             u_policy: np.ndarray | None = None
             if compiled is not None:
@@ -523,6 +543,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
     pinch_window_weight = float(payload.get("pinch_window_weight", 1.0))
     dock_window_weight = float(payload.get("dock_window_weight", 1.0))
     handoff_weight = float(payload.get("handoff_weight", 1.0))
+    stage2_man_ema_alpha = float(payload.get("stage2_man_ema_alpha", 1.0))
 
     rng = np.random.default_rng(ep_seed)
     if task == "modular_plastic_assembly":
@@ -624,6 +645,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         pinch_window_weight=pinch_window_weight,
         dock_window_weight=dock_window_weight,
         handoff_weight=handoff_weight,
+        stage2_man_ema_alpha=stage2_man_ema_alpha,
     )
     obs = res.pop("obs")
     act = res.pop("act")
@@ -883,6 +905,7 @@ class _DecoupledTorchTrainer:
         batch_size: int,
         lr: float,
         rng: np.random.Generator,
+        man_weight_cap: float = 1.8,
     ) -> tuple[float, float]:
         torch = self._torch
         opt_bal = torch.optim.AdamW(
@@ -908,7 +931,9 @@ class _DecoupledTorchTrainer:
         w_all = torch.from_numpy(f0_weights.astype(np.float32)).to(self.device)
         w_bal = torch.clamp(w_all.index_select(0, bal_idx), 0.6, 2.5).reshape(1, -1)
         w_bal = w_bal / torch.mean(w_bal)
-        w_man = torch.clamp(w_all.index_select(0, man_idx), 0.8, 1.8).reshape(1, -1)
+        w_man = torch.clamp(
+            w_all.index_select(0, man_idx), 0.8, max(1.8, float(man_weight_cap))
+        ).reshape(1, -1)
         w_man = w_man / torch.mean(w_man)
 
         n = int(x_t.shape[0])
@@ -984,13 +1009,31 @@ def distill_assembly_policy(
     stage1_gru_dim: int | None = None,
     stage2_gru_dim: int | None = None,
     stage1_gate_min: int = 0,
-    resume_stage1_path: Path | None = None,
+    resume_stage1_path: Path | str | None = None,
+    stage2_man_ema_alpha: float = 1.0,
+    stage2_bal_handoff_weight: float | None = None,
 ) -> dict[str, Any]:
     """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23/24 task."""
     if task not in SUPPORTED_ASSEMBLY_TASKS:
         raise ValueError(f"Unsupported assembly task {task!r}")
     if arch not in ("decoupled", "decoupled_gru", "mlp"):
         raise ValueError(f"Unsupported arch {arch!r}")
+    resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
+    if resume_p is not None and not (bool(hierarchical) and task == "sapling_planting"):
+        raise ValueError("--resume-stage1 requires --hierarchical with --task sapling_planting")
+    if not math.isfinite(float(stage2_man_ema_alpha)) or not (
+        0.0 < float(stage2_man_ema_alpha) <= 1.0
+    ):
+        raise ValueError(
+            f"stage2_man_ema_alpha must be finite in (0.0, 1.0], got {stage2_man_ema_alpha!r}"
+        )
+    if stage2_bal_handoff_weight is not None and (
+        not math.isfinite(float(stage2_bal_handoff_weight))
+        or float(stage2_bal_handoff_weight) <= 0.0
+    ):
+        raise ValueError(
+            f"stage2_bal_handoff_weight must be finite and > 0.0, got {stage2_bal_handoff_weight!r}"
+        )
     if hierarchical:
         if task != "sapling_planting":
             raise ValueError("--hierarchical assembly distillation is currently only for sapling_planting")
@@ -1014,7 +1057,13 @@ def distill_assembly_policy(
             use_initial_pose_feedback=bool(use_initial_pose_feedback),
             select_heldout=int(select_heldout),
             stage1_gate_min=int(stage1_gate_min),
-            resume_stage1_path=resume_stage1_path,
+            resume_stage1_path=resume_p,
+            stage2_man_ema_alpha=float(stage2_man_ema_alpha),
+            stage2_bal_handoff_weight=(
+                float(stage2_bal_handoff_weight)
+                if stage2_bal_handoff_weight is not None
+                else None
+            ),
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
@@ -1257,18 +1306,11 @@ def distill_assembly_policy(
                 lr=lr_now,
                 transition_weight=float(transition_weight),
                 ep_bal_step_weights=(
-                    [
-                        (
-                            1.0
-                            + (float(bal_pinch_weight) - 1.0)
-                            * np.clip(
-                                (sw - 1.0) / max(float(pinch_window_weight) - 1.0, 1e-6),
-                                0.0,
-                                1.0,
-                            )
-                        ).astype(np.float32, copy=False)
-                        for sw in win_w
-                    ]
+                    pmu.remap_step_window_weights(
+                        win_w,
+                        source_peak_weight=float(pinch_window_weight),
+                        target_weight=float(bal_pinch_weight),
+                    )
                     if (
                         task == "sapling_planting"
                         and float(pinch_window_weight) > 1.0
@@ -1306,6 +1348,8 @@ def distill_assembly_policy(
                     "gru_dim": int(gru_dim),
                     "chunk_len": int(chunk_len),
                     "torque_loss_weight": float(torque_loss_weight),
+                    "hand_muscle_weight": float(hand_muscle_weight),
+                    "bal_pinch_weight": float(bal_pinch_weight),
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     **loss_info,
@@ -1314,7 +1358,14 @@ def distill_assembly_policy(
         else:
             if isinstance(trainer, _DecoupledTorchTrainer):
                 lb, lm = trainer.train_epochs(
-                    x_norm, y_all, f0_w, epochs=epochs, batch_size=batch_size, lr=lr_now, rng=rng
+                    x_norm,
+                    y_all,
+                    f0_w,
+                    epochs=epochs,
+                    batch_size=batch_size,
+                    lr=lr_now,
+                    rng=rng,
+                    man_weight_cap=man_w_cap,
                 )
                 layers = trainer.to_policy_layers()
                 loss_info = {"loss_bal": round(lb, 6), "loss_man": round(lm, 6)}
@@ -1356,6 +1407,8 @@ def distill_assembly_policy(
                     "total_samples": int(x_all.shape[0]),
                     "bal_hidden": list(bal_hidden),
                     "man_hidden": list(man_hidden),
+                    "hand_muscle_weight": float(hand_muscle_weight),
+                    "bal_pinch_weight": float(bal_pinch_weight),
                     **loss_info,
                 },
             )
@@ -1460,7 +1513,9 @@ def _distill_hierarchical_sapling_planting(
     use_initial_pose_feedback: bool,
     select_heldout: int,
     stage1_gate_min: int,
-    resume_stage1_path: Path | None,
+    resume_stage1_path: Path | str | None,
+    stage2_man_ema_alpha: float = 1.0,
+    stage2_bal_handoff_weight: float | None = None,
     epochs: int,
     lr: float,
     lr_decay: float,
@@ -1476,6 +1531,38 @@ def _distill_hierarchical_sapling_planting(
     import torch  # noqa: F401
 
     from rl import heldout_eval as he
+
+    resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
+    if not math.isfinite(float(stage2_man_ema_alpha)) or not (
+        0.0 < float(stage2_man_ema_alpha) <= 1.0
+    ):
+        raise ValueError(
+            f"stage2_man_ema_alpha must be finite in (0.0, 1.0], got {stage2_man_ema_alpha!r}"
+        )
+    if stage2_bal_handoff_weight is not None and (
+        not math.isfinite(float(stage2_bal_handoff_weight))
+        or float(stage2_bal_handoff_weight) <= 0.0
+    ):
+        raise ValueError(
+            f"stage2_bal_handoff_weight must be finite and > 0.0, got {stage2_bal_handoff_weight!r}"
+        )
+
+    best_s1: dict[str, Any] | None = None
+    if resume_p is not None:
+        best_s1 = json.loads(resume_p.read_text(encoding="ascii"))
+        ra.validate_recurrent_policy_dict(best_s1)
+        if best_s1.get("schema") != ra.RECURRENT_POLICY_SCHEMA:
+            raise ValueError(
+                f"Resumed Stage-1 policy schema {best_s1.get('schema')!r} != {ra.RECURRENT_POLICY_SCHEMA!r}"
+            )
+        if best_s1.get("task") != "sapling_planting":
+            raise ValueError(
+                f"Resumed Stage-1 policy task {best_s1.get('task')!r} != 'sapling_planting'"
+            )
+        if int(best_s1.get("obs_dim", -1)) != ASSEMBLY_OBS_DIM:
+            raise ValueError(
+                f"Resumed Stage-1 policy obs_dim {best_s1.get('obs_dim')!r} != {ASSEMBLY_OBS_DIM}"
+            )
 
     t_start = time.monotonic()
     handoff_step = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
@@ -1528,13 +1615,15 @@ def _distill_hierarchical_sapling_planting(
         return dx, dy, ms, (0.0, 0.0, 0.0), 0.0, 0.0
 
     # ---------------- Phase 1: Skill 1 (0..handoff_step-1) ----------------
-    s1_trainer = ra.DecoupledGRUSequenceTrainer(
-        ASSEMBLY_OBS_DIM,
-        bal_dim=int(gru_dim),
-        man_dim=int(gru_dim),
-        seed=int(seed),
-        device=device,
-    )
+    s1_trainer: ra.DecoupledGRUSequenceTrainer | None = None
+    if resume_p is None:
+        s1_trainer = ra.DecoupledGRUSequenceTrainer(
+            ASSEMBLY_OBS_DIM,
+            bal_dim=int(gru_dim),
+            man_dim=int(gru_dim),
+            seed=int(seed),
+            device=device,
+        )
     s1_obs: list[np.ndarray] = []
     s1_act: list[np.ndarray] = []
     s1_w: list[np.ndarray] = []
@@ -1542,15 +1631,13 @@ def _distill_hierarchical_sapling_planting(
     s1_mean: np.ndarray | None = None
     s1_std: np.ndarray | None = None
     cur_s1: dict[str, Any] | None = None
-    best_s1: dict[str, Any] | None = None
     best_s1_canon = 0
     best_s1_eval: dict[str, Any] | None = None
     best_s1_score = -1e9
     s1_hist: list[dict[str, Any]] = []
 
-    if resume_stage1_path is not None:
-        best_s1 = json.loads(Path(resume_stage1_path).read_text(encoding="ascii"))
-        ra.validate_recurrent_policy_dict(best_s1)
+    if resume_p is not None:
+        assert best_s1 is not None
         ev1_res = evaluate_sapling_stage1_hybrid(
             best_s1,
             handoff_step=handoff_step,
@@ -1559,18 +1646,27 @@ def _distill_hierarchical_sapling_planting(
         )
         best_s1_canon = int(ev1_res["passed_count"])
         best_s1_eval = ev1_res
+        s1_hist.append(
+            {
+                "stage": "stage1",
+                "resumed": True,
+                "path": resume_p.name,
+                "round": 0,
+                "hybrid_canon": f"{best_s1_canon}/{ev1_res['total_trials']}",
+            }
+        )
         print(
             json.dumps(
                 {
                     "stage": "stage1_resumed",
-                    "path": resume_stage1_path.name,
+                    "path": resume_p.name,
                     "hybrid_canon": f"{best_s1_canon}/{ev1_res['total_trials']}",
                 }
             ),
             flush=True,
         )
 
-    for rd in () if resume_stage1_path is not None else range(int(stage1_rounds)):
+    for rd in () if resume_p is not None else range(int(stage1_rounds)):
         beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.76 ** (rd - 1)))
         dart_sig = 0.010 if rd == 0 else max(0.003, 0.009 * (0.85**rd))
         dart_push = 16.0 if rd < 2 else 26.0
@@ -1642,6 +1738,7 @@ def _distill_hierarchical_sapling_planting(
             np.clip((o - s1_mean) / s1_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32, copy=False)
             for o in w_obs
         ]
+        assert s1_trainer is not None
         lr_now = float(lr) * (float(lr_decay) ** rd)
         lb, lm = s1_trainer.train_episodes(
             ep_x,
@@ -1653,18 +1750,11 @@ def _distill_hierarchical_sapling_planting(
             lr=lr_now,
             transition_weight=float(transition_weight),
             ep_bal_step_weights=(
-                [
-                    (
-                        1.0
-                        + (float(bal_pinch_weight) - 1.0)
-                        * np.clip(
-                            (sw - 1.0) / max(float(pinch_window_weight) - 1.0, 1e-6),
-                            0.0,
-                            1.0,
-                        )
-                    ).astype(np.float32, copy=False)
-                    for sw in w_sw1
-                ]
+                pmu.remap_step_window_weights(
+                    w_sw1,
+                    source_peak_weight=float(pinch_window_weight),
+                    target_weight=float(bal_pinch_weight),
+                )
                 if (float(pinch_window_weight) > 1.0 and float(bal_pinch_weight) > 1.0)
                 else None
             ),
@@ -1687,6 +1777,8 @@ def _distill_hierarchical_sapling_planting(
                 "handoff_step": int(handoff_step),
                 "round": rd,
                 "gru_dim": int(gru_dim),
+                "hand_muscle_weight": float(hand_muscle_weight),
+                "bal_pinch_weight": float(bal_pinch_weight),
                 "loss_bal": round(lb, 6),
                 "loss_man": round(lm, 6),
             },
@@ -1767,6 +1859,8 @@ def _distill_hierarchical_sapling_planting(
         }
 
     # ---------------- Phase 2: Skill 2 (handoff_step..total_steps-1) on Skill-1 states ----------------
+    s1_actual_dim = int(best_s1["branches"]["balance"]["hidden_dim"])
+    s1_actual_man_dim = int(best_s1["branches"]["manip"]["hidden_dim"])
     s2_trainer = ra.DecoupledGRUSequenceTrainer(
         ASSEMBLY_OBS_DIM,
         bal_dim=int(stage2_gru_dim),
@@ -1816,6 +1910,7 @@ def _distill_hierarchical_sapling_planting(
                     "collect_range": (handoff_step, total_steps),
                     "stage1_end_jitter_sigma": float(s1_jit),
                     "handoff_weight": 3.0,
+                    "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
                     "gravity_g": 1.0,
                     "covering": "elastomer_rubber",
                     "dx_m": dx,
@@ -1864,6 +1959,18 @@ def _distill_hierarchical_sapling_planting(
             for o in w_obs
         ]
         lr_now = float(lr) * (float(lr_decay) ** rd)
+        if stage2_bal_handoff_weight is None:
+            s2_ep_sw = w_sw
+            s2_ep_bal_sw = None
+            s2_ep_man_sw = None
+        else:
+            s2_ep_sw = None
+            s2_ep_bal_sw = pmu.remap_step_window_weights(
+                w_sw,
+                source_peak_weight=3.0,
+                target_weight=float(stage2_bal_handoff_weight),
+            )
+            s2_ep_man_sw = w_sw
         lb, lm = s2_trainer.train_episodes(
             ep_x2,
             w_act,
@@ -1873,7 +1980,9 @@ def _distill_hierarchical_sapling_planting(
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
-            ep_man_step_weights=w_sw,
+            ep_step_weights=s2_ep_sw,
+            ep_bal_step_weights=s2_ep_bal_sw,
+            ep_man_step_weights=s2_ep_man_sw,
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
             man_weight_cap=1.8,
@@ -1892,6 +2001,12 @@ def _distill_hierarchical_sapling_planting(
                 "handoff_step": int(handoff_step),
                 "round": rd,
                 "gru_dim": int(stage2_gru_dim),
+                "stage2_bal_handoff_weight": (
+                    float(stage2_bal_handoff_weight)
+                    if stage2_bal_handoff_weight is not None
+                    else None
+                ),
+                "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
                 "loss_bal": round(lb, 6),
                 "loss_man": round(lm, 6),
             },
@@ -1906,9 +2021,19 @@ def _distill_hierarchical_sapling_planting(
             training_metadata={
                 "algorithm": "hierarchical_2skill_handoff_dagger_gru",
                 "handoff_step": int(handoff_step),
-                "stage1_gru_dim": int(gru_dim),
+                "stage1_gru_dim": s1_actual_dim,
+                "stage1_man_gru_dim": s1_actual_man_dim,
                 "stage2_gru_dim": int(stage2_gru_dim),
                 "stage2_round": rd,
+                "hand_muscle_weight": float(hand_muscle_weight),
+                "bal_pinch_weight": float(bal_pinch_weight),
+                "stage2_bal_handoff_weight": (
+                    float(stage2_bal_handoff_weight)
+                    if stage2_bal_handoff_weight is not None
+                    else None
+                ),
+                "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
+                "resumed_stage1": resume_p.name if resume_p is not None else None,
                 "loss_bal_s2": round(lb, 6),
                 "loss_man_s2": round(lm, 6),
             },
@@ -2000,8 +2125,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--chunk-len", type=int, default=128)
     parser.add_argument("--transition-weight", type=float, default=0.0)
     parser.add_argument("--pinch-window-weight", type=float, default=1.0)
-    parser.add_argument("--bal-pinch-weight", type=float, default=1.0)
-    parser.add_argument("--hand-muscle-weight", type=float, default=0.0)
+    parser.add_argument(
+        "--bal-pinch-weight",
+        type=float,
+        default=1.0,
+        help="Balance-branch step loss multiplier during sapling_planting pinch/lift window",
+    )
+    parser.add_argument(
+        "--hand-muscle-weight",
+        type=float,
+        default=0.0,
+        help="Minimum F0 loss weight floor for 62 finger/thumb muscles (0 disables boost)",
+    )
     parser.add_argument("--dock-window-weight", type=float, default=1.0)
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
@@ -2020,7 +2155,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stage1-gru-dim", type=int, default=None)
     parser.add_argument("--stage2-gru-dim", type=int, default=None)
     parser.add_argument("--stage1-gate-min", type=int, default=0)
-    parser.add_argument("--resume-stage1", type=Path, default=None)
+    parser.add_argument(
+        "--resume-stage1",
+        type=Path,
+        default=None,
+        help="Path to saved Stage-1 GRU JSON to resume hierarchical sapling_planting from Stage-2",
+    )
+    parser.add_argument(
+        "--stage2-man-ema-alpha",
+        type=float,
+        default=1.0,
+        help="Stage-2 teacher manip-branch EMA smoothing alpha in (0, 1] (1.0 disables EMA)",
+    )
+    parser.add_argument(
+        "--stage2-bal-handoff-weight",
+        type=float,
+        default=None,
+        help="Opt-in Stage-2 balance-branch step loss peak weight at handoff (None preserves default)",
+    )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--max-steps", type=int, default=2000)
@@ -2069,6 +2221,8 @@ def main(argv: list[str] | None = None) -> int:
         stage2_gru_dim=args.stage2_gru_dim,
         stage1_gate_min=args.stage1_gate_min,
         resume_stage1_path=args.resume_stage1,
+        stage2_man_ema_alpha=args.stage2_man_ema_alpha,
+        stage2_bal_handoff_weight=args.stage2_bal_handoff_weight,
     )
     print(json.dumps(report, indent=2))
     return 0 if (report["best_eval"]["passed"] and report["parity"]["passed"]) else 1

@@ -15,7 +15,7 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, twenty-eight one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, twenty-nine one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
@@ -24,9 +24,10 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `unwelded_martian_step_neural`, `unwelded_lunar_step`, `unwelded_lunar_step_neural`,
   `unwelded_soccer_goalie`, `unwelded_tennis_rally`,
   `unwelded_tennis_rally_neural`, `unwelded_fruit_juicing`,
-  `unwelded_pancake_cooking`, `unwelded_laundry_handling`,
-  `unwelded_laundry_handling_neural`, `unwelded_modular_assembly`,
-  `unwelded_modular_assembly_neural`, `unwelded_sapling_planting`),
+  `unwelded_pancake_cooking`, `unwelded_pancake_cooking_neural`,
+  `unwelded_laundry_handling`, `unwelded_laundry_handling_neural`,
+  `unwelded_modular_assembly`, `unwelded_modular_assembly_neural`,
+  `unwelded_sapling_planting`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,

@@ -489,8 +489,8 @@ verification:
 > `--stage2-man-ema-alpha`, Stage-2 handoff balance weighting, and opt-in
 > `936`-dim `--adapt-gru-hh` recurrent ES; MuJoCo Studio Preset #29
 > `unwelded_pancake_cooking_neural` with `<= 1e-12` scrub/resume parity;
-> `14/14` showcase bundle at `226.14 KiB <= 250 KiB` SHA-256
-> `8399a5fedb7231766ffd0efbe182d249e70fe3d352cf0d91f193f55bac4af414`; and `34`
+> `14/14` showcase bundle at `226.25 KiB <= 250 KiB` SHA-256
+> `564087599a61143d3eefed37ebbb4753cf30f1d04b121612c857c6d276f512f6`; and `34`
 > CI unit test modules). Colab **NVIDIA L4** + local 12-core float64 campaigns
 > (`23.65 CU` total account balance delta from `2,303.30` to `2,279.65 CU`,
 > strictly below the `35.00 CU` budget cap with `0` active sessions verified)

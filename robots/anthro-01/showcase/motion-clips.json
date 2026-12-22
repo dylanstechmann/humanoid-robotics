@@ -291,7 +291,10 @@
         "end_on_plate": true,
         "end_pancake_up_cos": -0.9877,
         "end_pelvis_tilt_deg": 5.75,
+        "floor_drop": false,
+        "hot_zone_hand_contacts": 0,
         "min_pelvis_z_m": 0.9416,
+        "non_rubber_floor_contacts": 0,
         "passed": true,
         "tether_peak_tension_n": 0.0
       },

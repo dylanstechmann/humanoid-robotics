@@ -636,6 +636,49 @@ def resolve_policy_rel_path(
     return candidate
 
 
+_NEURAL_TASK_POLICY_SPECS: dict[str, tuple[str, str, str]] = {
+    "physics_unwelded_bipedal_step_neural": (
+        "bipedal_step",
+        "bipedal_step",
+        "_st_controller",
+    ),
+    "physics_unwelded_lunar_step_neural": (
+        "bipedal_step",
+        "bipedal_step_moon",
+        "_st_controller",
+    ),
+    "physics_unwelded_martian_step_neural": (
+        "bipedal_step",
+        "bipedal_step_mars",
+        "_st_controller",
+    ),
+    "physics_unwelded_tennis_rally_neural": (
+        "tennis_rally",
+        "tennis_rally",
+        "_sp_controller",
+    ),
+    "physics_unwelded_pancake_cooking_neural": (
+        "pancake_cooking",
+        "pancake_cooking",
+        "_dom_controller",
+    ),
+    "physics_unwelded_laundry_handling_neural": (
+        "laundry_handling",
+        "laundry_handling",
+        "_dom_controller",
+    ),
+    "physics_unwelded_modular_assembly_neural": (
+        "modular_plastic_assembly",
+        "modular_plastic_assembly",
+        "_asm_controller",
+    ),
+}
+
+
+def _neural_task_policy_spec(play_mode: str) -> tuple[str, str, str] | None:
+    return _NEURAL_TASK_POLICY_SPECS.get(play_mode)
+
+
 class AnthroSimPlugin(plugin.SimPlugin):
     """Drives the Anthro-01 MjSpec scene, kinematic clips, and physics policy rollouts."""
 
@@ -830,163 +873,75 @@ class AnthroSimPlugin(plugin.SimPlugin):
     _asm_ctrl_history: list[tuple[float, np.ndarray, dict[str, Any], dict[str, Any]]] | None = None
     _overlay_applied_model_id: int = -1
     _active_preset: str = ""
+    _cached_neural_policy_qualities: dict[str, str] | None = None
+
+    @staticmethod
+    def _neural_task_policy_spec(play_mode: str) -> tuple[str, str, str] | None:
+        return _neural_task_policy_spec(play_mode)
 
     @staticmethod
     def _is_kinematic_mode(mode: str) -> bool:
-        return mode in ("kinematic_play", "kinematic_scrub")
+        return user_messages.is_kinematic_mode(mode)
 
     @staticmethod
     def _is_policy_mode(mode: str) -> bool:
-        return mode in ("physics_smoke_untrained", "physics_policy")
+        return user_messages.is_policy_mode(mode)
+
+    @staticmethod
+    def _is_workbench_qp_mode(mode: str) -> bool:
+        return user_messages.is_workbench_qp_mode(mode)
 
     @staticmethod
     def _is_unwelded_pick_place_mode(mode: str) -> bool:
-        return mode in (
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-        )
+        return user_messages.is_unwelded_pick_place_mode(mode)
 
     @staticmethod
     def _is_pick_place_mode(mode: str) -> bool:
-        return mode in (
-            "physics_pick_place_qp",
-            "physics_vial_to_tote_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-        )
+        return user_messages.is_pick_place_mode(mode)
 
     @staticmethod
     def _is_unwelded_bimanual_mode(mode: str) -> bool:
-        return mode == "physics_unwelded_bimanual_tote_qp"
+        return user_messages.is_unwelded_bimanual_mode(mode)
 
     @staticmethod
     def _is_bimanual_mode(mode: str) -> bool:
-        return mode in (
-            "physics_bimanual_tote_qp",
-            "physics_tactile_bimanual_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-        )
+        return user_messages.is_bimanual_mode(mode)
 
     @staticmethod
     def _is_chained_mode(mode: str) -> bool:
-        return mode == "physics_unwelded_chained_workflow_qp"
+        return user_messages.is_chained_mode(mode)
 
     @staticmethod
     def _is_bipedal_step_mode(mode: str) -> bool:
-        return mode in (
-            "physics_unwelded_bipedal_step_qp",
-            "physics_unwelded_bipedal_step_neural",
-            "physics_unwelded_yaw_turn_qp",
-            "physics_unwelded_lunar_step_qp",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-        )
+        return user_messages.is_bipedal_step_mode(mode)
 
     @staticmethod
     def _is_loco_manip_mode(mode: str) -> bool:
-        return mode == "physics_unwelded_loco_manip_qp"
+        return user_messages.is_loco_manip_mode(mode)
 
     @staticmethod
     def _is_sports_mode(mode: str) -> bool:
-        return mode in (
-            "physics_unwelded_soccer_goalie_qp",
-            "physics_unwelded_tennis_rally_qp",
-            "physics_unwelded_tennis_rally_neural",
-        )
+        return user_messages.is_sports_mode(mode)
 
     @staticmethod
     def _is_neural_task_mode(mode: str) -> bool:
-        return mode in (
-            "physics_unwelded_bipedal_step_neural",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-            "physics_unwelded_tennis_rally_neural",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_neural",
-            "physics_unwelded_modular_assembly_neural",
-        )
+        return user_messages.is_neural_task_mode(mode)
 
     @staticmethod
     def _is_domestic_mode(mode: str) -> bool:
-        return mode in (
-            "physics_unwelded_fruit_juicing_qp",
-            "physics_unwelded_pancake_cooking_qp",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_qp",
-            "physics_unwelded_laundry_handling_neural",
-        )
+        return user_messages.is_domestic_mode(mode)
 
     @staticmethod
     def _is_assembly_mode(mode: str) -> bool:
-        return mode in (
-            "physics_unwelded_modular_assembly_qp",
-            "physics_unwelded_modular_assembly_neural",
-            "physics_unwelded_sapling_planting_qp",
-        )
+        return user_messages.is_assembly_mode(mode)
 
     @staticmethod
     def _is_balance_mode(mode: str) -> bool:
-        return mode in (
-            "physics_stand_balance_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-            "physics_unwelded_chained_workflow_qp",
-            "physics_unwelded_bipedal_step_qp",
-            "physics_unwelded_bipedal_step_neural",
-            "physics_unwelded_yaw_turn_qp",
-            "physics_unwelded_loco_manip_qp",
-            "physics_unwelded_lunar_step_qp",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-            "physics_unwelded_soccer_goalie_qp",
-            "physics_unwelded_tennis_rally_qp",
-            "physics_unwelded_tennis_rally_neural",
-            "physics_unwelded_fruit_juicing_qp",
-            "physics_unwelded_pancake_cooking_qp",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_qp",
-            "physics_unwelded_laundry_handling_neural",
-            "physics_unwelded_modular_assembly_qp",
-            "physics_unwelded_modular_assembly_neural",
-            "physics_unwelded_sapling_planting_qp",
-        )
+        return user_messages.is_balance_mode(mode)
 
     @staticmethod
     def _is_physics_mode(mode: str) -> bool:
-        return mode in (
-            "physics_tonic",
-            "physics_smoke_untrained",
-            "physics_policy",
-            "physics_workbench_qp",
-            "physics_pick_place_qp",
-            "physics_vial_to_tote_qp",
-            "physics_bimanual_tote_qp",
-            "physics_stand_balance_qp",
-            "physics_tactile_bimanual_tote_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-            "physics_unwelded_chained_workflow_qp",
-            "physics_unwelded_bipedal_step_qp",
-            "physics_unwelded_bipedal_step_neural",
-            "physics_unwelded_yaw_turn_qp",
-            "physics_unwelded_loco_manip_qp",
-            "physics_unwelded_lunar_step_qp",
-            "physics_unwelded_lunar_step_neural",
-            "physics_unwelded_martian_step_neural",
-            "physics_unwelded_soccer_goalie_qp",
-            "physics_unwelded_tennis_rally_qp",
-            "physics_unwelded_tennis_rally_neural",
-            "physics_unwelded_fruit_juicing_qp",
-            "physics_unwelded_pancake_cooking_qp",
-            "physics_unwelded_pancake_cooking_neural",
-            "physics_unwelded_laundry_handling_qp",
-            "physics_unwelded_laundry_handling_neural",
-            "physics_unwelded_modular_assembly_qp",
-            "physics_unwelded_modular_assembly_neural",
-            "physics_unwelded_sapling_planting_qp",
-        )
+        return user_messages.is_physics_mode(mode)
 
     @staticmethod
     def _normalize_tote_pos(val: Any) -> tuple[float, float, float] | None:
@@ -1031,6 +986,46 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if self._rig_manifest is None:
             self._rig_manifest = reference_gait.load_rig_manifest()
         return self._rig_manifest
+
+    def _resolve_snapshot_policy_quality(self) -> str:
+        if self._is_neural_task_mode(self.play_mode):
+            spec = _neural_task_policy_spec(self.play_mode)
+            if spec is not None:
+                expected_task, pol_key, slot_attr = spec
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES.get(pol_key, "")
+                ctrl = getattr(self, slot_attr, None)
+                if ctrl is not None and pol_rel:
+                    ctrl_task = getattr(ctrl, "task", None)
+                    ctrl_path_name = Path(str(getattr(ctrl, "policy_path", ""))).name
+                    ctrl_quality = str(getattr(ctrl, "policy_quality", "") or "")
+                    if (
+                        ctrl_task == expected_task
+                        and ctrl_path_name == Path(pol_rel).name
+                        and ctrl_quality
+                    ):
+                        return ctrl_quality
+                if self._cached_neural_policy_qualities is None:
+                    self._cached_neural_policy_qualities = {}
+                cached = self._cached_neural_policy_qualities.get(pol_key)
+                if cached:
+                    return cached
+                if pol_rel:
+                    pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
+                    if pol_path is not None:
+                        try:
+                            raw = json.loads(pol_path.read_text(encoding="ascii"))
+                            quality = str(
+                                raw.get("policy_quality", raw.get("quality", "")) or ""
+                            )
+                            if quality:
+                                self._cached_neural_policy_qualities[pol_key] = quality
+                                return quality
+                        except Exception:
+                            pass
+                return "neural_policy"
+        return self.policy_quality
 
     def _sync_policy_quality(self) -> None:
         resolved = resolve_policy_rel_path(self.selected_policy, REPO_ROOT)
@@ -3967,7 +3962,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             iris_pigment=self.iris_pigment,
             play_mode=self.play_mode,
             selected_policy=self.selected_policy,
-            policy_quality=self.policy_quality,
+            policy_quality=self._resolve_snapshot_policy_quality(),
             available_policies=self._available_policies,
             com_z=round(com_z, 4),
             r_foot_force_n=round(r_force, 2),

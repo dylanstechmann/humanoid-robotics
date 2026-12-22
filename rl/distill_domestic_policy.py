@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+import functools
 import json
 import math
 import multiprocessing
@@ -69,6 +70,12 @@ from tools.anthro import (  # noqa: E402
     stand_balance_qp as sbq,
     workbench_reach_qp as wqp,
 )
+
+
+@functools.lru_cache(maxsize=1)
+def _get_manip_muscle_indices() -> tuple[int, ...]:
+    """Return cached 126 manipulation-branch actuator indices."""
+    return da.load_muscle_branch_partition()[1]
 
 
 def _step_domestic_episode(
@@ -129,7 +136,7 @@ def _step_domestic_episode(
     weight_list: list[float] = []
     s2_ema_a = float(stage2_man_ema_alpha)
     use_s2_man_ema = bool(stage1_compiled is not None and 0.0 < s2_ema_a < 1.0)
-    s2_man_idx: list[int] = list(da.load_muscle_branch_partition()[1]) if use_s2_man_ema else []
+    s2_man_idx: list[int] = list(_get_manip_muscle_indices()) if use_s2_man_ema else []
     s2_man_ema_buf: np.ndarray | None = None
     ra.reset_any_policy_numpy(compiled)
     ra.reset_any_policy_numpy(stage1_compiled)
@@ -1156,6 +1163,7 @@ class _DomesticTorchMLP:
         lr: float,
         weight_decay: float,
         rng: np.random.Generator,
+        man_weight_cap: float = 1.8,
     ) -> float:
         del weight_decay
         torch = self._torch
@@ -1253,6 +1261,7 @@ class _DecoupledDomesticTorchMLP:
         lr: float,
         weight_decay: float,
         rng: np.random.Generator,
+        man_weight_cap: float = 1.8,
     ) -> float:
         del weight_decay
         torch = self._torch
@@ -1277,7 +1286,9 @@ class _DecoupledDomesticTorchMLP:
         w_all = torch.from_numpy(f0_weights.astype(np.float32)).to(self.device)
         w_bal = torch.clamp(w_all.index_select(0, bal_idx), 0.6, 2.5).reshape(1, -1)
         w_bal = w_bal / torch.mean(w_bal)
-        w_man = torch.clamp(w_all.index_select(0, man_idx), 0.8, 1.8).reshape(1, -1)
+        w_man = torch.clamp(
+            w_all.index_select(0, man_idx), 0.8, max(1.8, float(man_weight_cap))
+        ).reshape(1, -1)
         w_man = w_man / torch.mean(w_man)
 
         n = int(x_t.shape[0])
@@ -1350,12 +1361,29 @@ def distill_domestic_policy(
     stage1_gru_dim: int | None = None,
     stage2_gru_dim: int | None = None,
     stage1_gate_min: int = 0,
-    resume_stage1_path: Path | None = None,
+    resume_stage1_path: Path | str | None = None,
     stage2_man_ema_alpha: float = 1.0,
+    stage2_bal_handoff_weight: float | None = None,
 ) -> dict[str, Any]:
     """Run F0-weighted beta-annealed DAgger distillation for a Milestone 22 domestic task."""
     if task not in SUPPORTED_DOMESTIC_TASKS:
         raise ValueError(f"Unsupported domestic task {task!r}")
+    resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
+    if resume_p is not None and not (bool(hierarchical) and task == "fruit_juicing"):
+        raise ValueError("--resume-stage1 requires --hierarchical with --task fruit_juicing")
+    if not math.isfinite(float(stage2_man_ema_alpha)) or not (
+        0.0 < float(stage2_man_ema_alpha) <= 1.0
+    ):
+        raise ValueError(
+            f"stage2_man_ema_alpha must be finite in (0.0, 1.0], got {stage2_man_ema_alpha!r}"
+        )
+    if stage2_bal_handoff_weight is not None and (
+        not math.isfinite(float(stage2_bal_handoff_weight))
+        or float(stage2_bal_handoff_weight) <= 0.0
+    ):
+        raise ValueError(
+            f"stage2_bal_handoff_weight must be finite and > 0.0, got {stage2_bal_handoff_weight!r}"
+        )
     if hierarchical:
         if task != "fruit_juicing":
             raise ValueError("--hierarchical domestic distillation is currently only for fruit_juicing")
@@ -1379,8 +1407,13 @@ def distill_domestic_policy(
             use_initial_pose_feedback=bool(use_initial_pose_feedback),
             select_heldout=int(select_heldout),
             stage1_gate_min=int(stage1_gate_min),
-            resume_stage1_path=resume_stage1_path,
+            resume_stage1_path=resume_p,
             stage2_man_ema_alpha=float(stage2_man_ema_alpha),
+            stage2_bal_handoff_weight=(
+                float(stage2_bal_handoff_weight)
+                if stage2_bal_handoff_weight is not None
+                else None
+            ),
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
@@ -1608,18 +1641,11 @@ def distill_domestic_policy(
                 lr=lr_now,
                 transition_weight=float(transition_weight),
                 ep_bal_step_weights=(
-                    [
-                        (
-                            1.0
-                            + (float(bal_pinch_weight) - 1.0)
-                            * np.clip(
-                                (sw - 1.0) / max(float(pinch_window_weight) - 1.0, 1e-6),
-                                0.0,
-                                1.0,
-                            )
-                        ).astype(np.float32, copy=False)
-                        for sw in win_w
-                    ]
+                    pmu.remap_step_window_weights(
+                        win_w,
+                        source_peak_weight=float(pinch_window_weight),
+                        target_weight=float(bal_pinch_weight),
+                    )
                     if (
                         task == "fruit_juicing"
                         and float(pinch_window_weight) > 1.0
@@ -1660,6 +1686,8 @@ def distill_domestic_policy(
                     "gru_dim": int(gru_dim),
                     "chunk_len": int(chunk_len),
                     "torque_loss_weight": float(torque_loss_weight),
+                    "hand_muscle_weight": float(hand_muscle_weight),
+                    "bal_pinch_weight": float(bal_pinch_weight),
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     "loss_bal": round(lb, 6),
@@ -1669,16 +1697,29 @@ def distill_domestic_policy(
                 },
             )
         else:
-            train_loss = mlp.train_epochs(
-                x_norm,
-                y_all,
-                f0_weights,
-                epochs=int(epochs),
-                batch_size=int(batch_size),
-                lr=lr_now,
-                weight_decay=1e-5,
-                rng=train_rng,
-            )
+            if isinstance(mlp, _DecoupledDomesticTorchMLP):
+                train_loss = mlp.train_epochs(
+                    x_norm,
+                    y_all,
+                    f0_weights,
+                    epochs=int(epochs),
+                    batch_size=int(batch_size),
+                    lr=lr_now,
+                    weight_decay=1e-5,
+                    rng=train_rng,
+                    man_weight_cap=man_w_cap,
+                )
+            else:
+                train_loss = mlp.train_epochs(
+                    x_norm,
+                    y_all,
+                    f0_weights,
+                    epochs=int(epochs),
+                    batch_size=int(batch_size),
+                    lr=lr_now,
+                    weight_decay=1e-5,
+                    rng=train_rng,
+                )
 
             current_policy = build_domestic_policy_dict(
                 task=task,
@@ -1693,6 +1734,8 @@ def distill_domestic_policy(
                     "total_rounds": int(rounds),
                     "dataset_samples": int(x_all.shape[0]),
                     "hidden_dims": list(hidden_dims),
+                    "hand_muscle_weight": float(hand_muscle_weight),
+                    "bal_pinch_weight": float(bal_pinch_weight),
                     "train_mse": round(float(train_loss), 6),
                     "device": torch_dev if use_torch else "numpy",
                 },
@@ -1825,8 +1868,9 @@ def _distill_hierarchical_fruit_juicing(
     use_initial_pose_feedback: bool,
     select_heldout: int,
     stage1_gate_min: int,
-    resume_stage1_path: Path | None,
+    resume_stage1_path: Path | str | None,
     stage2_man_ema_alpha: float,
+    stage2_bal_handoff_weight: float | None = None,
     epochs: int,
     lr: float,
     lr_decay: float,
@@ -1841,6 +1885,38 @@ def _distill_hierarchical_fruit_juicing(
     import torch
 
     from rl import heldout_eval as he
+
+    resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
+    if not math.isfinite(float(stage2_man_ema_alpha)) or not (
+        0.0 < float(stage2_man_ema_alpha) <= 1.0
+    ):
+        raise ValueError(
+            f"stage2_man_ema_alpha must be finite in (0.0, 1.0], got {stage2_man_ema_alpha!r}"
+        )
+    if stage2_bal_handoff_weight is not None and (
+        not math.isfinite(float(stage2_bal_handoff_weight))
+        or float(stage2_bal_handoff_weight) <= 0.0
+    ):
+        raise ValueError(
+            f"stage2_bal_handoff_weight must be finite and > 0.0, got {stage2_bal_handoff_weight!r}"
+        )
+
+    best_s1: dict[str, Any] | None = None
+    if resume_p is not None:
+        best_s1 = json.loads(resume_p.read_text(encoding="ascii"))
+        ra.validate_recurrent_policy_dict(best_s1)
+        if best_s1.get("schema") != ra.RECURRENT_POLICY_SCHEMA:
+            raise ValueError(
+                f"Resumed Stage-1 policy schema {best_s1.get('schema')!r} != {ra.RECURRENT_POLICY_SCHEMA!r}"
+            )
+        if best_s1.get("task") != "fruit_juicing":
+            raise ValueError(
+                f"Resumed Stage-1 policy task {best_s1.get('task')!r} != 'fruit_juicing'"
+            )
+        if int(best_s1.get("obs_dim", -1)) != DOMESTIC_OBS_DIM:
+            raise ValueError(
+                f"Resumed Stage-1 policy obs_dim {best_s1.get('obs_dim')!r} != {DOMESTIC_OBS_DIM}"
+            )
 
     t_start = time.monotonic()
     handoff_step = sum(int(v) for v in fjq.STAGE1_PHASE_STEPS.values())
@@ -1874,14 +1950,16 @@ def _distill_hierarchical_fruit_juicing(
     )
 
     # ---------------- Phase 1: Skill 1 (0..handoff_step-1) ----------------
-    s1_trainer = ra.DecoupledGRUSequenceTrainer(
-        DOMESTIC_OBS_DIM,
-        bal_dim=int(gru_dim),
-        man_dim=int(gru_dim),
-        seed=int(seed),
-        device=torch_dev,
-        weight_decay=1e-5,
-    )
+    s1_trainer: ra.DecoupledGRUSequenceTrainer | None = None
+    if resume_p is None:
+        s1_trainer = ra.DecoupledGRUSequenceTrainer(
+            DOMESTIC_OBS_DIM,
+            bal_dim=int(gru_dim),
+            man_dim=int(gru_dim),
+            seed=int(seed),
+            device=torch_dev,
+            weight_decay=1e-5,
+        )
     s1_obs: list[np.ndarray] = []
     s1_act: list[np.ndarray] = []
     s1_w: list[np.ndarray] = []
@@ -1889,15 +1967,13 @@ def _distill_hierarchical_fruit_juicing(
     s1_mean: np.ndarray | None = None
     s1_std: np.ndarray | None = None
     cur_s1: dict[str, Any] | None = None
-    best_s1: dict[str, Any] | None = None
     best_s1_canon = 0
     best_s1_eval: dict[str, Any] | None = None
     best_s1_rank: tuple[int, int, int, int, float, float] = (-1, -1, -1, -1, -1e9, -1e9)
     s1_logs: list[dict[str, Any]] = []
 
-    if resume_stage1_path is not None:
-        best_s1 = json.loads(Path(resume_stage1_path).read_text(encoding="ascii"))
-        ra.validate_recurrent_policy_dict(best_s1)
+    if resume_p is not None:
+        assert best_s1 is not None
         ev1_res = evaluate_fruit_juicing_stage1_hybrid(
             best_s1,
             handoff_step=handoff_step,
@@ -1906,13 +1982,22 @@ def _distill_hierarchical_fruit_juicing(
         )
         best_s1_canon = int(ev1_res["passed_count"])
         best_s1_eval = ev1_res
+        s1_logs.append(
+            {
+                "stage": "stage1",
+                "resumed": True,
+                "path": resume_p.name,
+                "round": 0,
+                "hybrid_canon": f"{best_s1_canon}/{ev1_res['total_trials']}",
+            }
+        )
         print(
-            f"[fruit_juicing:S1] RESUMED {resume_stage1_path.name}: "
+            f"[fruit_juicing:S1] RESUMED {resume_p.name}: "
             f"hybrid_canon={best_s1_canon}/{ev1_res['total_trials']}",
             flush=True,
         )
 
-    for r_idx in () if resume_stage1_path is not None else range(int(stage1_rounds)):
+    for r_idx in () if resume_p is not None else range(int(stage1_rounds)):
         base_beta = 1.0 if r_idx == 0 else max(float(beta_min), 0.72 * (0.74 ** (r_idx - 1)))
         n_eps = max(int(episodes_per_round), 10) if (r_idx == 0 and int(stage1_rounds) > 1) else int(episodes_per_round)
         jobs = []
@@ -1972,6 +2057,7 @@ def _distill_hierarchical_fruit_juicing(
             np.clip((o - s1_mean) / s1_std, -OBS_CLIP_DEFAULT, OBS_CLIP_DEFAULT).astype(np.float32, copy=False)
             for o in w_obs
         ]
+        assert s1_trainer is not None
         lr_now = float(lr) * (float(lr_decay) ** r_idx)
         lb, lm = s1_trainer.train_episodes(
             ep_x,
@@ -1983,18 +2069,11 @@ def _distill_hierarchical_fruit_juicing(
             lr=lr_now,
             transition_weight=float(transition_weight),
             ep_bal_step_weights=(
-                [
-                    (
-                        1.0
-                        + (float(bal_pinch_weight) - 1.0)
-                        * np.clip(
-                            (sw - 1.0) / max(float(pinch_window_weight) - 1.0, 1e-6),
-                            0.0,
-                            1.0,
-                        )
-                    ).astype(np.float32, copy=False)
-                    for sw in w_sw1
-                ]
+                pmu.remap_step_window_weights(
+                    w_sw1,
+                    source_peak_weight=float(pinch_window_weight),
+                    target_weight=float(bal_pinch_weight),
+                )
                 if (float(pinch_window_weight) > 1.0 and float(bal_pinch_weight) > 1.0)
                 else None
             ),
@@ -2019,6 +2098,8 @@ def _distill_hierarchical_fruit_juicing(
                 "handoff_step": int(handoff_step),
                 "round": r_idx + 1,
                 "gru_dim": int(gru_dim),
+                "hand_muscle_weight": float(hand_muscle_weight),
+                "bal_pinch_weight": float(bal_pinch_weight),
                 "loss_bal": round(lb, 6),
                 "loss_man": round(lm, 6),
             },
@@ -2106,6 +2187,8 @@ def _distill_hierarchical_fruit_juicing(
         }
 
     # ---------------- Phase 2: Skill 2 (handoff_step..total_steps-1) on Skill-1 states ----------------
+    s1_actual_dim = int(best_s1["branches"]["balance"]["hidden_dim"])
+    s1_actual_man_dim = int(best_s1["branches"]["manip"]["hidden_dim"])
     s2_trainer = ra.DecoupledGRUSequenceTrainer(
         DOMESTIC_OBS_DIM,
         bal_dim=int(stage2_gru_dim),
@@ -2193,6 +2276,18 @@ def _distill_hierarchical_fruit_juicing(
             for o in w_obs
         ]
         lr_now = float(lr) * (float(lr_decay) ** r_idx)
+        if stage2_bal_handoff_weight is None:
+            s2_ep_sw = w_sw
+            s2_ep_bal_sw = None
+            s2_ep_man_sw = None
+        else:
+            s2_ep_sw = None
+            s2_ep_bal_sw = pmu.remap_step_window_weights(
+                w_sw,
+                source_peak_weight=3.0,
+                target_weight=float(stage2_bal_handoff_weight),
+            )
+            s2_ep_man_sw = w_sw
         lb, lm = s2_trainer.train_episodes(
             ep_x2,
             w_act,
@@ -2202,19 +2297,9 @@ def _distill_hierarchical_fruit_juicing(
             chunk_len=int(chunk_len),
             lr=lr_now,
             transition_weight=float(transition_weight),
-            ep_bal_step_weights=(
-                [
-                    (
-                        1.0
-                        + (float(bal_pinch_weight) - 1.0)
-                        * np.clip((sw - 1.0) / 2.0, 0.0, 1.0)
-                    ).astype(np.float32, copy=False)
-                    for sw in w_sw
-                ]
-                if float(bal_pinch_weight) > 1.0
-                else None
-            ),
-            ep_man_step_weights=w_sw,
+            ep_step_weights=s2_ep_sw,
+            ep_bal_step_weights=s2_ep_bal_sw,
+            ep_man_step_weights=s2_ep_man_sw,
             torque_ops=torque_ops,
             torque_loss_weight=float(torque_loss_weight),
             man_weight_cap=1.8,
@@ -2235,6 +2320,12 @@ def _distill_hierarchical_fruit_juicing(
                 "handoff_step": int(handoff_step),
                 "round": r_idx + 1,
                 "gru_dim": int(stage2_gru_dim),
+                "stage2_bal_handoff_weight": (
+                    float(stage2_bal_handoff_weight)
+                    if stage2_bal_handoff_weight is not None
+                    else None
+                ),
+                "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
                 "loss_bal": round(lb, 6),
                 "loss_man": round(lm, 6),
             },
@@ -2249,9 +2340,19 @@ def _distill_hierarchical_fruit_juicing(
             training_metadata={
                 "algorithm": "hierarchical_2skill_handoff_dagger_gru",
                 "handoff_step": int(handoff_step),
-                "stage1_gru_dim": int(gru_dim),
+                "stage1_gru_dim": s1_actual_dim,
+                "stage1_man_gru_dim": s1_actual_man_dim,
                 "stage2_gru_dim": int(stage2_gru_dim),
                 "stage2_round": r_idx + 1,
+                "hand_muscle_weight": float(hand_muscle_weight),
+                "bal_pinch_weight": float(bal_pinch_weight),
+                "stage2_bal_handoff_weight": (
+                    float(stage2_bal_handoff_weight)
+                    if stage2_bal_handoff_weight is not None
+                    else None
+                ),
+                "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
+                "resumed_stage1": resume_p.name if resume_p is not None else None,
                 "loss_bal_s2": round(lb, 6),
                 "loss_man_s2": round(lm, 6),
                 "device": torch_dev,
@@ -2356,8 +2457,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--flip-window-weight", type=float, default=1.0)
     parser.add_argument("--fold-window-weight", type=float, default=1.0)
     parser.add_argument("--pinch-window-weight", type=float, default=1.0)
-    parser.add_argument("--bal-pinch-weight", type=float, default=1.0)
-    parser.add_argument("--hand-muscle-weight", type=float, default=0.0)
+    parser.add_argument(
+        "--bal-pinch-weight",
+        type=float,
+        default=1.0,
+        help="Balance-branch step loss multiplier during fruit_juicing pinch/lift window",
+    )
+    parser.add_argument(
+        "--hand-muscle-weight",
+        type=float,
+        default=0.0,
+        help="Minimum F0 loss weight floor for 62 finger/thumb muscles (0 disables boost)",
+    )
     parser.add_argument("--torque-loss-weight", type=float, default=0.0)
     parser.add_argument("--rescue-tilt-deg", type=float, default=0.0)
     parser.add_argument("--rescue-steps", type=int, default=35)
@@ -2375,8 +2486,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stage1-gru-dim", type=int, default=None)
     parser.add_argument("--stage2-gru-dim", type=int, default=None)
     parser.add_argument("--stage1-gate-min", type=int, default=0)
-    parser.add_argument("--resume-stage1", type=Path, default=None)
-    parser.add_argument("--stage2-man-ema-alpha", type=float, default=1.0)
+    parser.add_argument(
+        "--resume-stage1",
+        type=Path,
+        default=None,
+        help="Path to saved Stage-1 GRU JSON to resume hierarchical fruit_juicing from Stage-2",
+    )
+    parser.add_argument(
+        "--stage2-man-ema-alpha",
+        type=float,
+        default=1.0,
+        help="Stage-2 teacher manip-branch EMA smoothing alpha in (0, 1] (1.0 disables EMA)",
+    )
+    parser.add_argument(
+        "--stage2-bal-handoff-weight",
+        type=float,
+        default=None,
+        help="Opt-in Stage-2 balance-branch step loss peak weight at handoff (None preserves default)",
+    )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", choices=("auto", "cuda", "torch_cpu", "numpy"), default="auto")
     parser.add_argument("--out", type=Path, required=True)
@@ -2423,6 +2550,7 @@ def main(argv: list[str] | None = None) -> int:
         stage1_gate_min=args.stage1_gate_min,
         resume_stage1_path=args.resume_stage1,
         stage2_man_ema_alpha=args.stage2_man_ema_alpha,
+        stage2_bal_handoff_weight=args.stage2_bal_handoff_weight,
     )
     print(json.dumps(rep, indent=2, sort_keys=True))
     return 0 if rep["passed"] else 1

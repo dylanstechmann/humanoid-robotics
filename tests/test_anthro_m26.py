@@ -193,7 +193,10 @@ class AnthroM26StdlibTests(unittest.TestCase):
             REPO_ROOT / "tools" / "anthro" / "studio" / "viewer_plugin.py"
         ).read_text(encoding="ascii")
         self.assertIn("unwelded_lunar_step_neural", viewer_src)
-        self.assertIn("physics_unwelded_lunar_step_neural", viewer_src)
+        self.assertTrue(msg.is_bipedal_step_mode("physics_unwelded_lunar_step_neural"))
+        self.assertTrue(msg.is_balance_mode("physics_unwelded_lunar_step_neural"))
+        self.assertIn("user_messages.is_bipedal_step_mode(", viewer_src)
+        self.assertIn("user_messages.is_balance_mode(", viewer_src)
 
     def test_promoted_moon_gru_policy_fixture_and_11_clip_showcase(self) -> None:
         from rl import recurrent_actor as ra

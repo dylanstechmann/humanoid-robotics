@@ -15,7 +15,7 @@
 (`pelvis_weld_stand=False`, 416-muscle) Milestone 21-31 rollouts (`8` promoted
 zero-QP neural policies + `6` deterministic QP reference scenes) into a single
 pure-ASCII JSON bundle strictly under the **`<= 250 KiB` (`256,000` bytes)**
-budget (`231,571` bytes / `226.14 KiB`, `24,429` bytes headroom) for offline
+budget (`231,677` bytes / `226.25 KiB`, `24,323` bytes headroom) for offline
 playback and `living-settlement-sim` Integration Pulse previews:
 
 | Clip ID | Milestone | Controller | Venue Tag | Props Tracked (7D Pose) |
@@ -53,7 +53,7 @@ playback and `living-settlement-sim` Integration Pulse previews:
 python3 tools/anthro/export_showcase_clips.py validate
 
 # Deterministic MuJoCo 4.1.0 re-export (auto-uses promoted neural policies when present)
-uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy --with scipy \
+uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy \
   python3 tools/anthro/export_showcase_clips.py export
 ```
 

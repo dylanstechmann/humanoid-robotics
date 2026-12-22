@@ -82,6 +82,209 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_sapling_planting_qp",
 )
 
+KINEMATIC_MODES: tuple[str, ...] = (
+    "kinematic_play",
+    "kinematic_scrub",
+)
+
+POLICY_MODES: tuple[str, ...] = (
+    "physics_smoke_untrained",
+    "physics_policy",
+)
+
+UNWELDED_PICK_PLACE_MODES: tuple[str, ...] = (
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+)
+
+PICK_PLACE_MODES: tuple[str, ...] = (
+    "physics_pick_place_qp",
+    "physics_vial_to_tote_qp",
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+)
+
+BIMANUAL_MODES: tuple[str, ...] = (
+    "physics_bimanual_tote_qp",
+    "physics_tactile_bimanual_tote_qp",
+    "physics_unwelded_bimanual_tote_qp",
+)
+
+BIPEDAL_STEP_MODES: tuple[str, ...] = (
+    "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+)
+
+YAW_WIDTH_TRACE_MODES: tuple[str, ...] = (
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_loco_manip_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+)
+
+SPORTS_MODES: tuple[str, ...] = (
+    "physics_unwelded_soccer_goalie_qp",
+    "physics_unwelded_tennis_rally_qp",
+    "physics_unwelded_tennis_rally_neural",
+)
+
+NEURAL_TASK_MODES: tuple[str, ...] = (
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+    "physics_unwelded_tennis_rally_neural",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_neural",
+    "physics_unwelded_modular_assembly_neural",
+)
+
+DOMESTIC_MODES: tuple[str, ...] = (
+    "physics_unwelded_fruit_juicing_qp",
+    "physics_unwelded_pancake_cooking_qp",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_laundry_handling_neural",
+)
+
+ASSEMBLY_MODES: tuple[str, ...] = (
+    "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_qp",
+)
+
+BALANCE_MODES: tuple[str, ...] = (
+    "physics_stand_balance_qp",
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+    "physics_unwelded_bimanual_tote_qp",
+    "physics_unwelded_chained_workflow_qp",
+    "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_loco_manip_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+    "physics_unwelded_soccer_goalie_qp",
+    "physics_unwelded_tennis_rally_qp",
+    "physics_unwelded_tennis_rally_neural",
+    "physics_unwelded_fruit_juicing_qp",
+    "physics_unwelded_pancake_cooking_qp",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_laundry_handling_neural",
+    "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_qp",
+)
+
+PHYSICS_MODES: tuple[str, ...] = (
+    "physics_tonic",
+    "physics_smoke_untrained",
+    "physics_policy",
+    "physics_workbench_qp",
+    "physics_pick_place_qp",
+    "physics_vial_to_tote_qp",
+    "physics_bimanual_tote_qp",
+    "physics_stand_balance_qp",
+    "physics_tactile_bimanual_tote_qp",
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+    "physics_unwelded_bimanual_tote_qp",
+    "physics_unwelded_chained_workflow_qp",
+    "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_loco_manip_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+    "physics_unwelded_soccer_goalie_qp",
+    "physics_unwelded_tennis_rally_qp",
+    "physics_unwelded_tennis_rally_neural",
+    "physics_unwelded_fruit_juicing_qp",
+    "physics_unwelded_pancake_cooking_qp",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_laundry_handling_neural",
+    "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_qp",
+)
+
+
+def is_kinematic_mode(mode: str) -> bool:
+    return mode in KINEMATIC_MODES
+
+
+def is_policy_mode(mode: str) -> bool:
+    return mode in POLICY_MODES
+
+
+def is_workbench_qp_mode(mode: str) -> bool:
+    return mode == "physics_workbench_qp"
+
+
+def is_unwelded_pick_place_mode(mode: str) -> bool:
+    return mode in UNWELDED_PICK_PLACE_MODES
+
+
+def is_pick_place_mode(mode: str) -> bool:
+    return mode in PICK_PLACE_MODES
+
+
+def is_unwelded_bimanual_mode(mode: str) -> bool:
+    return mode == "physics_unwelded_bimanual_tote_qp"
+
+
+def is_bimanual_mode(mode: str) -> bool:
+    return mode in BIMANUAL_MODES
+
+
+def is_chained_mode(mode: str) -> bool:
+    return mode == "physics_unwelded_chained_workflow_qp"
+
+
+def is_bipedal_step_mode(mode: str) -> bool:
+    return mode in BIPEDAL_STEP_MODES
+
+
+def is_loco_manip_mode(mode: str) -> bool:
+    return mode == "physics_unwelded_loco_manip_qp"
+
+
+def is_yaw_width_trace_mode(mode: str) -> bool:
+    return mode in YAW_WIDTH_TRACE_MODES
+
+
+def is_sports_mode(mode: str) -> bool:
+    return mode in SPORTS_MODES
+
+
+def is_neural_task_mode(mode: str) -> bool:
+    return mode in NEURAL_TASK_MODES
+
+
+def is_domestic_mode(mode: str) -> bool:
+    return mode in DOMESTIC_MODES
+
+
+def is_assembly_mode(mode: str) -> bool:
+    return mode in ASSEMBLY_MODES
+
+
+def is_balance_mode(mode: str) -> bool:
+    return mode in BALANCE_MODES
+
+
+def is_physics_mode(mode: str) -> bool:
+    return mode in PHYSICS_MODES
+
 WORKBENCH_PRESETS: tuple[str, ...] = (
     "kinematic_stand",
     "workbench_reach_qp",

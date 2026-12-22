@@ -7,11 +7,12 @@
 #   "numpy>=2.0,<3",
 # ]
 # ///
-"""Compact M21-M23 floating-base showcase motion-clip exporter & pure-stdlib validator.
+"""Compact M21-M31 floating-base showcase motion-clip exporter & pure-stdlib validator.
 
 Records deterministic 416-muscle floating-base (``pelvis_weld_stand=False``)
-rollouts across the seven Milestone 21-23 tasks (sports, domestic, printable
-modular assembly, and non-destructive sapling planting) and packs them into a
+rollouts across the seven Milestone 21-31 tasks (locomotion, sports, domestic,
+printable modular assembly, and non-destructive sapling planting; 14 clips:
+8 promoted zero-QP neural + 6 QP references) and packs them into a
 self-contained pure-ASCII ``<= 250 KiB`` (``256,000`` bytes) JSON bundle at
 ``robots/anthro-01/showcase/motion-clips.json`` for offline inspection and
 future ``living-settlement-sim`` Integration Pulse previews.
@@ -154,6 +155,7 @@ def validate_showcase_clips_bundle(
     *,
     raw_bytes: int | None = None,
     raw_text: str | None = None,
+    required_clip_ids: Sequence[str] | None = REQUIRED_CLIP_IDS,
 ) -> dict[str, Any]:
     """Validate a showcase motion-clip bundle in pure Python stdlib."""
     if not isinstance(bundle, dict):
@@ -240,9 +242,10 @@ def validate_showcase_clips_bundle(
             "passed": bool(clip.get("metrics", {}).get("passed", False)),
         }
 
-    missing = [cid for cid in REQUIRED_CLIP_IDS if cid not in seen_ids]
-    if missing:
-        raise ValueError(f"Missing required showcase clip IDs: {missing}")
+    if required_clip_ids is not None:
+        missing = [cid for cid in required_clip_ids if cid not in seen_ids]
+        if missing:
+            raise ValueError(f"Missing required showcase clip IDs: {missing}")
 
     return {
         "valid": True,
@@ -1560,6 +1563,7 @@ def _record_pancake_cooking_gru(num_frames: int) -> dict[str, Any]:
 
     from rl import neural_obs, recurrent_actor as ra
     from tools.anthro import (
+        compose_anthro_scene,
         pancake_cooking_qp as pcq,
         safety_harness_rig as shr,
         stand_balance_qp as sbq,
@@ -1596,6 +1600,16 @@ def _record_pancake_cooking_gru(num_frames: int) -> dict[str, Any]:
     prop_bids = [int(model.body(n).id) for n in prop_names]
     pelvis_id = int(model.body("pelvis").id)
     pancake_bid = int(model.body(pcq.PANCAKE_BODY_NAME).id)
+    hot_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, pcq.GRIDDLE_HOT_GEOM))
+    hand_arm_bids = frozenset(
+        int(model.body(nm).id)
+        for nm in (
+            list(wqp.HAND_COLLISION_BODIES_L)
+            + list(wqp.HAND_COLLISION_BODIES_R)
+            + ["radius_l", "ulna_l", "radius_r", "ulna_r"]
+        )
+        if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, nm) >= 0
+    )
     px, py = pcq.PLATE_CENTER_XY
 
     frame_skip = 5
@@ -1606,6 +1620,8 @@ def _record_pancake_cooking_gru(num_frames: int) -> dict[str, Any]:
     qpos_seq: list[list[float]] = []
     prop_pos_seq: list[list[list[float]]] = []
     prop_quat_seq: list[list[list[float]]] = []
+    hot_contacts = 0
+    floor_drop = False
 
     for k in range(total_steps):
         obs = obs_builder.build(model, data, monitor, k)
@@ -1618,6 +1634,18 @@ def _record_pancake_cooking_gru(num_frames: int) -> dict[str, Any]:
         for _ in range(frame_skip):
             mujoco.mj_step(model, data)
             monitor.sample_substep(model, data)
+            if (
+                float(data.body(pancake_bid).xpos[2])
+                < compose_anthro_scene.WORKBENCH_SURFACE_Z - 0.10
+            ):
+                floor_drop = True
+            for cid in range(int(data.ncon)):
+                con = data.contact[cid]
+                g1, g2 = int(con.geom1), int(con.geom2)
+                if g1 == hot_gid or g2 == hot_gid:
+                    ob = int(model.geom_bodyid[g2 if g1 == hot_gid else g1])
+                    if ob in hand_arm_bids:
+                        hot_contacts += 1
         if k in sample_set:
             _capture_sample(model, data, prop_bids, qpos_seq, prop_pos_seq, prop_quat_seq)
 
@@ -1634,6 +1662,9 @@ def _record_pancake_cooking_gru(num_frames: int) -> dict[str, Any]:
         and on_plate
         and up_cos <= -0.95
         and rig_sum["tether_peak_tension_n"] <= 1e-6
+        and rig_sum["non_rubber_floor_contacts"] == 0
+        and hot_contacts == 0
+        and not floor_drop
         and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.80
         and end_tilt <= 16.0
     )
@@ -1657,6 +1688,9 @@ def _record_pancake_cooking_gru(num_frames: int) -> dict[str, Any]:
             "end_on_plate": on_plate,
             "end_pancake_up_cos": round(float(up_cos), 4),
             "tether_peak_tension_n": round(float(rig_sum["tether_peak_tension_n"]), 3),
+            "non_rubber_floor_contacts": int(rig_sum["non_rubber_floor_contacts"]),
+            "hot_zone_hand_contacts": int(hot_contacts),
+            "floor_drop": bool(floor_drop),
             "min_pelvis_z_m": round(float(rig_sum["min_pelvis_z_m"] or 0.0), 4),
             "end_pelvis_tilt_deg": round(float(end_tilt), 2),
         },
@@ -2149,17 +2183,17 @@ def export_showcase_clips_bundle(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Export or validate compact <= 250 KiB M21-M23 showcase motion clips."
+        description="Export or validate compact <= 250 KiB M21-M31 showcase motion clips."
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_exp = sub.add_parser("export", help="Record and export all 7 showcase clips.")
+    p_exp = sub.add_parser("export", help="Record and export all 14 showcase clips.")
     p_exp.add_argument("--out", type=Path, default=DEFAULT_SHOWCASE_PATH)
     p_exp.add_argument("--frames-per-clip", type=int, default=DEFAULT_FRAMES_PER_CLIP)
     p_exp.add_argument(
         "--qp-only",
         action="store_true",
-        help="Force QP reference controllers (except soccer_goalie_save neural policy).",
+        help="Legacy compatibility flag (no-op: exports all 14 promoted neural and QP reference clips).",
     )
 
     p_val = sub.add_parser("validate", help="Pure-stdlib validate a showcase motion-clips JSON.")

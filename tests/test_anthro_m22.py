@@ -562,6 +562,8 @@ class AnthroM22DomesticRLTests(unittest.TestCase):
             if not p.name.endswith("_parity_fixture.json")
         ):
             pol = json.loads(pol_path.read_text(encoding="ascii"))
+            if pol.get("schema") != "humanoid-robotics/anthro-domestic-policy/1":
+                continue
             task = str(pol["task"])
             ev = evaluate_domestic_policy_float64(pol, task=task)
             self.assertTrue(ev["passed"], f"Promoted {pol_path.name} failed float64 eval: {ev}")
