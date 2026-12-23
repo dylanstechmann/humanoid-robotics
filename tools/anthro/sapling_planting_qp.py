@@ -391,6 +391,9 @@ class UnweldedSaplingPlantingController:
         stage1_phase_steps: dict[str, int] | None = None,
         use_initial_pose_feedback: bool = False,
         stage2_high_clearance: bool = False,
+        stage1_squeeze_n: float | None = None,
+        stage1_lift_height_m: float | None = None,
+        stage1_reactive_grasp: bool = True,
     ) -> None:
         self.model = model
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
@@ -398,6 +401,26 @@ class UnweldedSaplingPlantingController:
         self.gravity_g = float(gravity_g)
         self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
         self.stage2_high_clearance = bool(stage2_high_clearance)
+        if stage1_squeeze_n is not None and (
+            not math.isfinite(float(stage1_squeeze_n)) or float(stage1_squeeze_n) <= 0.0
+        ):
+            raise ValueError(
+                f"stage1_squeeze_n must be finite and > 0.0, got {stage1_squeeze_n!r}"
+            )
+        self.stage1_squeeze_n = (
+            float(stage1_squeeze_n) if stage1_squeeze_n is not None else None
+        )
+        if stage1_lift_height_m is not None and (
+            not math.isfinite(float(stage1_lift_height_m))
+            or float(stage1_lift_height_m) <= 0.0
+        ):
+            raise ValueError(
+                f"stage1_lift_height_m must be finite and > 0.0, got {stage1_lift_height_m!r}"
+            )
+        self.stage1_lift_height_m = (
+            float(stage1_lift_height_m) if stage1_lift_height_m is not None else None
+        )
+        self.stage1_reactive_grasp = bool(stage1_reactive_grasp)
 
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
@@ -444,9 +467,13 @@ class UnweldedSaplingPlantingController:
         # Use 0.160 m lift & 1.60x deliberate cadence on Mars (0.378 g) so the light low-g
         # rootball clears the planter rim cleanly with tilt < 2 deg and zero inertia bounce.
         s1_lift_h = (
-            0.160
-            if self._use_grav_scale
-            else wqp.WorkbenchPickPlaceStepper.VIAL_TO_TOTE_LIFT_HEIGHT_M
+            float(self.stage1_lift_height_m)
+            if self.stage1_lift_height_m is not None
+            else (
+                0.160
+                if self._use_grav_scale
+                else wqp.WorkbenchPickPlaceStepper.VIAL_TO_TOTE_LIFT_HEIGHT_M
+            )
         )
         self.stage1 = umq.UnweldedPickPlaceStepper.for_vial_to_tote(
             model,
@@ -458,12 +485,15 @@ class UnweldedSaplingPlantingController:
             lift_height_m=s1_lift_h,
             phase_steps=self._s1_phase_steps,
             tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
-            reactive_grasp=True,
+            reactive_grasp=self.stage1_reactive_grasp,
             perturbation_hardened=False,
             com_y_offset_m=cov_com_y,
             gravity_scale_gains=self._use_grav_scale,
             friction_coeff=self._cov_mu,
         )
+        if self.stage1_squeeze_n is not None:
+            self.stage1.SQUEEZE_N = float(self.stage1_squeeze_n)
+            self.stage1.SQUEEZE_HOLD_N = float(self.stage1_squeeze_n)
         self.s1_total_steps = sum(
             int(self._s1_phase_steps[p]) for p in wqp.PICK_PLACE_PHASE_NAMES
         )
@@ -593,10 +623,19 @@ class UnweldedSaplingPlantingController:
             r_clear_up = np.array([px - 0.195, py + 0.130, 1.135], dtype=np.float64)
 
         # Target open fingertips/palms gently onto both compliant front soil-collar pads.
-        r_hover = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + 0.075], dtype=np.float64)
-        l_hover = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + 0.075], dtype=np.float64)
-        z_tamp_r = -0.014 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.010
-        z_tamp_l = -0.012 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.008
+        # Under opt-in stage2_high_clearance=True, lower hover_dz (+75 -> +60 mm) and use
+        # deeper bilateral tamp targets (-18/-20 mm) so the +60 mm left-hand clearance
+        # trajectory achieves symmetric bounded bilateral tamp contact across Earth and
+        # Mars trials regardless of use_initial_pose_feedback (default False unchanged).
+        hover_dz = 0.060 if self.stage2_high_clearance else 0.075
+        r_hover = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + hover_dz], dtype=np.float64)
+        l_hover = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + hover_dz], dtype=np.float64)
+        if self.stage2_high_clearance:
+            z_tamp_r = -0.018
+            z_tamp_l = -0.020
+        else:
+            z_tamp_r = -0.014 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.010
+            z_tamp_l = -0.012 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.008
         r_tamp = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_r], dtype=np.float64)
         l_tamp = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_l], dtype=np.float64)
 

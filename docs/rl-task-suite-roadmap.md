@@ -1,4 +1,4 @@
-# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-23)
+# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-33)
 
 > **Scope & Safety Notice:** This repository is a personal hobby and learning
 > project developed with AI assistance. All simulation benchmarks, neural
@@ -559,6 +559,50 @@ verification:
 > plus a cross-repo Integration Pulse to sync the `15`-clip showcase bundle
 > into `living-settlement-sim`. All safety checks remain simulation-only
 > (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
+## Milestone 33: Sapling Planting Infrastructure Upgrades, Multi-Grasp Root-Cause Diagnostics & Honest Fail-Closed Hold-Back (8/9 Preserved) -- Completed (Simulation Only)
+
+> **Status (2026-12-23, Agent-Run, Simulation Only):** Implemented and
+> independently verified on local float64 CPU MuJoCo `4.1.0` (Track A opt-in
+> `stage1_squeeze_n` / `stage1_lift_height_m` / `stage1_reactive_grasp` and
+> `stage2_high_clearance` deeper bilateral tamp in `sapling_planting_qp.py`;
+> `_sapling_stage1_clean_seated`, `--filter-s1-success`, `--best-of-teacher-s1`,
+> and clean `stage2_rounds <= 0` return in `rl/distill_assembly_policy.py`;
+> Stage-1 force-margin ES reward shaping and `--enc-obs-cols` encoder slicing
+> in `rl/finetune_recurrent_es.py`; hierarchical schema recognition in
+> `tests/test_anthro_m23.py`; `tests/test_anthro_m33.py`; and `36` CI test
+> modules across 4 balanced MuJoCo RL shards). Colab **Tesla T4 High-RAM** /
+> **NVIDIA L4** campaigns (`20.90 CU` total account balance delta from
+> `2,254.81` to `2,233.91 CU`, `44.10 CU` below the `65.00 CU` ceiling with `0`
+> active sessions verified) plus local float64 multi-grasp prototyping
+> (`0.00 CU`) across all three non-oracle grasp families confirmed that no
+> zero-QP candidate cleared the unmodified promotion gate (`3/3` canonical +
+> `>= 9/12` `seed=9001` + `<= 85.0 N` rootball force + `< 1e-5` parity):
+> (1) default 2-finger pinch (`for_vial_to_tote`) exhibits Lyapunov chaos and
+> `1e-7` AVX2 cross-CPU sensitivity on the `58 mm x 140 mm` rootball (best
+> disjoint multi-seed GRU `15O_gen6` `41/72 = 56.9%` across 4 seeds, `15L_gen9`
+> `8/12` on `9001` / `4/12` on `7777`, `--adapt-gru-hh` `17b` `3/3` canon +
+> `6/12` on `9001` / `5/12` on `7777`, oracle `ipf=True` teacher `13/24` on
+> `34101`); (2) 4-finger tripod lifted `6/6` trials but spiked crush force to
+> `101-122 N > 85 N` and inverted on release, while 5-finger left-hand power
+> grasp hit `MyoHub/myo_sim 0.2.5` `cmc_flexion_l < 0` non-opposing thumb
+> kinematics around `58 mm`; (3) bimanual vertical-palm bookend (`v24`) lifted
+> `+97.6 mm` and seated at `xy=16.2 mm`, `up=1.000` (`0.0 N` tether) but hit a
+> hard slip (`62-67 N`) vs crush (`87-112 N > 85 N`) trade-off due to the
+> `+175 mm` left-offset pickup geometry (`370 mm` across the chest from the
+> right shoulder). Under the approved fail-closed promotion policy,
+> **`sapling_planting` was honestly held back without weakening any gate** --
+> preserving **`8/9` (`88.9%`)** zero-QP recurrent promotion with zero
+> demotions, `30` MuJoCo Studio presets, and the `15`-clip `<= 250 KiB`
+> showcase bundle (`sapling_planting_tamp` QP reference intact). Next
+> directions: (1) cross-repo `living-settlement-sim` Integration Pulse syncing
+> the verified `15`-clip showcase bundle; (2) optional future M34 scene/hand
+> ergonomics study (e.g., centered sapling pickup tray or explicit multi-finger
+> grasp curriculum) while preserving all unmodified safety and crush gates. All
+> safety checks remain simulation-only (`protective_functions_qualified: false`,
+> `BG-001..015` `UNRESOLVED`).
 
 ---
 

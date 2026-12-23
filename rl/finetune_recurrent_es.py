@@ -103,6 +103,7 @@ def compute_es_param_layout(
     enc_dim: int,
     out_dim: int = 126,
     extra_obs_dim: int = 16,
+    enc_obs_start: int | None = None,
     adapt_extra_enc: bool = True,
     adapt_gru_hh: bool = False,
     project_bias: bool = True,
@@ -118,6 +119,8 @@ def compute_es_param_layout(
     adapt_bal_extra_enc: bool = False,
 ) -> dict[str, Any]:
     """Compute flat parameter-vector slicing for bilateral SVD ES (manip or full-body)."""
+    if enc_obs_start is not None and int(enc_obs_start) < 0:
+        raise ValueError(f"enc_obs_start must be >= 0 when provided, got {enc_obs_start!r}")
     eff_h = int(hidden_rank) if int(hidden_rank) > 0 else int(hidden_dim)
     eff_e = int(enc_rank) if int(enc_rank) > 0 else int(enc_dim)
     n_z = int(rank) * eff_h
@@ -149,6 +152,7 @@ def compute_es_param_layout(
         "eff_e": eff_e,
         "out_dim": int(out_dim),
         "extra_obs_dim": int(extra_obs_dim),
+        "enc_obs_start": (int(enc_obs_start) if enc_obs_start is not None else None),
         "adapt_extra_enc": bool(adapt_extra_enc),
         "adapt_gru_hh": bool(adapt_gru_hh),
         "project_bias": bool(project_bias),
@@ -313,6 +317,21 @@ def _append_es_metadata(meta: dict[str, Any], es_metadata: dict[str, Any] | None
     return out
 
 
+def _resolve_enc_obs_slice(obs_dim: int, layout: dict[str, Any]) -> tuple[int, int]:
+    extra_dim = int(layout["extra_obs_dim"])
+    enc_start = (
+        int(layout["enc_obs_start"])
+        if layout.get("enc_obs_start") is not None
+        else (int(obs_dim) - extra_dim)
+    )
+    enc_end = enc_start + extra_dim
+    if enc_start < 0 or enc_end > int(obs_dim):
+        raise ValueError(
+            f"ES encoder obs slice [{enc_start}:{enc_end}] out of bounds for obs_dim={obs_dim}"
+        )
+    return enc_start, enc_end
+
+
 def fold_manip_es_delta_into_policy(
     base_policy: dict[str, Any],
     theta: np.ndarray,
@@ -362,10 +381,10 @@ def fold_manip_es_delta_into_policy(
     br_out["head_b_f32_b64"] = encode_f32_b64(new_hb.reshape(-1).tolist())
 
     if d_enc is not None:
-        base_obs_dim = int(skill_out["obs_dim"]) - int(layout["extra_obs_dim"])
+        enc_start, enc_end = _resolve_enc_obs_slice(int(skill_out["obs_dim"]), layout)
         new_enc = man["enc_w"].copy()
-        new_enc[:, base_obs_dim:] = (
-            new_enc[:, base_obs_dim:] + d_enc
+        new_enc[:, enc_start:enc_end] = (
+            new_enc[:, enc_start:enc_end] + d_enc
         ).astype(np.float32, copy=False)
         br_out["enc_w_f32_b64"] = encode_f32_b64(new_enc.reshape(-1).tolist())
 
@@ -381,10 +400,10 @@ def fold_manip_es_delta_into_policy(
         bal_out["head_w_f32_b64"] = encode_f32_b64(new_bhw.reshape(-1).tolist())
         bal_out["head_b_f32_b64"] = encode_f32_b64(new_bhb.reshape(-1).tolist())
         if d_bal_enc is not None:
-            base_obs_dim = int(skill_out["obs_dim"]) - int(layout["extra_obs_dim"])
+            enc_start, enc_end = _resolve_enc_obs_slice(int(skill_out["obs_dim"]), layout)
             new_benc = bal["enc_w"].copy()
-            new_benc[:, base_obs_dim:] = (
-                new_benc[:, base_obs_dim:] + d_bal_enc
+            new_benc[:, enc_start:enc_end] = (
+                new_benc[:, enc_start:enc_end] + d_bal_enc
             ).astype(np.float32, copy=False)
             bal_out["enc_w_f32_b64"] = encode_f32_b64(new_benc.reshape(-1).tolist())
 
@@ -450,8 +469,8 @@ def _apply_theta_to_compiled(
     np.add(base_hw, d_hw, out=man["head_w"])
     np.add(base_hb, d_hb, out=man["head_b"])
     if d_enc is not None:
-        base_obs_dim = int(target_comp.obs_dim) - int(layout["extra_obs_dim"])
-        man["enc_w"][:, base_obs_dim:] = base_enc_w[:, base_obs_dim:] + d_enc
+        enc_start, enc_end = _resolve_enc_obs_slice(int(target_comp.obs_dim), layout)
+        man["enc_w"][:, enc_start:enc_end] = base_enc_w[:, enc_start:enc_end] + d_enc
     if d_hh is not None:
         if base_w_hh is None:
             raise ValueError("base_w_hh is required when adapt_gru_hh is enabled")
@@ -469,8 +488,8 @@ def _apply_theta_to_compiled(
         if d_bal_enc is not None:
             if base_bal_enc_w is None:
                 raise ValueError("base_bal_enc_w is required when adapt_bal_extra_enc is enabled")
-            base_obs_dim = int(target_comp.obs_dim) - int(layout["extra_obs_dim"])
-            bal["enc_w"][:, base_obs_dim:] = base_bal_enc_w[:, base_obs_dim:] + d_bal_enc
+            enc_start, enc_end = _resolve_enc_obs_slice(int(target_comp.obs_dim), layout)
+            bal["enc_w"][:, enc_start:enc_end] = base_bal_enc_w[:, enc_start:enc_end] + d_bal_enc
 
 
 def build_gru_manifold_bases(
@@ -1554,7 +1573,10 @@ def _rollout_scene(
                 + 1.5 * math.exp(-xy_err_mm / 15.0)
             )
             r_seat = (5.5 if seated else 0.0) + 1.5 * max(0.0, up_cos)
+            r_pass = 2.5 if passed else 0.0
             r_pen = 0.0
+            if peak_rb_n > 72.0:
+                r_pen -= 0.08 * (peak_rb_n - 72.0)
             if peak_rb_n > 85.0:
                 r_pen -= 4.0
             if tether_peak > 1.0:
@@ -1567,7 +1589,7 @@ def _rollout_scene(
                 r_pen -= 0.35 * (end_tilt - 6.5)
             if not nan_free:
                 r_pen -= 10.0
-            reward = r_prox + r_lift + r_cav + r_seat + r_pen
+            reward = r_prox + r_lift + r_cav + r_seat + r_pass + r_pen
         metrics = {
             "reward": float(reward),
             "passed": passed,
@@ -2020,6 +2042,7 @@ def finetune_recurrent_es(
     sigma_enc: float = 0.015,
     sigma_hh: float = 0.010,
     adapt_extra_enc: bool = True,
+    enc_obs_cols: int = 0,
     adapt_gru_hh: bool = False,
     adapt_balance: bool = False,
     bal_rank: int = 24,
@@ -2053,6 +2076,8 @@ def finetune_recurrent_es(
         raise ValueError(f"Unsupported stage {stage!r}; expected 'stage1' or 'stage2'")
     if bool(adapt_gru_hh) and int(hidden_rank) <= 0:
         raise ValueError("--adapt-gru-hh requires --hidden-rank > 0")
+    if int(enc_obs_cols) < 0:
+        raise ValueError(f"enc_obs_cols must be >= 0, got {enc_obs_cols!r}")
 
     t0 = time.monotonic()
     base_policy = json.loads(base_policy_path.read_text(encoding="ascii"))
@@ -2141,13 +2166,20 @@ def finetune_recurrent_es(
 
     man_br = skill_pol["branches"]["manip"]
     bal_br = skill_pol["branches"]["balance"]
+    full_extra_dim = max(0, int(skill_pol["obs_dim"]) - 1515)
+    eff_extra_dim = (
+        min(full_extra_dim, int(enc_obs_cols))
+        if int(enc_obs_cols) > 0
+        else full_extra_dim
+    )
     layout = compute_es_param_layout(
         rank=int(basis_info["rank"]),
         hidden_dim=int(man_br["hidden_dim"]),
         enc_dim=int(man_br["enc_dim"]),
         out_dim=len(man_idx),
-        extra_obs_dim=max(0, int(skill_pol["obs_dim"]) - 1515),
-        adapt_extra_enc=bool(adapt_extra_enc and int(skill_pol["obs_dim"]) > 1515),
+        extra_obs_dim=eff_extra_dim,
+        enc_obs_start=(1515 if full_extra_dim > 0 else None),
+        adapt_extra_enc=bool(adapt_extra_enc and eff_extra_dim > 0),
         adapt_gru_hh=bool(adapt_gru_hh),
         project_bias=bool(project_bias),
         hidden_rank=eff_hr,
@@ -2160,7 +2192,7 @@ def finetune_recurrent_es(
         bal_hidden_rank=eff_bhr,
         bal_enc_rank=eff_ber,
         adapt_bal_extra_enc=bool(
-            adapt_balance and adapt_bal_extra_enc and int(skill_pol["obs_dim"]) > 1515
+            adapt_balance and adapt_bal_extra_enc and eff_extra_dim > 0
         ),
     )
 
@@ -2581,6 +2613,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--no-adapt-extra-enc", action="store_true")
     parser.add_argument(
+        "--enc-obs-cols",
+        type=int,
+        default=0,
+        help="Optional cap on task-extra obs columns adapted starting at 1515 (0 = all extra cols; 6 = object pos + target delta only)",
+    )
+    parser.add_argument(
         "--adapt-gru-hh",
         action="store_true",
         help="Adapt low-rank bilateral manip gru_w_hh recurrent matrix (requires --hidden-rank > 0)",
@@ -2683,6 +2721,7 @@ def main(argv: list[str] | None = None) -> int:
         sigma_enc=args.sigma_enc,
         sigma_hh=args.sigma_hh,
         adapt_extra_enc=not args.no_adapt_extra_enc,
+        enc_obs_cols=args.enc_obs_cols,
         adapt_gru_hh=bool(args.adapt_gru_hh),
         adapt_balance=bool(args.adapt_balance),
         bal_rank=args.bal_rank,

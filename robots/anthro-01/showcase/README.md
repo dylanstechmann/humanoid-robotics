@@ -12,8 +12,10 @@
 ## Overview
 
 [`motion-clips.json`](motion-clips.json) packages fifteen verified floating-base
-(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-32 rollouts (`9` promoted
-zero-QP neural policies + `6` deterministic QP reference scenes) into a single
+(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-33 rollouts (`9` promoted
+zero-QP neural policies + `6` deterministic QP reference scenes; `sapling_planting`
+honestly remains on its verified `sapling_planting_tamp` QP reference after M33's
+fail-closed hold-back with zero gate weakening) into a single
 pure-ASCII JSON bundle strictly under the **`<= 250 KiB` (`256,000` bytes)**
 budget (`237,663` bytes / `232.09 KiB`, `18,337` bytes headroom) for offline
 playback and `living-settlement-sim` Integration Pulse previews:

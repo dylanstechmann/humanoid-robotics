@@ -408,3 +408,18 @@ index-0 policy discovery order:
   header/telemetry badge, exact `stage1 -> stage2` skill transition at `k=1070`,
   `85.0 mL` juice yield, `0.0 N` tether, `0` finger pinches, and `0.000e+00 <= 1e-12`
   on-grid and mid-hold cross-handoff `SimHistory` scrub/resume parity).
+
+## Milestone 33 Honest Fail-Closed Hold-Back (`30` Total Presets Preserved)
+
+Milestone 33 delivered opt-in `sapling_planting` teacher, clean-seating distiller,
+and force-margin ES infrastructure (`tools/anthro/sapling_planting_qp.py`,
+`rl/distill_assembly_policy.py`, `rl/finetune_recurrent_es.py`) and verified that
+no zero-QP recurrent `sapling_planting` candidate cleared the unmodified promotion
+gate (`3/3` canonical + `>= 9/12` `seed=9001` + `<= 85.0 N` rootball force +
+`< 1e-5` parity) across 2-finger pinch, 4/5-finger power grasp, and bimanual
+vertical-palm grasp studies. Per the repository's fail-closed promotion policy,
+**no unpromoted Preset #31 was added**: MuJoCo Studio remains cleanly at **`30`
+one-click presets** (`8` neural task modes + `22` QP/kinematic presets), keeping
+`unwelded_sapling_planting` on its verified floating-base QP reference and
+preserving `OBS_DIM=1515`, `SIMULATION ONLY / smoke_untrained` status clarity,
+and `smoke_untrained.json` index-0 discovery order.
