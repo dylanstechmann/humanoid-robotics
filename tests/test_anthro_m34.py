@@ -36,12 +36,18 @@ FORBIDDEN_HOST_SUBSTRINGS: tuple[str, ...] = (
 
 M34_HYGIENE_FILES: tuple[Path, ...] = (
     REPO_ROOT / "tools" / "anthro" / "sapling_planting_qp.py",
+    REPO_ROOT / "tools" / "anthro" / "sapling_layout_sweep.py",
     REPO_ROOT / "rl" / "distill_assembly_policy.py",
     REPO_ROOT / "rl" / "finetune_recurrent_es.py",
     REPO_ROOT / "rl" / "heldout_eval.py",
     REPO_ROOT / "rl" / "assembly_env.py",
     REPO_ROOT / "tests" / "test_anthro_m34.py",
     REPO_ROOT / ".github" / "workflows" / "ci.yml",
+    REPO_ROOT / "README.md",
+    REPO_ROOT / "rl" / "README.md",
+    REPO_ROOT / "docs" / "anthro-01-model-audit.md",
+    REPO_ROOT / "docs" / "rl-task-suite-roadmap.md",
+    REPO_ROOT / "tools" / "anthro" / "studio" / "README.md",
 )
 
 FUNNEL_GEOM_NAMES: tuple[str, ...] = (
@@ -84,7 +90,8 @@ class AnthroM34StdlibTests(unittest.TestCase):
         for path in M34_HYGIENE_FILES:
             self.assertTrue(path.exists(), f"Missing M34 file: {path}")
             text = path.read_text(encoding="utf-8")
-            self.assertTrue(text.isascii(), f"Non-ASCII byte found in {path.name}")
+            if path.suffix in (".py", ".json", ".yml"):
+                self.assertTrue(text.isascii(), f"Non-ASCII byte found in {path.name}")
             for bad in FORBIDDEN_HOST_SUBSTRINGS:
                 self.assertNotIn(bad, text, f"Forbidden host path {bad!r} in {path.name}")
 
@@ -124,6 +131,49 @@ class AnthroM34StdlibTests(unittest.TestCase):
         self.assertEqual(spp.layout_change_rank("ergo_t1_flanged_plain"), 4)
         self.assertEqual(spp.layout_change_rank("ergo_t0_flanged_funnel"), 4)
         self.assertEqual(spp.layout_change_rank("ergo_t1_flanged_funnel"), 4)
+
+    def test_m34_sweep_tool_seed_guard_and_layout_parsing(self) -> None:
+        from tools.anthro import sapling_layout_sweep as sls
+
+        self.assertEqual(len(sls.parse_layout_list("all")), 16)
+        self.assertEqual(
+            sls.parse_layout_list("v1,ergo_t0_cylinder_funnel"),
+            ["v1", "ergo_t0_cylinder_funnel"],
+        )
+        with self.assertRaises(ValueError):
+            sls.parse_layout_list("bogus")
+
+        for forbidden_seed in (9001, 7777):
+            with self.assertRaises(ValueError):
+                sls.run_sweep(
+                    layouts=["v1"],
+                    seed=forbidden_seed,
+                    trials=1,
+                    include_fixed=False,
+                )
+
+        reasons = sls._derive_failure_reasons(
+            {
+                "passed": False,
+                "nan_free": True,
+                "max_lift_mm": 10.0,
+                "xy_err_mm": 50.0,
+                "z_err_mm": 0.0,
+                "upright_cos": 1.0,
+                "peak_rb_n": 90.0,
+                "tamp_l": 1,
+                "tamp_r": 1,
+                "crouch_mm": 13.0,
+                "min_pelvis_z_m": 0.9,
+                "end_pelvis_tilt_deg": 1.0,
+                "peak_tether_tension_n": 0.0,
+                "non_rubber_floor_contacts": 0,
+            },
+            covering="elastomer_rubber",
+        )
+        self.assertIn("insufficient_lift", reasons)
+        self.assertIn("outside_cavity_xy", reasons)
+        self.assertIn("rootball_crush_gt_85n", reasons)
 
     def test_m34_phase1_holdback_state(self) -> None:
         held_pol = (

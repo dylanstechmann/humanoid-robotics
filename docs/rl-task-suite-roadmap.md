@@ -606,6 +606,85 @@ verification:
 
 ---
 
+## Milestone 34: Ergonomic `sapling_planting` Layout Study, Pre-Registered QP-Teacher Sweep & Honest Fail-Closed Hold-Back (8/9 Preserved) -- Completed (Simulation Only)
+
+> **Status (2026-12-24, Agent-Run, Simulation Only, 0.00 Colab CU):**
+> In this personal hobby and learning repository (AI-assisted development;
+> built on `MyoHub/myo_sim` `0.2.5`, Apache-2.0, and MuJoCo `4.1.0`, Apache-2.0;
+> all sweep and verification analyses below are agent-run and distinct from
+> owner-reviewed work), Milestone 34 shipped opt-in ergonomic scene-layout
+> infrastructure for `sapling_planting` and ran a pre-registered 16-layout
+> local float64 CPU QP-teacher sweep (`464` Stage A + `29` `v1 --no-hc`
+> baseline + `48` Stage B = `541` rollouts, `0` crashes, `0` non-finite states,
+> `0.00` Colab CU used) before deciding whether to invest training compute.
+>
+> **Shipped Infrastructure (Zero Regression, `v1` Bit-Exact Default):**
+> - `tools/anthro/sapling_planting_qp.py`: opt-in `scene_layout` registry with
+>   `16` declared layouts (`v1` plus `15` `ergo_<tray>_<pot>_<planter>`
+>   combinations across `4` pickup trays `t0=(0.175,-0.400)`,
+>   `t1=(0.145,-0.400)`, `t2=(0.175,-0.345)`, `t3=(0.130,-0.460)` x `cylinder`
+>   or printed-PETG `flanged` pot x `plain` or printed-PETG `funnel` planter
+>   guide), `resolve_sapling_scene_layout`, `layout_change_rank`,
+>   `sapling_scene_layout_from_policy`, and `sapling_pot_geom_ids` so flange
+>   contacts count toward the unmodified `85.0 N` crush ceiling. `v1` remains
+>   the bit-exact default everywhere (verified exact baseline equality on
+>   nominal + wet trials and `max |qpos diff| == 0.0` across 300 QP steps).
+> - `rl/distill_assembly_policy.py`, `rl/finetune_recurrent_es.py`,
+>   `rl/heldout_eval.py`, and `rl/assembly_env.py`: full `--sapling-scene-layout`
+>   and `training_metadata.sapling_scene_layout` plumbing plus `sapling_pot_geom_ids`
+>   crush-force accounting.
+> - `tools/anthro/sapling_layout_sweep.py`: pre-registered local float64 CPU
+>   QP-teacher sweep harness with static settle feasibility check and explicit
+>   rejection of reserved held-out seeds `9001` and `7777`.
+> - `tests/test_anthro_m34.py` and `.github/workflows/ci.yml`: `37` standalone
+>   stdlib CI modules (`shard-4-m27-m28-m31-m33-m34`).
+>
+> **Pre-Registered Selection Rule & Outcome (`NO QUALIFYING LAYOUT`):**
+> Requiring `3/3` canonical pass + Mars pass + `blocked_cavity` rejected +
+> `>= 42/48` sweep passes across disjoint seeds `35101` (Stage A) and `35201`
+> (Stage B) + `peak_rb_n <= 80 N` in `>= 90%` of trials, **no layout qualified**
+> (`v1` led at `21/48 = 43.8%`; `ergo_t0_cylinder_funnel` was second at
+> `19/48 = 39.6%`). Per the approved fail-closed stop-and-report policy, no
+> neural training was launched, `0.00` Colab CU was spent, no pass threshold,
+> canonical trial, or perturbation range was weakened, and `sapling_planting`
+> stays honestly held back on its verified QP reference (`8/9 = 88.9%` zero-QP
+> coverage preserved with zero demotions, `30` Studio presets, and the
+> `15`-clip `<= 250 KiB` showcase bundle untouched).
+
+#### Stage A QP-Teacher Sweep (`seed=35101`, `hc=True`, 16 Layouts x 29 Trials)
+
+| Layout | Rank | Sweep (`35101`) | Canon | Mars | Blocked | Med `rb` (N) | `rb <= 80 N` | Top Sweep Failures |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `v1` | 0 | `9/24` | `3/3` | PASS | REJ | `62.12` | `87.5%` | `outside_cavity_xy:11, stem_tilt:9, insufficient_lift:4` |
+| `ergo_t0_cylinder_funnel` | 3 | `8/24` | `3/3` | PASS | REJ | `58.04` | `87.5%` | `outside_cavity_xy:11, stem_tilt:9, missing_bilateral_tamp:4` |
+| `ergo_t0_flanged_plain` | 2 | `0/24` | `0/3` | FAIL | REJ | `132.16` | `41.7%` | `outside_cavity_xy:24, stem_tilt:21, rootball_crush_gt_85n:13` |
+| `ergo_t0_flanged_funnel` | 4 | `0/24` | `0/3` | FAIL | REJ | `132.16` | `41.7%` | `outside_cavity_xy:24, stem_tilt:21, rootball_crush_gt_85n:13` |
+| `ergo_t1_cylinder_plain` | 1 | `6/24` | `0/3` | FAIL | REJ | `59.34` | `91.7%` | `outside_cavity_xy:13, not_seated_z:10, stem_tilt:7` |
+| `ergo_t1_cylinder_funnel` | 4 | `7/24` | `0/3` | PASS | REJ | `59.34` | `91.7%` | `outside_cavity_xy:15, not_seated_z:14, stem_tilt:10` |
+| `ergo_t1_flanged_plain` | 4 | `0/24` | `0/3` | FAIL | REJ | `60.34` | `62.5%` | `outside_cavity_xy:24, stem_tilt:17, insufficient_lift:11` |
+| `ergo_t1_flanged_funnel` | 4 | `0/24` | `0/3` | FAIL | REJ | `60.34` | `62.5%` | `outside_cavity_xy:24, stem_tilt:17, insufficient_lift:11` |
+| `ergo_t2_cylinder_plain` | 1 | `4/24` | `0/3` | FAIL | REJ | `55.55` | `95.8%` | `outside_cavity_xy:20, insufficient_lift:16, not_seated_z:14` |
+| `ergo_t2_cylinder_funnel` | 4 | `5/24` | `0/3` | FAIL | REJ | `55.55` | `95.8%` | `outside_cavity_xy:18, insufficient_lift:16, not_seated_z:15` |
+| `ergo_t2_flanged_plain` | 4 | `0/24` | `0/3` | FAIL | REJ | `66.70` | `70.8%` | `outside_cavity_xy:24, not_seated_z:18, insufficient_lift:16` |
+| `ergo_t2_flanged_funnel` | 4 | `0/24` | `0/3` | FAIL | REJ | `66.70` | `70.8%` | `outside_cavity_xy:24, not_seated_z:18, insufficient_lift:16` |
+| `ergo_t3_cylinder_plain` | 1 | `1/24` | `2/3` | FAIL | REJ | `66.25` | `87.5%` | `outside_cavity_xy:22, stem_tilt:14, insufficient_lift:13` |
+| `ergo_t3_cylinder_funnel` | 4 | `1/24` | `2/3` | FAIL | REJ | `66.25` | `87.5%` | `outside_cavity_xy:22, stem_tilt:14, insufficient_lift:13` |
+| `ergo_t3_flanged_plain` | 4 | `0/24` | `0/3` | FAIL | REJ | `139.78` | `29.2%` | `outside_cavity_xy:24, stem_tilt:23, rootball_crush_gt_85n:17` |
+| `ergo_t3_flanged_funnel` | 4 | `0/24` | `0/3` | FAIL | REJ | `139.78` | `29.2%` | `outside_cavity_xy:24, stem_tilt:23, rootball_crush_gt_85n:17` |
+
+- **Baseline reference (`v1`, `--no-hc`, `seed=35101`):** `8/24` (`33.3%`), `3/3` canon, Mars PASS, blocked REJ, median `rb = 62.98 N`, `rb <= 80 N = 79.2%` (`outside_cavity_xy:14, stem_tilt:12, insufficient_lift:4`).
+- **Stage B (`seed=35201`, `hc=True`, only 2 fixed-passing layouts):**
+  - `v1`: `12/24` (`med_rb = 63.48 N`, `rb <= 80 N = 95.8%`) -> combined **`21/48` (`43.8%`)**, `med_rb = 62.49 N`, `rb <= 80 N = 44/48` (`91.7%`).
+  - `ergo_t0_cylinder_funnel`: `11/24` (`med_rb = 61.09 N`, `rb <= 80 N = 95.8%`) -> combined **`19/48` (`39.6%`)**, `med_rb = 59.80 N`, `rb <= 80 N = 44/48` (`91.7%`).
+- **Agent-Run Physical Findings:**
+  1. The printed top flange (`r = 37 mm`) conflicts with the unchanged `for_vial_to_tote` pinch/release trajectory, spiking crush forces up to `106-140 N > 85 N` and tipping (`0/24` across all 8 flanged layouts).
+  2. Moving the pickup tray (`t1`/`t2`/`t3`) degrades the unmodified QP teacher because its fixed `TRIM_XY` and finger-midpoint offsets are calibrated specifically around `t0 = (0.175, -0.400)`.
+  3. The printed planter funnel guide helps seating as designed (rescuing `ergo_t1_cylinder_funnel` on Mars from `293.6 mm` tipped to `27.8 mm` PASS, and reducing nominal `v1` `peak_rb_n` from `62.8` to `55.6 N` and Mars `xy` from `32.2` to `27.0 mm`), but cannot overcome dominant Stage-1 pinch drops (`outside_cavity_xy` / `stem_tilt`).
+  4. The binding constraint is the QP teacher's own `~44%` unseen perturbation robustness ceiling, not the neural student alone. Note also a wording correction from M33: Stage 1's picking hand is the **left hand**, carrying the sapling `~255 mm` from `x = +175 mm` to the planter at `x = -80 mm` (the earlier M33 right-shoulder distance note applied only to the exploratory bimanual prototype).
+- **Optional Future Directions:** (a) a layout-aware QP teacher (re-calibrating pinch offsets per tray or flange-aware grasp/release height) followed by a re-sweep; or (b) accepting `8/9` (`88.9%`) zero-QP coverage with `sapling_planting` on its verified QP reference and moving on. All safety checks remain simulation-only (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP

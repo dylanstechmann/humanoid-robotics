@@ -423,3 +423,15 @@ one-click presets** (`8` neural task modes + `22` QP/kinematic presets), keeping
 `unwelded_sapling_planting` on its verified floating-base QP reference and
 preserving `OBS_DIM=1515`, `SIMULATION ONLY / smoke_untrained` status clarity,
 and `smoke_untrained.json` index-0 discovery order.
+
+## Milestone 34 Ergonomic Layout Study & Honest Hold-Back (`30` Total Presets Preserved)
+
+Milestone 34 added opt-in `sapling_planting` scene layouts (`16` declared
+layouts with bit-exact `v1` default), pot-geom crush accounting, and the
+pre-registered local float64 CPU QP-teacher sweep (`tools/anthro/sapling_layout_sweep.py`,
+`0.00` Colab CU). Because no layout cleared the pre-registered `>= 42/48`
+teacher robustness gate (`v1` led at `21/48`, `ergo_t0_cylinder_funnel` at
+`19/48`), no training or promotion was performed and **no Preset #31 was added**:
+MuJoCo Studio remains at **`30` one-click presets** (`8` neural task modes +
+`22` QP/kinematic presets) with `unwelded_sapling_planting` on its verified `v1`
+floating-base QP reference.
