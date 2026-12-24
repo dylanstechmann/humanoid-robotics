@@ -249,6 +249,7 @@ class AnthroAssemblyEnv(gym.Env):
         frame_skip: int = 5,
         max_episode_steps: int | None = None,
         seed: int = 23,
+        sapling_scene_layout: str = spp.DEFAULT_SAPLING_SCENE_LAYOUT,
     ) -> None:
         super().__init__()
         if task not in SUPPORTED_ASSEMBLY_TASKS:
@@ -263,6 +264,9 @@ class AnthroAssemblyEnv(gym.Env):
         self.gravity_g = float(gravity_g)
         self.covering = str(covering)
         self.frame_skip = int(frame_skip)
+        self.sapling_scene_layout = spp.resolve_sapling_scene_layout(
+            sapling_scene_layout
+        ).name
         self._rng = np.random.default_rng(int(seed))
 
         if self.task == "modular_plastic_assembly":
@@ -274,7 +278,9 @@ class AnthroAssemblyEnv(gym.Env):
             default_steps = 1100
         else:
             spec, _ = spp.build_sapling_planting_scene_spec(
-                gravity_g=self.gravity_g, covering=self.covering
+                gravity_g=self.gravity_g,
+                covering=self.covering,
+                scene_layout=self.sapling_scene_layout,
             )
             default_steps = 1620
 

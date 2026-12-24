@@ -46,35 +46,149 @@ from pathlib import Path
 import sys
 from typing import Any
 
-import mujoco
-import numpy as np
+try:
+    import mujoco
+    import numpy as np
+except ImportError:  # pragma: no cover - pure-stdlib import for layout registry
+    mujoco = None  # type: ignore[assignment]
+    np = None  # type: ignore[assignment]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rl import reference_gait  # noqa: E402
-from tools.anthro import (  # noqa: E402
-    compose_anthro_scene,
-    env_covering_suite as ecs,
-    safety_harness_rig as shr,
-    stand_balance_qp as sbq,
-    unwelded_manipulation_qp as umq,
-    workbench_reach_qp as wqp,
-)
+if mujoco is not None and np is not None:
+    from rl import reference_gait  # noqa: E402
+    from tools.anthro import (  # noqa: E402
+        compose_anthro_scene,
+        env_covering_suite as ecs,
+        safety_harness_rig as shr,
+        stand_balance_qp as sbq,
+        unwelded_manipulation_qp as umq,
+        workbench_reach_qp as wqp,
+    )
+else:  # pragma: no cover - pure-stdlib fallback bindings
+    reference_gait = None  # type: ignore[assignment]
+    compose_anthro_scene = None  # type: ignore[assignment]
+    ecs = None  # type: ignore[assignment]
+    shr = None  # type: ignore[assignment]
+    sbq = None  # type: ignore[assignment]
+    umq = None  # type: ignore[assignment]
+    wqp = None  # type: ignore[assignment]
 
 SAPLING_PLANTING_SCHEMA = "humanoid-robotics/unwelded-sapling-planting-trial/1"
 SAPLING_PLANTING_SUITE_SCHEMA = "humanoid-robotics/unwelded-sapling-planting-suite/1"
 
 WOOD_CUTTING_USED: bool = False
 NON_DESTRUCTIVE_STEWARDSHIP: bool = True
-DEFERRED_COVERINGS: dict[str, str] = dict(ecs.DEFERRED_COVERINGS)
+DEFERRED_COVERINGS: dict[str, str] = (
+    dict(ecs.DEFERRED_COVERINGS)
+    if ecs is not None
+    else {"bioprinted_skin": "deferred_pending_bioprinting_workbench"}
+)
 
 NURSERY_WORKBENCH_POS: tuple[float, float, float] = (
     compose_anthro_scene.DEFAULT_WORKBENCH_POS
+    if compose_anthro_scene is not None
+    else (-0.025, -0.52, 0.0)
 )
 SAPLING_STAGE_XY: tuple[float, float] = (0.175, -0.400)
 PLANTER_BOX_XY: tuple[float, float] = (-0.080, -0.425)
+
+
+@dataclass(frozen=True)
+class SaplingSceneLayout:
+    """Declared nursery scene layout (pickup tray, printable pot, planter funnel)."""
+
+    name: str
+    stage_xy: tuple[float, float]
+    pot: str
+    planter_funnel: bool
+
+
+SAPLING_TRAYS: dict[str, tuple[float, float]] = {
+    "t0": (0.175, -0.400),
+    "t1": (0.145, -0.400),
+    "t2": (0.175, -0.345),
+    "t3": (0.130, -0.460),
+}
+DEFAULT_SAPLING_SCENE_LAYOUT: str = "v1"
+
+
+def _build_sapling_scene_layouts() -> dict[str, SaplingSceneLayout]:
+    layouts: dict[str, SaplingSceneLayout] = {
+        "v1": SaplingSceneLayout(
+            name="v1",
+            stage_xy=SAPLING_TRAYS["t0"],
+            pot="cylinder",
+            planter_funnel=False,
+        )
+    }
+    for tray_key, tray_xy in SAPLING_TRAYS.items():
+        for pot_kind in ("cylinder", "flanged"):
+            for planter_kind, has_funnel in (("plain", False), ("funnel", True)):
+                if tray_key == "t0" and pot_kind == "cylinder" and not has_funnel:
+                    continue
+                lname = f"ergo_{tray_key}_{pot_kind}_{planter_kind}"
+                layouts[lname] = SaplingSceneLayout(
+                    name=lname,
+                    stage_xy=tray_xy,
+                    pot=pot_kind,
+                    planter_funnel=has_funnel,
+                )
+    return layouts
+
+
+SAPLING_SCENE_LAYOUTS: dict[str, SaplingSceneLayout] = _build_sapling_scene_layouts()
+
+
+def resolve_sapling_scene_layout(name: str) -> SaplingSceneLayout:
+    """Resolve and validate a declared sapling_planting scene layout name."""
+    if not isinstance(name, str) or name not in SAPLING_SCENE_LAYOUTS:
+        valid = tuple(SAPLING_SCENE_LAYOUTS.keys())
+        raise ValueError(f"Unknown sapling scene_layout {name!r}; expected one of {valid!r}")
+    return SAPLING_SCENE_LAYOUTS[name]
+
+
+def layout_change_rank(layout: SaplingSceneLayout | str) -> int:
+    """Tie-break rank by minimal divergence from v1 (0=v1, 1=tray, 2=pot, 3=funnel, 4=combo)."""
+    resolved = (
+        resolve_sapling_scene_layout(layout) if isinstance(layout, str) else layout
+    )
+    tray_changed = resolved.stage_xy != SAPLING_TRAYS["t0"]
+    pot_changed = resolved.pot != "cylinder"
+    funnel_changed = bool(resolved.planter_funnel)
+    n_changes = int(tray_changed) + int(pot_changed) + int(funnel_changed)
+    if n_changes == 0:
+        return 0
+    if n_changes == 1:
+        if tray_changed:
+            return 1
+        if pot_changed:
+            return 2
+        return 3
+    return 4
+
+
+def sapling_scene_layout_from_policy(policy: dict[str, Any] | None) -> str:
+    """Read and validate training_metadata.sapling_scene_layout (default 'v1')."""
+    tm = (policy.get("training_metadata") or {}) if isinstance(policy, dict) else {}
+    raw = tm.get("sapling_scene_layout", DEFAULT_SAPLING_SCENE_LAYOUT)
+    name = DEFAULT_SAPLING_SCENE_LAYOUT if raw is None else str(raw)
+    return resolve_sapling_scene_layout(name).name
+
+
+def sapling_pot_geom_ids(model: mujoco.MjModel) -> frozenset[int]:
+    """Return all collision geom IDs belonging to body potted_sapling."""
+    sap_bid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, SAPLING_BODY_NAME))
+    if sap_bid < 0:
+        return frozenset()
+    return frozenset(
+        gid
+        for gid in range(int(model.ngeom))
+        if int(model.geom_bodyid[gid]) == sap_bid
+        and (int(model.geom_contype[gid]) != 0 or int(model.geom_conaffinity[gid]) != 0)
+    )
 
 SAPLING_DEFAULT_MASS_KG: float = 0.18
 ROOTBALL_RADIUS_M: float = 0.029
@@ -132,6 +246,8 @@ class SaplingPlantingTrialSpec:
     duration_s: float | None = None
     expect_pass: bool = True
     expect_tether_arrest: bool = False
+    scene_layout: str = DEFAULT_SAPLING_SCENE_LAYOUT
+    stage2_high_clearance: bool = False
 
 
 def build_sapling_planting_scene_spec(
@@ -143,9 +259,11 @@ def build_sapling_planting_scene_spec(
     sapling_dx_m: float = 0.0,
     sapling_dy_m: float = 0.0,
     cavity_blocked: bool = False,
+    scene_layout: str = DEFAULT_SAPLING_SCENE_LAYOUT,
     lod: str = "lod1",
 ) -> tuple[mujoco.MjSpec, dict[str, Any]]:
     """Build floating-base Anthro-01 non-destructive nursery sapling planting scene."""
+    layout = resolve_sapling_scene_layout(scene_layout)
     if covering in DEFERRED_COVERINGS:
         raise ValueError(
             f"Covering {covering!r} is explicitly deferred ({DEFERRED_COVERINGS[covering]})"
@@ -184,15 +302,17 @@ def build_sapling_planting_scene_spec(
     rig_meta = shr.attach_safety_harness_rig(spec, cfg)
 
     wb_z = compose_anthro_scene.WORKBENCH_SURFACE_Z
-    sx = float(SAPLING_STAGE_XY[0]) + float(sapling_dx_m)
-    sy = float(SAPLING_STAGE_XY[1]) + float(sapling_dy_m)
+    stage_x = float(layout.stage_xy[0])
+    stage_y = float(layout.stage_xy[1])
+    sx = stage_x + float(sapling_dx_m)
+    sy = stage_y + float(sapling_dy_m)
     px, py = (float(PLANTER_BOX_XY[0]), float(PLANTER_BOX_XY[1]))
 
     # 1. Nursery staging tray visual pad on workbench.
     stage_pad = spec.worldbody.add_geom()
     stage_pad.name = "nursery_stage_pad_visual"
     stage_pad.type = mujoco.mjtGeom.mjGEOM_CYLINDER
-    stage_pad.pos = [float(SAPLING_STAGE_XY[0]), float(SAPLING_STAGE_XY[1]), wb_z + 0.0015]
+    stage_pad.pos = [stage_x, stage_y, wb_z + 0.0015]
     stage_pad.size = [0.044, 0.0015, 0.0]
     stage_pad.contype = 0
     stage_pad.conaffinity = 0
@@ -256,6 +376,54 @@ def build_sapling_planting_scene_spec(
         wg.group = 2
         wg.rgba = [0.34, 0.38, 0.42, 1.0]
 
+    # Optional printed-polymer flared funnel guide on top of planter walls (only when enabled).
+    if layout.planter_funnel:
+        theta = math.radians(35.0)
+        sth = math.sin(theta)
+        cth = math.cos(theta)
+        sh2 = math.sin(0.5 * theta)
+        ch2 = math.cos(0.5 * theta)
+        fh = 0.012
+        ft = 0.003
+        z_top = wb_z + PLANTER_BASE_THICKNESS_M + PLANTER_WALL_HEIGHT_M
+        funnel_specs = (
+            (
+                "planter_funnel_nx",
+                [px - PLANTER_INNER_HALF_X_M - fh * sth - ft * cth, py, z_top + fh * cth - ft * sth],
+                [ft, PLANTER_INNER_HALF_Y_M + 0.008, fh],
+                [ch2, 0.0, -sh2, 0.0],
+            ),
+            (
+                "planter_funnel_px",
+                [px + PLANTER_INNER_HALF_X_M + fh * sth + ft * cth, py, z_top + fh * cth - ft * sth],
+                [ft, PLANTER_INNER_HALF_Y_M + 0.008, fh],
+                [ch2, 0.0, sh2, 0.0],
+            ),
+            (
+                "planter_funnel_ny",
+                [px, py - PLANTER_INNER_HALF_Y_M - fh * sth - ft * cth, z_top + fh * cth - ft * sth],
+                [PLANTER_INNER_HALF_X_M + 0.008, ft, fh],
+                [ch2, sh2, 0.0, 0.0],
+            ),
+            (
+                "planter_funnel_py",
+                [px, py + PLANTER_INNER_HALF_Y_M + fh * sth + ft * cth, z_top + fh * cth - ft * sth],
+                [PLANTER_INNER_HALF_X_M + 0.008, ft, fh],
+                [ch2, -sh2, 0.0, 0.0],
+            ),
+        )
+        for fname, fpos, fsize, fquat in funnel_specs:
+            fg = spec.worldbody.add_geom()
+            fg.name = fname
+            fg.type = mujoco.mjtGeom.mjGEOM_BOX
+            fg.pos = fpos
+            fg.size = fsize
+            fg.quat = fquat
+            fg.friction = [0.6, 0.01, 0.002]
+            fg.solref = [0.026, 1.3]
+            fg.group = 2
+            fg.rgba = [0.38, 0.44, 0.48, 1.0]
+
     # Compliant bilateral soil-tamping collars flanking the front of the planter
     # cavity (y = py + TAMP_PAD_DY_M, x = px +- 0.115 m, top z = wb_z + 0.076 m).
     # Keeping the pads forward of the rear cavity rim lets Stage 1 seat the sapling
@@ -305,6 +473,21 @@ def build_sapling_planting_scene_spec(
     rootball.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
     rootball.group = 2
     rootball.rgba = [0.64, 0.34, 0.20, 1.0]
+
+    # Optional printed-polymer flanged rim collision geom (counts toward pot crush force).
+    if layout.pot == "flanged":
+        flange = sap.add_geom()
+        flange.name = "sapling_pot_flange_col"
+        flange.type = mujoco.mjtGeom.mjGEOM_CYLINDER
+        flange.pos = [0.0, 0.0, ROOTBALL_HEIGHT_M - 0.004]
+        flange.size = [0.037, 0.004, 0.0]
+        flange.mass = 0.006 * ms
+        flange.condim = 6
+        flange.friction = [1.05, 0.025, 0.006]
+        flange.solref = [0.004, 1.0]
+        flange.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
+        flange.group = 2
+        flange.rgba = [0.76, 0.78, 0.80, 1.0]
 
     # Visual soil collar ring at top of rootball pot (non-colliding).
     collar = sap.add_geom()
@@ -369,6 +552,7 @@ def build_sapling_planting_scene_spec(
         "covering": str(covering),
         "sapling_mass_kg": round(SAPLING_DEFAULT_MASS_KG * ms, 4),
         "cavity_blocked": bool(cavity_blocked),
+        "scene_layout": layout.name,
         "sapling_stage_xy_m": [round(sx, 5), round(sy, 5)],
         "planter_box_xy_m": [round(px, 5), round(py, 5)],
     }
@@ -442,8 +626,13 @@ class UnweldedSaplingPlantingController:
         cadence = 1.60 if self._use_grav_scale else 1.0
 
         # Freeze t = 0 target sites once (zero moving-object pose oracle).
-        sap_x0 = float(SAPLING_STAGE_XY[0])
-        sap_y0 = float(SAPLING_STAGE_XY[1])
+        pad_gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "nursery_stage_pad_visual")
+        if pad_gid >= 0:
+            sap_x0 = float(model.geom_pos[pad_gid, 0])
+            sap_y0 = float(model.geom_pos[pad_gid, 1])
+        else:
+            sap_x0 = float(SAPLING_STAGE_XY[0])
+            sap_y0 = float(SAPLING_STAGE_XY[1])
         if self.use_initial_pose_feedback:
             s_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, SAPLING_BODY_NAME)
             if s_bid >= 0:
@@ -888,6 +1077,7 @@ def run_sapling_planting_trial(
         sapling_dx_m=trial.sapling_dx_m,
         sapling_dy_m=trial.sapling_dy_m,
         cavity_blocked=trial.cavity_blocked,
+        scene_layout=trial.scene_layout,
     )
     model = spec.compile()
     cov_meta = ecs.apply_non_bio_covering_and_gravity(
@@ -920,6 +1110,7 @@ def run_sapling_planting_trial(
             data_ref=data,
             covering=trial.covering,
             gravity_g=trial.gravity_g,
+            stage2_high_clearance=trial.stage2_high_clearance,
         )
         ctrl_obj.reset(0.05, 0.0)
 
@@ -936,9 +1127,7 @@ def run_sapling_planting_trial(
     torso_id = int(model.body("torso").id)
     sap_bid = int(model.body(SAPLING_BODY_NAME).id)
     cav_sid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, PLANTER_CAVITY_SITE))
-    rootball_gid = int(
-        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, ROOTBALL_GEOM_NAME)
-    )
+    pot_gids = sapling_pot_geom_ids(model)
     tamp_l_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, TAMP_PAD_L_GEOM))
     tamp_r_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, TAMP_PAD_R_GEOM))
     hand_bids = frozenset(
@@ -1019,7 +1208,7 @@ def run_sapling_planting_trial(
                 con = data.contact[ci]
                 g1, g2 = int(con.geom1), int(con.geom2)
                 b1, b2 = int(model.geom_bodyid[g1]), int(model.geom_bodyid[g2])
-                if (g1 == rootball_gid and b2 in hand_bids) or (g2 == rootball_gid and b1 in hand_bids):
+                if (g1 in pot_gids and b2 in hand_bids) or (g2 in pot_gids and b1 in hand_bids):
                     mujoco.mj_contactForce(model, data, ci, fbuf)
                     rb_f += float(wqp._det_norm(fbuf[:3]))
                 if in_stage2 and (
@@ -1246,6 +1435,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("nominal", "suite"), default="suite")
     parser.add_argument("--gravity-g", type=float, default=1.0)
     parser.add_argument("--covering", type=str, default="elastomer_rubber")
+    parser.add_argument(
+        "--scene-layout",
+        choices=tuple(SAPLING_SCENE_LAYOUTS.keys()),
+        default=DEFAULT_SAPLING_SCENE_LAYOUT,
+    )
     args = parser.parse_args(argv)
 
     if args.mode == "nominal":
@@ -1254,6 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
                 name="nominal_cli",
                 gravity_g=args.gravity_g,
                 covering=args.covering,
+                scene_layout=args.scene_layout,
             )
         )
     else:

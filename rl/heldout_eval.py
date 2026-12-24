@@ -252,6 +252,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
                 sapling_mass_scale=ms,
                 sapling_dx_m=dx,
                 sapling_dy_m=dy,
+                scene_layout=spp.sapling_scene_layout_from_policy(policy),
                 lod="lod0",
             )
             s2_steps = int(round(sum(float(d) for _, d in spp.SAPLING_STAGE2_PHASES) / 0.01))

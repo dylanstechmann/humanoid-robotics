@@ -418,6 +418,13 @@ def fold_manip_es_delta_into_policy(
         skill_out["training_metadata"] = _append_es_metadata(
             dict(skill_out.get("training_metadata", {})), es_metadata
         )
+    if out.get("task") == "sapling_planting":
+        from tools.anthro import sapling_planting_qp as spp
+
+        sap_layout = spp.sapling_scene_layout_from_policy(base_policy)
+        out["training_metadata"]["sapling_scene_layout"] = sap_layout
+        if is_hier:
+            skill_out["training_metadata"]["sapling_scene_layout"] = sap_layout
 
     # Enforce mandatory safety & scope markers and schema validation.
     for obj in ((out, skill_out) if is_hier else (out,)):
@@ -776,6 +783,7 @@ def _build_scene_bundle(
     spec_item: dict[str, Any],
     *,
     stage: str = "stage1",
+    sapling_scene_layout: str | None = None,
 ) -> dict[str, Any]:
     """Compile one MuJoCo 4.1.0 scene + cached metadata for fast repeated ES rollouts."""
     import mujoco
@@ -952,12 +960,18 @@ def _build_scene_bundle(
 
         cov = str(spec_item.get("covering", "elastomer_rubber"))
         grav = float(spec_item.get("gravity_g", 1.0))
+        sap_layout = spp.resolve_sapling_scene_layout(
+            sapling_scene_layout
+            if sapling_scene_layout is not None
+            else str(spec_item.get("sapling_scene_layout", spp.DEFAULT_SAPLING_SCENE_LAYOUT))
+        ).name
         spec, _ = spp.build_sapling_planting_scene_spec(
             gravity_g=grav,
             covering=cov,
             sapling_mass_scale=float(spec_item["mass_scale"]),
             sapling_dx_m=float(spec_item["dx_m"]),
             sapling_dy_m=float(spec_item["dy_m"]),
+            scene_layout=sap_layout,
             lod="lod0",
         )
         m = spec.compile()
@@ -996,9 +1010,8 @@ def _build_scene_bundle(
             "torso_id": int(m.body("torso").id),
             "primary_bid": int(m.body(spp.SAPLING_BODY_NAME).id),
             "target_xyz": d.site_xpos[cav_sid].copy(),
-            "rootball_gid": int(
-                mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, spp.ROOTBALL_GEOM_NAME)
-            ),
+            "pot_gids": spp.sapling_pot_geom_ids(m),
+            "sapling_scene_layout": sap_layout,
             "tamp_l_gid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, spp.TAMP_PAD_L_GEOM)),
             "tamp_r_gid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, spp.TAMP_PAD_R_GEOM)),
             "index_bid": int(m.body("distph2_l").id),
@@ -1275,7 +1288,7 @@ def _rollout_scene(
                     pz_s = float(d.body(pelvis_id).xpos[2])
                     if pz_s < float(aux["min_s2_pz"]):
                         aux["min_s2_pz"] = pz_s
-                rb_gid = int(bundle["rootball_gid"])
+                pot_gids = bundle["pot_gids"]
                 tl_gid = int(bundle["tamp_l_gid"])
                 tr_gid = int(bundle["tamp_r_gid"])
                 all_hb = bundle["all_hand_bids"]
@@ -1286,7 +1299,7 @@ def _rollout_scene(
                     g1, g2 = int(con.geom1), int(con.geom2)
                     b1 = int(m.geom_bodyid[g1])
                     b2 = int(m.geom_bodyid[g2])
-                    if (g1 == rb_gid and b2 in all_hb) or (g2 == rb_gid and b1 in all_hb):
+                    if (g1 in pot_gids and b2 in all_hb) or (g2 in pot_gids and b1 in all_hb):
                         fbuf.fill(0.0)
                         mujoco.mj_contactForce(m, d, cid, fbuf)
                         rbf += float(math.sqrt(float(fbuf[0] ** 2 + fbuf[1] ** 2 + fbuf[2] ** 2)))
@@ -1745,7 +1758,14 @@ def _capture_single_ckpt_worker(payload: dict[str, Any]) -> dict[str, Any] | Non
     if ckpt_step <= 0:
         return None
     compiled = ra.compile_any_policy_numpy(payload["base_policy"])
-    b = _build_scene_bundle(payload["scenario"], stage=str(payload["stage"]))
+    sap_layout = None
+    if str(payload["scenario"].get("task")) == "sapling_planting":
+        from tools.anthro import sapling_planting_qp as spp
+
+        sap_layout = spp.sapling_scene_layout_from_policy(payload["base_policy"])
+    b = _build_scene_bundle(
+        payload["scenario"], stage=str(payload["stage"]), sapling_scene_layout=sap_layout
+    )
     _, ckpt = _rollout_scene(
         b, compiled, start_step=0, capture_at_step=ckpt_step, stop_after_capture=True
     )
@@ -1816,8 +1836,13 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
     bundles: list[dict[str, Any]] = []
     ckpts: list[dict[str, Any] | None] = []
     weights: list[float] = []
+    worker_sap_layout: str | None = None
+    if base_policy.get("task") == "sapling_planting":
+        from tools.anthro import sapling_planting_qp as spp
+
+        worker_sap_layout = spp.sapling_scene_layout_from_policy(base_policy)
     for sc_idx, sc in enumerate(scenarios):
-        b = _build_scene_bundle(sc, stage=stage)
+        b = _build_scene_bundle(sc, stage=stage, sapling_scene_layout=worker_sap_layout)
         is_can = str(sc.get("name", "")).startswith("canon_")
         weights.append(canon_weight if is_can else 1.0)
         if precomputed_ckpts is not None:
@@ -1925,7 +1950,12 @@ def _eval_stage1_worker(payload: dict[str, Any]) -> bool:
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["MKL_NUM_THREADS"] = "1"
     compiled = ra.compile_any_policy_numpy(payload["policy"])
-    b = _build_scene_bundle(payload["spec"], stage="stage1")
+    sap_layout = None
+    if str(payload["spec"].get("task")) == "sapling_planting":
+        from tools.anthro import sapling_planting_qp as spp
+
+        sap_layout = spp.sapling_scene_layout_from_policy(payload["policy"])
+    b = _build_scene_bundle(payload["spec"], stage="stage1", sapling_scene_layout=sap_layout)
     met, _ = _rollout_scene(b, compiled, start_step=0)
     return bool(met["passed"])
 
@@ -2106,7 +2136,14 @@ def finetune_recurrent_es(
     sc_list = _build_training_scenarios(
         task, train_seed=tr_seed, num_rand=int(num_train_rand), include_canonical=True
     )
-    b0 = _build_scene_bundle(sc_list[0], stage=stage)
+    sap_layout: str | None = None
+    if task == "sapling_planting":
+        from tools.anthro import sapling_planting_qp as spp
+
+        sap_layout = spp.sapling_scene_layout_from_policy(base_policy)
+        for sc in sc_list:
+            sc["sapling_scene_layout"] = sap_layout
+    b0 = _build_scene_bundle(sc_list[0], stage=stage, sapling_scene_layout=sap_layout)
     man_idx = [int(i) for i in skill_pol["branches"]["manip"]["actuator_indices"]]
     basis_info = pmu.build_manip_torque_synergy_basis(
         b0["model"], rank=int(rank), man_indices=man_idx
