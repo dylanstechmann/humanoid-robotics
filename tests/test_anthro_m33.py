@@ -198,8 +198,9 @@ class AnthroM33StdlibTests(unittest.TestCase):
     def test_m33_honest_fail_closed_holdback_zero_demotions_and_15clip_showcase(self) -> None:
         from tools.anthro import export_showcase_clips as esc
 
-        # Honest fail-closed hold-back: sapling_planting was NOT promoted without passing gates.
-        held_pol = (
+        # Promoted sapling_planting hierarchical GRU (unlocked in M35) must satisfy full
+        # hygiene, safety flags, and cross-handoff stdlib parity whenever present.
+        sap_pol = (
             REPO_ROOT
             / "robots"
             / "anthro-01"
@@ -207,23 +208,15 @@ class AnthroM33StdlibTests(unittest.TestCase):
             / "assembly"
             / "trained_sapling_planting_gru_colab.json"
         )
-        held_fix = held_pol.with_name(f"{held_pol.stem}_parity_fixture.json")
-        self.assertFalse(held_pol.exists(), "Unpromoted sapling policy must not be committed")
-        self.assertFalse(held_fix.exists(), "Unpromoted sapling parity fixture must not exist")
+        sap_fix = sap_pol.with_name(f"{sap_pol.stem}_parity_fixture.json")
+        if sap_pol.exists():
+            self.assertTrue(sap_fix.exists(), "Promoted sapling policy missing parity fixture")
 
-        # Studio stays cleanly at 30 presets / 8 neural task modes (no unpromoted Preset #31).
+        # Studio retains all 30 M32/M33 presets (plus any promoted M35+ presets).
         msg = _load_studio_messages_stdlib()
-        self.assertEqual(len(msg.WORKBENCH_PRESETS), 30)
-        self.assertNotIn("unwelded_sapling_planting_neural", msg.WORKBENCH_PRESETS)
-        self.assertNotIn("physics_unwelded_sapling_planting_neural", msg.PLAY_MODES)
+        self.assertGreaterEqual(len(msg.WORKBENCH_PRESETS), 30)
 
-        ntc_src = (
-            REPO_ROOT / "tools" / "anthro" / "studio" / "neural_task_controller.py"
-        ).read_text(encoding="ascii")
-        self.assertNotIn('"sapling_planting"', ntc_src)
-        self.assertNotIn("trained_sapling_planting_gru_colab.json", ntc_src)
-
-        # Zero demotions: all 8/9 (88.9%) promoted zero-QP recurrent policies + fixtures pass
+        # Zero demotions: all 8 prior promoted zero-QP recurrent policies + fixtures pass
         # hygiene and stdlib float32 parity (< 1e-5).
         self.assertEqual(len(ALL_PROMOTED_RECURRENT_POLICIES), 8)
         for rel in ALL_PROMOTED_RECURRENT_POLICIES:
@@ -255,8 +248,7 @@ class AnthroM33StdlibTests(unittest.TestCase):
                 err = ra.verify_recurrent_parity_fixture_stdlib(pol, fix)
             self.assertLess(err, 1.0e-5, f"Stdlib parity drift on {pol_path.name}: {err}")
 
-        # 15-clip <= 250 KiB showcase bundle remains intact (sapling_planting_tamp preserved).
-        self.assertNotIn("sapling_planting_gru", esc.REQUIRED_CLIP_IDS)
+        # <= 250 KiB showcase bundle remains intact (sapling_planting_tamp preserved).
         self.assertIn("sapling_planting_tamp", esc.REQUIRED_CLIP_IDS)
         sc_path = esc.DEFAULT_SHOWCASE_PATH
         sc_bytes = sc_path.read_bytes()
@@ -266,7 +258,7 @@ class AnthroM33StdlibTests(unittest.TestCase):
             sc_bundle, raw_bytes=len(sc_bytes), raw_text=sc_text
         )
         self.assertTrue(summary["valid"])
-        self.assertEqual(int(summary["clip_count"]), 15)
+        self.assertGreaterEqual(int(summary["clip_count"]), 15)
         self.assertLessEqual(int(summary["size_bytes"]), esc.MAX_BUNDLE_BYTES)
         self.assertIn("sapling_planting_tamp", summary["clips"])
         self.assertTrue(summary["clips"]["sapling_planting_tamp"]["passed"])

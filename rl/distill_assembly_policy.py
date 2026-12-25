@@ -576,6 +576,13 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
     sapling_scene_layout = str(
         payload.get("sapling_scene_layout", spp.DEFAULT_SAPLING_SCENE_LAYOUT)
     )
+    sapling_teacher_profile = spp.resolve_sapling_teacher_profile(
+        str(
+            payload.get(
+                "sapling_teacher_profile", spp.DEFAULT_SAPLING_TEACHER_PROFILE
+            )
+        )
+    )
 
     compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
     stage1_compiled = (
@@ -713,6 +720,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
                 float(stage1_lift_height_m) if stage1_lift_height_m is not None else None
             ),
             stage1_reactive_grasp=stage1_reactive_grasp,
+            teacher_profile=sapling_teacher_profile,
         )
         teacher.reset(0.05, 0.0)
         steps = min(max_steps, int(teacher.total_steps) + 30)
@@ -873,6 +881,13 @@ def _eval_sapling_stage1_hybrid_worker(
         payload.get("sapling_scene_layout")
         or spp.sapling_scene_layout_from_policy(stage1_pol)
     )
+    sap_teacher_profile = spp.resolve_sapling_teacher_profile(
+        str(
+            payload.get(
+                "sapling_teacher_profile", spp.DEFAULT_SAPLING_TEACHER_PROFILE
+            )
+        )
+    )
     name = str(payload["name"])
     g = float(payload["gravity_g"])
     cov = str(payload["covering"])
@@ -910,6 +925,7 @@ def _eval_sapling_stage1_hybrid_worker(
         gravity_g=g,
         use_initial_pose_feedback=use_pose_fb,
         stage2_high_clearance=stage2_high_clearance,
+        teacher_profile=sap_teacher_profile,
     )
     teacher.reset(0.05, 0.0)
     s1_comp = ra.compile_any_policy_numpy(stage1_pol)
@@ -943,6 +959,7 @@ def evaluate_sapling_stage1_hybrid(
     use_initial_pose_feedback: bool = True,
     stage2_high_clearance: bool = False,
     sapling_scene_layout: str | None = None,
+    sapling_teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE,
     specs: list[dict[str, Any]] | None = None,
     workers: int = 4,
 ) -> dict[str, Any]:
@@ -951,6 +968,9 @@ def evaluate_sapling_stage1_hybrid(
         spp.resolve_sapling_scene_layout(sapling_scene_layout).name
         if sapling_scene_layout is not None
         else spp.sapling_scene_layout_from_policy(stage1_policy)
+    )
+    resolved_teacher_profile = spp.resolve_sapling_teacher_profile(
+        sapling_teacher_profile
     )
     if specs is None:
         canon = (
@@ -966,6 +986,7 @@ def evaluate_sapling_stage1_hybrid(
                 "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                 "stage2_high_clearance": bool(stage2_high_clearance),
                 "sapling_scene_layout": resolved_layout,
+                "sapling_teacher_profile": resolved_teacher_profile,
                 "gravity_g": g,
                 "covering": cov,
                 "mass_scale": ms,
@@ -986,6 +1007,7 @@ def evaluate_sapling_stage1_hybrid(
                 "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                 "stage2_high_clearance": bool(stage2_high_clearance),
                 "sapling_scene_layout": resolved_layout,
+                "sapling_teacher_profile": resolved_teacher_profile,
                 "gravity_g": float(sp["gravity_g"]),
                 "covering": str(sp["covering"]),
                 "mass_scale": float(sp["mass_scale"]),
@@ -1169,6 +1191,7 @@ def distill_assembly_policy(
     stage1_squeeze_n: float | None = None,
     stage1_reactive_grasp: bool = True,
     sapling_scene_layout: str = spp.DEFAULT_SAPLING_SCENE_LAYOUT,
+    sapling_teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE,
 ) -> dict[str, Any]:
     """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23/24 task."""
     if task not in SUPPORTED_ASSEMBLY_TASKS:
@@ -1176,12 +1199,22 @@ def distill_assembly_policy(
     if arch not in ("decoupled", "decoupled_gru", "mlp"):
         raise ValueError(f"Unsupported arch {arch!r}")
     resolved_sapling_layout = spp.resolve_sapling_scene_layout(sapling_scene_layout).name
+    resolved_teacher_profile = spp.resolve_sapling_teacher_profile(
+        sapling_teacher_profile
+    )
     if (
         resolved_sapling_layout != spp.DEFAULT_SAPLING_SCENE_LAYOUT
         and task != "sapling_planting"
     ):
         raise ValueError(
             "--sapling-scene-layout is only supported with --task sapling_planting"
+        )
+    if (
+        resolved_teacher_profile != spp.DEFAULT_SAPLING_TEACHER_PROFILE
+        and task != "sapling_planting"
+    ):
+        raise ValueError(
+            "--sapling-teacher-profile is only supported with --task sapling_planting"
         )
     resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
     init_s1_p = Path(init_stage1_path) if init_stage1_path is not None else None
@@ -1270,6 +1303,7 @@ def distill_assembly_policy(
             ),
             stage1_reactive_grasp=bool(stage1_reactive_grasp),
             sapling_scene_layout=resolved_sapling_layout,
+            sapling_teacher_profile=resolved_teacher_profile,
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
@@ -1442,6 +1476,7 @@ def distill_assembly_policy(
                     "dock_window_weight": float(dock_window_weight),
                     "pinch_window_weight": float(pinch_window_weight),
                     "sapling_scene_layout": resolved_sapling_layout,
+                    "sapling_teacher_profile": resolved_teacher_profile,
                     "max_steps": int(max_steps),
                 }
             )
@@ -1560,7 +1595,10 @@ def distill_assembly_policy(
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
                     **(
-                        {"sapling_scene_layout": resolved_sapling_layout}
+                        {
+                            "sapling_scene_layout": resolved_sapling_layout,
+                            "sapling_teacher_profile": resolved_teacher_profile,
+                        }
                         if task == "sapling_planting"
                         else {}
                     ),
@@ -1622,7 +1660,10 @@ def distill_assembly_policy(
                     "hand_muscle_weight": float(hand_muscle_weight),
                     "bal_pinch_weight": float(bal_pinch_weight),
                     **(
-                        {"sapling_scene_layout": resolved_sapling_layout}
+                        {
+                            "sapling_scene_layout": resolved_sapling_layout,
+                            "sapling_teacher_profile": resolved_teacher_profile,
+                        }
                         if task == "sapling_planting"
                         else {}
                     ),
@@ -1742,6 +1783,7 @@ def _distill_hierarchical_sapling_planting(
     stage1_squeeze_n: float | None = None,
     stage1_reactive_grasp: bool = True,
     sapling_scene_layout: str = spp.DEFAULT_SAPLING_SCENE_LAYOUT,
+    sapling_teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE,
     epochs: int,
     lr: float,
     lr_decay: float,
@@ -1762,6 +1804,9 @@ def _distill_hierarchical_sapling_planting(
     init_s1_p = Path(init_stage1_path) if init_stage1_path is not None else None
     init_s2_p = Path(init_stage2_path) if init_stage2_path is not None else None
     resolved_sapling_layout = spp.resolve_sapling_scene_layout(sapling_scene_layout).name
+    resolved_teacher_profile = spp.resolve_sapling_teacher_profile(
+        sapling_teacher_profile
+    )
     if resume_p is not None and init_s1_p is not None:
         raise ValueError("--resume-stage1 and --init-stage1 are mutually exclusive")
     if not math.isfinite(float(stage2_man_ema_alpha)) or not (
@@ -1942,6 +1987,7 @@ def _distill_hierarchical_sapling_planting(
             use_initial_pose_feedback=use_initial_pose_feedback,
             stage2_high_clearance=stage2_high_clearance,
             sapling_scene_layout=resolved_sapling_layout,
+            sapling_teacher_profile=resolved_teacher_profile,
             workers=min(int(workers), 3),
         )
         best_s1_canon = int(ev1_res["passed_count"])
@@ -2008,6 +2054,7 @@ def _distill_hierarchical_sapling_planting(
                     "stage1_squeeze_n": stage1_squeeze_n,
                     "stage1_reactive_grasp": bool(stage1_reactive_grasp),
                     "sapling_scene_layout": resolved_sapling_layout,
+                    "sapling_teacher_profile": resolved_teacher_profile,
                     "pinch_window_weight": float(pinch_window_weight),
                     "max_steps": int(max_steps),
                     "collect_range": (0, handoff_step),
@@ -2143,6 +2190,7 @@ def _distill_hierarchical_sapling_planting(
                 "hand_muscle_weight": float(hand_muscle_weight),
                 "bal_pinch_weight": float(bal_pinch_weight),
                 "sapling_scene_layout": resolved_sapling_layout,
+                "sapling_teacher_profile": resolved_teacher_profile,
                 "loss_bal": round(lb, 6),
                 "loss_man": round(lm, 6),
             },
@@ -2153,6 +2201,7 @@ def _distill_hierarchical_sapling_planting(
             use_initial_pose_feedback=use_initial_pose_feedback,
             stage2_high_clearance=stage2_high_clearance,
             sapling_scene_layout=resolved_sapling_layout,
+            sapling_teacher_profile=resolved_teacher_profile,
             workers=min(int(workers), 3),
         )
         up1 = sum(1 for r in ev1["trials"].values() if float(r["min_pelvis_z_m"]) >= 0.78)
@@ -2167,6 +2216,7 @@ def _distill_hierarchical_sapling_planting(
                 use_initial_pose_feedback=use_initial_pose_feedback,
                 stage2_high_clearance=stage2_high_clearance,
                 sapling_scene_layout=resolved_sapling_layout,
+                sapling_teacher_profile=resolved_teacher_profile,
                 specs=sel_specs,
                 workers=min(int(workers), len(sel_specs)),
             )
@@ -2353,6 +2403,7 @@ def _distill_hierarchical_sapling_planting(
                     "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
                     "stage2_high_clearance": bool(stage2_high_clearance),
                     "sapling_scene_layout": resolved_sapling_layout,
+                    "sapling_teacher_profile": resolved_teacher_profile,
                     "gravity_g": 1.0,
                     "covering": "elastomer_rubber",
                     "dx_m": dx,
@@ -2450,6 +2501,7 @@ def _distill_hierarchical_sapling_planting(
                 ),
                 "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
                 "sapling_scene_layout": resolved_sapling_layout,
+                "sapling_teacher_profile": resolved_teacher_profile,
                 "loss_bal": round(lb, 6),
                 "loss_man": round(lm, 6),
             },
@@ -2465,6 +2517,7 @@ def _distill_hierarchical_sapling_planting(
                 "algorithm": "hierarchical_2skill_handoff_dagger_gru",
                 "handoff_step": int(handoff_step),
                 "sapling_scene_layout": resolved_sapling_layout,
+                "sapling_teacher_profile": resolved_teacher_profile,
                 "stage1_gru_dim": s1_actual_dim,
                 "stage1_man_gru_dim": s1_actual_man_dim,
                 "stage2_gru_dim": int(stage2_gru_dim),
@@ -2668,6 +2721,13 @@ def main(argv: list[str] | None = None) -> int:
         choices=tuple(spp.SAPLING_SCENE_LAYOUTS.keys()),
         help="Declared sapling_planting scene layout (default v1)",
     )
+    parser.add_argument(
+        "--sapling-teacher-profile",
+        type=str,
+        default=spp.DEFAULT_SAPLING_TEACHER_PROFILE,
+        choices=spp.VALID_SAPLING_TEACHER_PROFILES,
+        help="Declared sapling_planting QP teacher profile (default v1)",
+    )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--max-steps", type=int, default=2000)
@@ -2727,6 +2787,7 @@ def main(argv: list[str] | None = None) -> int:
         stage1_squeeze_n=args.stage1_squeeze_n,
         stage1_reactive_grasp=not bool(args.no_stage1_reactive_grasp),
         sapling_scene_layout=args.sapling_scene_layout,
+        sapling_teacher_profile=args.sapling_teacher_profile,
     )
     print(json.dumps(report, indent=2))
     return 0 if (report["best_eval"]["passed"] and report["parity"]["passed"]) else 1

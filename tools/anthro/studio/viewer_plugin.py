@@ -474,6 +474,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "Unwelded Sapling Planting###PresetUnweldedSaplingPlantingBtn",
                 "One-click floating-base non-destructive\nsapling pickup, seating, crouch tamp & recovery QP.",
             ),
+            (
+                "unwelded_sapling_planting_neural",
+                "Sapling Planting (Neural GRU)###PresetUnweldedSaplingNeuralBtn",
+                "One-click zero-QP promoted 2-skill hierarchical\nDecoupledAnthroGRU sapling planting (ergo_t0_pinch24_well,\n10/12 seed=9001 + 9/12 seed=7777).",
+            ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
             try:
@@ -1269,6 +1274,13 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             str(getattr(s, "assembly_status", "") or "-"),
                         )
                     )
+                    if str(getattr(s, "assembly_scene", "")) == "sapling_planting":
+                        telemetry_rows.append(
+                            (
+                                "Sapling Layout",
+                                str(getattr(s, "sapling_scene_layout", "v1") or "v1"),
+                            )
+                        )
                     telemetry_rows.append(
                         (
                             "Tether / Non-Rubber",

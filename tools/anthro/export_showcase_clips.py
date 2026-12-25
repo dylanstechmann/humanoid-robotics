@@ -7,15 +7,15 @@
 #   "numpy>=2.0,<3",
 # ]
 # ///
-"""Compact M21-M32 floating-base showcase motion-clip exporter & pure-stdlib validator.
+"""Compact M21-M35 floating-base showcase motion-clip exporter & pure-stdlib validator.
 
 Records deterministic 416-muscle floating-base (``pelvis_weld_stand=False``)
-rollouts across the seven Milestone 21-32 tasks (locomotion, sports, domestic,
-printable modular assembly, and non-destructive sapling planting; 15 clips:
-9 promoted zero-QP neural + 6 QP references) and packs them into a
-self-contained pure-ASCII ``<= 250 KiB`` (``256,000`` bytes) JSON bundle at
-``robots/anthro-01/showcase/motion-clips.json`` for offline inspection and
-future ``living-settlement-sim`` Integration Pulse previews.
+rollouts across the seven Milestone 21-35 tasks (locomotion, sports, domestic,
+printable modular assembly, and non-destructive sapling planting; 16 clips:
+10 promoted zero-QP neural + 6 QP references, 9/9 recurrent slots promoted) and
+packs them into a self-contained pure-ASCII ``<= 250 KiB`` (``256,000`` bytes)
+JSON bundle at ``robots/anthro-01/showcase/motion-clips.json`` for offline
+inspection and future ``living-settlement-sim`` Integration Pulse previews.
 
 All encoding/decoding/validation helpers are pure Python stdlib (zero
 third-party imports at module load time) so CI can validate the checked-in
@@ -47,7 +47,7 @@ if str(REPO_ROOT) not in sys.path:
 SHOWCASE_CLIPS_SCHEMA = "humanoid-robotics/anthro-showcase-clips/1"
 MAX_BUNDLE_BYTES = 256_000  # Strict <= 250 KiB budget
 ANTHRO_NQ = 129
-DEFAULT_FRAMES_PER_CLIP = 38
+DEFAULT_FRAMES_PER_CLIP = 36
 QUAT_SCALE = 1.0 / 32760.0
 MAX_QPOS_QUANT_ERR = 2.0e-4
 
@@ -71,6 +71,7 @@ REQUIRED_CLIP_IDS: tuple[str, ...] = (
     "modular_plastic_assembly",
     "modular_plastic_assembly_gru",
     "sapling_planting_tamp",
+    "sapling_planting_gru",
 )
 
 FORBIDDEN_HOST_SUBSTRINGS: tuple[str, ...] = (
@@ -1448,6 +1449,169 @@ def _record_sapling_planting_tamp(
     )
 
 
+def _record_sapling_planting_gru(num_frames: int) -> dict[str, Any]:
+    import mujoco
+
+    from rl import neural_obs, recurrent_actor as ra
+    from tools.anthro import (
+        compose_anthro_scene,
+        env_covering_suite as ecs,
+        safety_harness_rig as shr,
+        sapling_planting_qp as spp,
+        stand_balance_qp as sbq,
+        workbench_reach_qp as wqp,
+    )
+
+    pol_rel = "robots/anthro-01/policies/assembly/trained_sapling_planting_gru_colab.json"
+    pol = json.loads((REPO_ROOT / pol_rel).read_text(encoding="ascii"))
+    sap_layout = spp.sapling_scene_layout_from_policy(pol)
+    compiled = ra.compile_any_policy_numpy(pol)
+    ra.reset_any_policy_numpy(compiled)
+
+    spec, meta = spp.build_sapling_planting_scene_spec(
+        gravity_g=1.0,
+        covering="elastomer_rubber",
+        scene_layout=sap_layout,
+        lod="lod0",
+    )
+    model = spec.compile()
+    ecs.apply_non_bio_covering_and_gravity(model, covering="elastomer_rubber", gravity_g=1.0)
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    rig_cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.30,
+        enable_racket_anchor=False,
+        court_protection=True,
+        court_covering="elastomer_rubber",
+    )
+    monitor = shr.SafetyRigMonitor(model, rig_cfg)
+    monitor.reset()
+
+    prop_names = ["potted_sapling"]
+    prop_bids = [int(model.body(n).id) for n in prop_names]
+    pelvis_id = int(model.body("pelvis").id)
+    sap_bid = int(model.body(spp.SAPLING_BODY_NAME).id)
+    planter_xy = meta["planter_box_xy_m"]
+    pot_gids = set(spp.sapling_pot_geom_ids(model))
+    tamp_l_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, spp.TAMP_PAD_L_GEOM))
+    tamp_r_gid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, spp.TAMP_PAD_R_GEOM))
+    hand_bids = frozenset(
+        int(model.body(nm).id)
+        for nm in (list(wqp.HAND_COLLISION_BODIES_L) + list(wqp.HAND_COLLISION_BODIES_R))
+        if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, nm) >= 0
+    )
+
+    obs_builder = neural_obs.AssemblyObsBuilder(
+        model, data, task="sapling_planting", gravity_g=1.0
+    )
+    frame_skip = 5
+    step_dt = float(model.opt.timestep) * frame_skip
+    s1_steps = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
+    total_steps = int(obs_builder.total_steps)
+    sample_set = set(_select_sample_indices(total_steps, num_frames))
+
+    qpos_seq: list[list[float]] = []
+    prop_pos_seq: list[list[list[float]]] = []
+    prop_quat_seq: list[list[list[float]]] = []
+    init_pz = float(data.body(pelvis_id).xpos[2])
+    min_s2_pz = init_pz
+    init_sap_z = float(data.body(sap_bid).xpos[2])
+    max_lift_m = 0.0
+    peak_rb_n = 0.0
+    tamp_l = 0
+    tamp_r = 0
+
+    import numpy as np
+
+    cf_arr = np.zeros(6, dtype=np.float64)
+
+    for k in range(total_steps):
+        obs = obs_builder.build(model, data, monitor, k)
+        u = ra.step_any_policy_numpy(compiled, obs)
+        data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
+        for _ in range(frame_skip):
+            mujoco.mj_step(model, data)
+            monitor.sample_substep(model, data)
+            max_lift_m = max(max_lift_m, float(data.body(sap_bid).xpos[2]) - init_sap_z)
+            in_s2 = k >= s1_steps
+            if in_s2:
+                min_s2_pz = min(min_s2_pz, float(data.body(pelvis_id).xpos[2]))
+            for ci in range(int(data.ncon)):
+                con = data.contact[ci]
+                g1, g2 = int(con.geom1), int(con.geom2)
+                b1, b2 = int(model.geom_bodyid[g1]), int(model.geom_bodyid[g2])
+                if g1 in pot_gids or g2 in pot_gids:
+                    mujoco.mj_contactForce(model, data, ci, cf_arr)
+                    peak_rb_n = max(peak_rb_n, float(np.linalg.norm(cf_arr[:3])))
+                if in_s2 and ((g1 == tamp_l_gid and b2 in hand_bids) or (g2 == tamp_l_gid and b1 in hand_bids)):
+                    tamp_l += 1
+                if in_s2 and ((g1 == tamp_r_gid and b2 in hand_bids) or (g2 == tamp_r_gid and b1 in hand_bids)):
+                    tamp_r += 1
+        if k in sample_set:
+            _capture_sample(model, data, prop_bids, qpos_seq, prop_pos_seq, prop_quat_seq)
+
+    rig_sum = monitor.summary()
+    end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+    spos = data.body(sap_bid).xpos
+    xy_err_mm = 1000.0 * math.hypot(
+        float(spos[0]) - float(planter_xy[0]), float(spos[1]) - float(planter_xy[1])
+    )
+    wb_z = float(compose_anthro_scene.WORKBENCH_SURFACE_Z)
+    z_err_mm = 1000.0 * abs(float(spos[2]) - (wb_z + float(spp.PLANTER_BASE_THICKNESS_M)))
+    stem_cos = float(data.body(sap_bid).xmat.reshape(3, 3)[2, 2])
+    crouch_mm = max(0.0, (init_pz - min_s2_pz) * 1000.0)
+    passed = bool(
+        rig_sum["nan_free"]
+        and max_lift_m * 1000.0 >= 50.0
+        and xy_err_mm <= 36.0
+        and z_err_mm <= 18.0
+        and stem_cos >= 0.96
+        and peak_rb_n <= 85.0
+        and tamp_l > 0
+        and tamp_r > 0
+        and crouch_mm >= 12.0
+        and rig_sum["tether_peak_tension_n"] <= 1.0
+        and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.78
+        and end_tilt <= 8.5
+        and int(rig_sum["non_rubber_floor_contacts"]) == 0
+    )
+    return _pack_clip_record(
+        clip_id="sapling_planting_gru",
+        title="Non-Destructive Sapling Planting & Tamp (Promoted 2-Skill Hierarchical GRU)",
+        milestone="M35",
+        task_family="stewardship",
+        venue_tag="habitat_greenhouse",
+        controller_type="neural_hierarchical_gru",
+        policy_relpath=pol_rel,
+        covering="elastomer_rubber",
+        gravity_g=1.0,
+        duration_s=total_steps * step_dt,
+        qpos_seq=qpos_seq,
+        prop_names=prop_names,
+        prop_pos_seq=prop_pos_seq,
+        prop_quat_seq=prop_quat_seq,
+        metrics={
+            "passed": passed,
+            "sapling_scene_layout": sap_layout,
+            "handoff_step": int(pol["handoff_step"]),
+            "planter_xy_err_mm": round(xy_err_mm, 3),
+            "planter_z_err_mm": round(z_err_mm, 3),
+            "stem_upright_cos": round(stem_cos, 4),
+            "peak_rootball_n": round(peak_rb_n, 2),
+            "crouch_mm": round(crouch_mm, 2),
+            "tamp_l": int(tamp_l),
+            "tamp_r": int(tamp_r),
+            "wood_used": False,
+            "tether_peak_tension_n": round(float(rig_sum["tether_peak_tension_n"]), 3),
+            "min_pelvis_z_m": round(float(rig_sum["min_pelvis_z_m"] or 0.0), 4),
+            "end_pelvis_tilt_deg": round(float(end_tilt), 2),
+        },
+    )
+
+
 def _record_modular_plastic_assembly_gru(num_frames: int) -> dict[str, Any]:
     import mujoco
 
@@ -2304,7 +2468,7 @@ def export_showcase_clips_bundle(
     frames_per_clip: int = DEFAULT_FRAMES_PER_CLIP,
     prefer_promoted_neural: bool = True,
 ) -> dict[str, Any]:
-    """Record all 15 M21-M32 floating-base showcase clips and write validated ASCII JSON."""
+    """Record all 16 M21-M35 floating-base showcase clips and write validated ASCII JSON."""
     _ = prefer_promoted_neural
     clips = [
         _record_bipedal_step_gru(frames_per_clip),
@@ -2322,6 +2486,7 @@ def export_showcase_clips_bundle(
         _record_modular_plastic_assembly(frames_per_clip, neural_policy_relpath=None),
         _record_modular_plastic_assembly_gru(frames_per_clip),
         _record_sapling_planting_tamp(frames_per_clip, neural_policy_relpath=None),
+        _record_sapling_planting_gru(frames_per_clip),
     ]
 
     bundle: dict[str, Any] = {
@@ -2357,17 +2522,17 @@ def export_showcase_clips_bundle(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Export or validate compact <= 250 KiB M21-M32 showcase motion clips."
+        description="Export or validate compact <= 250 KiB M21-M35 showcase motion clips."
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_exp = sub.add_parser("export", help="Record and export all 15 showcase clips.")
+    p_exp = sub.add_parser("export", help="Record and export all 16 showcase clips.")
     p_exp.add_argument("--out", type=Path, default=DEFAULT_SHOWCASE_PATH)
     p_exp.add_argument("--frames-per-clip", type=int, default=DEFAULT_FRAMES_PER_CLIP)
     p_exp.add_argument(
         "--qp-only",
         action="store_true",
-        help="Legacy compatibility flag (no-op: exports all 15 promoted neural and QP reference clips).",
+        help="Legacy compatibility flag (no-op: exports all 16 promoted neural and QP reference clips).",
     )
 
     p_val = sub.add_parser("validate", help="Pure-stdlib validate a showcase motion-clips JSON.")

@@ -55,6 +55,7 @@ FORBIDDEN_SETTLE_GEOMS: frozenset[str] = frozenset(
         "planter_funnel_px",
         "planter_funnel_ny",
         "planter_funnel_py",
+        *spp.PLANTING_WELL_GEOM_NAMES,
     }
 )
 
@@ -174,6 +175,9 @@ def run_teacher_trial(payload: dict[str, Any]) -> dict[str, Any]:
     dy = float(payload["sapling_dy_m"])
     cb = bool(payload.get("cavity_blocked", False))
     hc = bool(payload["stage2_high_clearance"])
+    teacher_profile = spp.resolve_sapling_teacher_profile(
+        str(payload.get("teacher_profile", spp.DEFAULT_SAPLING_TEACHER_PROFILE))
+    )
     pf = tuple(float(v) for v in payload["push_force_n"])
     pt = float(payload["push_start_s"])
     pd = float(payload["push_duration_s"])
@@ -211,6 +215,7 @@ def run_teacher_trial(payload: dict[str, Any]) -> dict[str, Any]:
         gravity_g=g,
         use_initial_pose_feedback=False,
         stage2_high_clearance=hc,
+        teacher_profile=teacher_profile,
     )
     teacher.reset(0.05, 0.0)
     res = _step_assembly_episode(
@@ -251,7 +256,9 @@ def run_teacher_trial(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _fixed_trial_payloads(layout: str, *, hc: bool) -> list[dict[str, Any]]:
+def _fixed_trial_payloads(
+    layout: str, *, hc: bool, teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE
+) -> list[dict[str, Any]]:
     specs = (
         ("canonical_nominal", 1.0, "elastomer_rubber", 1.0, 0.0, 0.0, False, (0.0, 0.0, 0.0), 0.0, 0.0),
         ("canonical_wet", 1.0, "elastomer_rubber", 1.15, 0.002, -0.002, False, (0.0, 0.0, 0.0), 0.0, 0.0),
@@ -271,6 +278,7 @@ def _fixed_trial_payloads(layout: str, *, hc: bool) -> list[dict[str, Any]]:
             "sapling_dy_m": dy,
             "cavity_blocked": cb,
             "stage2_high_clearance": hc,
+            "teacher_profile": teacher_profile,
             "push_force_n": list(pf),
             "push_start_s": pt,
             "push_duration_s": pd,
@@ -280,7 +288,12 @@ def _fixed_trial_payloads(layout: str, *, hc: bool) -> list[dict[str, Any]]:
 
 
 def _sweep_trial_payloads(
-    layout: str, *, seed: int, trials: int, hc: bool
+    layout: str,
+    *,
+    seed: int,
+    trials: int,
+    hc: bool,
+    teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE,
 ) -> list[dict[str, Any]]:
     if int(seed) in FORBIDDEN_SWEEP_SEEDS:
         raise ValueError(
@@ -301,6 +314,7 @@ def _sweep_trial_payloads(
             "sapling_dy_m": float(sp["dy_m"]),
             "cavity_blocked": False,
             "stage2_high_clearance": hc,
+            "teacher_profile": teacher_profile,
             "push_force_n": list(sp["push_force_n"]),
             "push_start_s": float(sp["push_start_s"]),
             "push_duration_s": float(sp["push_duration_s"]),
@@ -310,9 +324,14 @@ def _sweep_trial_payloads(
 
 
 def parse_layout_list(raw: str) -> list[str]:
-    """Parse --layouts ('all' or comma-separated layout names)."""
-    if raw.strip().lower() == "all":
+    """Parse --layouts ('all', 'm34', 'm35', or comma-separated layout names)."""
+    key = raw.strip().lower()
+    if key == "all":
         return list(spp.SAPLING_SCENE_LAYOUTS.keys())
+    if key == "m34":
+        return list(spp.M34_SAPLING_LAYOUTS)
+    if key == "m35":
+        return ["v1", *spp.M35_SAPLING_LAYOUTS]
     names = [part.strip() for part in raw.split(",") if part.strip()]
     if not names:
         raise ValueError("Empty --layouts list")
@@ -328,10 +347,12 @@ def run_sweep(
     trials: int = 24,
     include_fixed: bool = True,
     stage2_high_clearance: bool = True,
+    teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE,
     feasibility_only: bool = False,
     workers: int = 15,
 ) -> dict[str, Any]:
     """Run static feasibility + parallel QP-teacher sweep across declared layouts."""
+    resolved_profile = spp.resolve_sapling_teacher_profile(teacher_profile)
     if int(seed) in FORBIDDEN_SWEEP_SEEDS:
         raise ValueError(
             f"Forbidden sweep seed {seed!r}; seeds {sorted(FORBIDDEN_SWEEP_SEEDS)} are reserved for held-out gates"
@@ -370,10 +391,18 @@ def run_sweep(
     jobs: list[dict[str, Any]] = []
     for lname in feasible_layouts:
         if include_fixed:
-            jobs.extend(_fixed_trial_payloads(lname, hc=stage2_high_clearance))
+            jobs.extend(
+                _fixed_trial_payloads(
+                    lname, hc=stage2_high_clearance, teacher_profile=resolved_profile
+                )
+            )
         jobs.extend(
             _sweep_trial_payloads(
-                lname, seed=int(seed), trials=int(trials), hc=stage2_high_clearance
+                lname,
+                seed=int(seed),
+                trials=int(trials),
+                hc=stage2_high_clearance,
+                teacher_profile=resolved_profile,
             )
         )
 
@@ -454,7 +483,9 @@ def run_sweep(
             "change_rank": int(spp.layout_change_rank(spec_obj)),
             "stage_xy": list(spec_obj.stage_xy),
             "pot": spec_obj.pot,
+            "neck_radius_m": spec_obj.neck_radius_m,
             "planter_funnel": bool(spec_obj.planter_funnel),
+            "planting_well": bool(spec_obj.planting_well),
             "feasible": bool(feas_map[lname]["feasible"]),
             "feasibility": feas_map[lname],
             "sweep_passed": int(sweep_passed),
@@ -481,6 +512,7 @@ def run_sweep(
         "trials": int(trials),
         "include_fixed": bool(include_fixed),
         "stage2_high_clearance": bool(stage2_high_clearance),
+        "teacher_profile": resolved_profile,
         "elapsed_s": round(time.monotonic() - t0, 2),
         "layouts": layout_summaries,
     }
@@ -532,6 +564,11 @@ def main(argv: list[str] | None = None) -> int:
         action=argparse.BooleanOptionalAction,
         default=True,
     )
+    parser.add_argument(
+        "--teacher-profile",
+        choices=spp.VALID_SAPLING_TEACHER_PROFILES,
+        default=spp.DEFAULT_SAPLING_TEACHER_PROFILE,
+    )
     parser.add_argument("--feasibility-only", action="store_true")
     parser.add_argument("--workers", type=int, default=15)
     parser.add_argument("--out", type=Path, default=None)
@@ -548,6 +585,7 @@ def main(argv: list[str] | None = None) -> int:
         trials=int(args.trials),
         include_fixed=bool(args.include_fixed),
         stage2_high_clearance=bool(args.hc),
+        teacher_profile=str(args.teacher_profile),
         feasibility_only=bool(args.feasibility_only),
         workers=int(args.workers),
     )

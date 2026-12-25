@@ -81,6 +81,7 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_modular_assembly_qp",
     "physics_unwelded_modular_assembly_neural",
     "physics_unwelded_sapling_planting_qp",
+    "physics_unwelded_sapling_planting_neural",
 )
 
 KINEMATIC_MODES: tuple[str, ...] = (
@@ -143,6 +144,7 @@ NEURAL_TASK_MODES: tuple[str, ...] = (
     "physics_unwelded_pancake_cooking_neural",
     "physics_unwelded_laundry_handling_neural",
     "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_neural",
 )
 
 DOMESTIC_MODES: tuple[str, ...] = (
@@ -158,6 +160,7 @@ ASSEMBLY_MODES: tuple[str, ...] = (
     "physics_unwelded_modular_assembly_qp",
     "physics_unwelded_modular_assembly_neural",
     "physics_unwelded_sapling_planting_qp",
+    "physics_unwelded_sapling_planting_neural",
 )
 
 BALANCE_MODES: tuple[str, ...] = (
@@ -185,6 +188,7 @@ BALANCE_MODES: tuple[str, ...] = (
     "physics_unwelded_modular_assembly_qp",
     "physics_unwelded_modular_assembly_neural",
     "physics_unwelded_sapling_planting_qp",
+    "physics_unwelded_sapling_planting_neural",
 )
 
 PHYSICS_MODES: tuple[str, ...] = (
@@ -220,6 +224,7 @@ PHYSICS_MODES: tuple[str, ...] = (
     "physics_unwelded_modular_assembly_qp",
     "physics_unwelded_modular_assembly_neural",
     "physics_unwelded_sapling_planting_qp",
+    "physics_unwelded_sapling_planting_neural",
 )
 
 
@@ -321,6 +326,7 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_modular_assembly",
     "unwelded_modular_assembly_neural",
     "unwelded_sapling_planting",
+    "unwelded_sapling_planting_neural",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -723,9 +729,28 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "physical_covering": "elastomer_rubber",
         "gravity_g": 1.0,
         "assembly_scene": "sapling_planting",
+        "sapling_scene_layout": "v1",
         "play_mode": "physics_unwelded_sapling_planting_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
+    },
+    "unwelded_sapling_planting_neural": {
+        "label": "Unwelded Sapling Planting (Neural GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "assembly_scene": "sapling_planting",
+        "sapling_scene_layout": "ergo_t0_pinch24_well",
+        "play_mode": "physics_unwelded_sapling_planting_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/assembly/trained_sapling_planting_gru_colab.json"
+        ),
     },
 }
 
@@ -991,6 +1016,7 @@ class PlaybackStateSnapshot(messages.Snapshot):
     assembly_tether_tension_n: float = 0.0
     assembly_non_rubber_contacts: int = 0
     assembly_status: str = ""
+    sapling_scene_layout: str = "v1"
     controller_kind: str = "qp"
 
 

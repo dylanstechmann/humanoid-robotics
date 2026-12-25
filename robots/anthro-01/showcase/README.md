@@ -11,14 +11,15 @@
 
 ## Overview
 
-[`motion-clips.json`](motion-clips.json) packages fifteen verified floating-base
-(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-33 rollouts (`9` promoted
-zero-QP neural policies + `6` deterministic QP reference scenes; `sapling_planting`
-honestly remains on its verified `sapling_planting_tamp` QP reference after M33's
-fail-closed hold-back with zero gate weakening) into a single
-pure-ASCII JSON bundle strictly under the **`<= 250 KiB` (`256,000` bytes)**
-budget (`237,663` bytes / `232.09 KiB`, `18,337` bytes headroom) for offline
-playback and `living-settlement-sim` Integration Pulse previews:
+[`motion-clips.json`](motion-clips.json) packages sixteen verified floating-base
+(`pelvis_weld_stand=False`, 416-muscle) Milestone 21-35 rollouts (`10` promoted
+zero-QP neural policies -- `9/9` (`100%`) recurrent slots promoted plus the M21
+`soccer_goalie` MLP -- + `6` deterministic QP reference scenes, keeping
+`sapling_planting_tamp` `v1` QP intact alongside the newly promoted
+`sapling_planting_gru` 2-skill hierarchical GRU) into a single pure-ASCII JSON
+bundle strictly under the **`<= 250 KiB` (`256,000` bytes)** budget
+(`240,648` bytes / `235.01 KiB`, `15,352` bytes headroom, `36` frames/clip) for
+offline playback and `living-settlement-sim` Integration Pulse previews:
 
 | Clip ID | Milestone | Controller | Venue Tag | Props Tracked (7D Pose) |
 | :--- | :--- | :--- | :--- | :--- |
@@ -36,7 +37,8 @@ playback and `living-settlement-sim` Integration Pulse previews:
 | `laundry_handling_gru` | M29 | Upgraded Promoted Recurrent GRU (`trained_laundry_handling_gru_colab.json`, `224+224`, `38/38` `100%`) | `habitat_utility` | `board_left_wing`, `board_front_right_wing`, `garment_center` |
 | `modular_plastic_assembly` | M23 | QP Reference (Pin + Panel) | `habitat_fab_bay` | `polymer_wall_panel`, `metal_alignment_pin` |
 | `modular_plastic_assembly_gru` | M30 | Upgraded ES-Tuned Recurrent GRU (`trained_modular_plastic_assembly_gru_colab.json`, `192+192`, `9/12` `75%` `seed=9001`) | `habitat_fab_bay` | `polymer_wall_panel` |
-| `sapling_planting_tamp` | M23 | QP Reference | `habitat_greenhouse` | `potted_sapling` |
+| `sapling_planting_tamp` | M23 | QP Reference (`v1` layout) | `habitat_greenhouse` | `potted_sapling` |
+| `sapling_planting_gru` | M35 | Promoted Hierarchical 2-Skill GRU (`trained_sapling_planting_gru_colab.json`, `224+224` x2, `ergo_t0_pinch24_well`, `10/12` `seed=9001` + `9/12` `seed=7777`, `16.5 s`) | `habitat_greenhouse` | `potted_sapling` |
 
 ## Encoding & Reconstruction Accuracy
 
@@ -44,7 +46,7 @@ playback and `living-settlement-sim` Integration Pulse previews:
 - Humanoid pose stream: `qpos_i16_b64` packs `num_frames x 129` canonical
   Anthro-01 `qpos` values as little-endian signed `int16` scaled by
   `qpos_scale`, preserving **`<= 2e-4` rad/m** max quantization error (measured
-  `<= 3.4734e-5` rad/m across all 15 clips).
+  `<= 3.4692e-5` rad/m across all 16 clips).
 - Prop pose stream: `prop_pos_i16_b64` (`[x, y, z]`) and `prop_quat_i16_b64`
   (`[qw, qx, qy, qz]` unit quaternions scaled by `1 / 32760`) decode with zero
   third-party dependencies via `tools.anthro.export_showcase_clips.decode_clip_frames_stdlib`.

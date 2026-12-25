@@ -97,14 +97,15 @@ class AnthroM34StdlibTests(unittest.TestCase):
 
     def test_m34_layout_registry_resolve_from_policy_and_rank(self) -> None:
         layouts = spp.SAPLING_SCENE_LAYOUTS
-        self.assertEqual(len(layouts), 16)
+        self.assertGreaterEqual(len(layouts), 16)
+        self.assertEqual(len(spp.M34_SAPLING_LAYOUTS), 16)
         self.assertEqual(spp.DEFAULT_SAPLING_SCENE_LAYOUT, "v1")
         self.assertIn("v1", layouts)
         self.assertNotIn("ergo_t0_cylinder_plain", layouts)
         for name, item in layouts.items():
             self.assertTrue(name.isascii(), f"Non-ASCII layout name: {name!r}")
             self.assertEqual(item.name, name)
-            self.assertIn(item.pot, ("cylinder", "flanged"))
+            self.assertIn(item.pot, ("cylinder", "flanged", "pinch_neck"))
             self.assertIsInstance(item.planter_funnel, bool)
             self.assertEqual(spp.resolve_sapling_scene_layout(name), item)
 
@@ -135,7 +136,8 @@ class AnthroM34StdlibTests(unittest.TestCase):
     def test_m34_sweep_tool_seed_guard_and_layout_parsing(self) -> None:
         from tools.anthro import sapling_layout_sweep as sls
 
-        self.assertEqual(len(sls.parse_layout_list("all")), 16)
+        self.assertGreaterEqual(len(sls.parse_layout_list("all")), 16)
+        self.assertEqual(len(sls.parse_layout_list("m34")), 16)
         self.assertEqual(
             sls.parse_layout_list("v1,ergo_t0_cylinder_funnel"),
             ["v1", "ergo_t0_cylinder_funnel"],
@@ -176,6 +178,8 @@ class AnthroM34StdlibTests(unittest.TestCase):
         self.assertIn("rootball_crush_gt_85n", reasons)
 
     def test_m34_phase1_holdback_state(self) -> None:
+        # M34 shipped phase-1 plumbing before M35 promoted sapling_planting; verify
+        # that if present, the promoted policy carries a matching parity fixture.
         held_pol = (
             REPO_ROOT
             / "robots"
@@ -184,10 +188,9 @@ class AnthroM34StdlibTests(unittest.TestCase):
             / "assembly"
             / "trained_sapling_planting_gru_colab.json"
         )
-        self.assertFalse(
-            held_pol.exists(),
-            "sapling_planting policy must remain absent prior to promotion gate pass",
-        )
+        if held_pol.exists():
+            held_fix = held_pol.with_name(f"{held_pol.stem}_parity_fixture.json")
+            self.assertTrue(held_fix.exists(), "Promoted sapling policy missing parity fixture")
 
 
 @unittest.skipUnless(
@@ -210,7 +213,8 @@ class AnthroM34MuJoCoTests(unittest.TestCase):
         wb_z = float(compose_anthro_scene.WORKBENCH_SURFACE_Z)
         px, py = (float(spp.PLANTER_BOX_XY[0]), float(spp.PLANTER_BOX_XY[1]))
 
-        for lname, layout in spp.SAPLING_SCENE_LAYOUTS.items():
+        for lname in spp.M34_SAPLING_LAYOUTS:
+            layout = spp.SAPLING_SCENE_LAYOUTS[lname]
             spec, meta = spp.build_sapling_planting_scene_spec(
                 gravity_g=1.0,
                 covering="elastomer_rubber",

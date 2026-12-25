@@ -38,7 +38,7 @@ jobs:
       - name: Lint with Ruff
         run: uv run --no-project --with ruff==0.17.6 ruff check .
 
-      - name: Run standalone stdlib unit tests (37 modules)
+      - name: Run standalone stdlib unit tests (38 modules)
         run: |
           PYTHONPATH=src python3 -B -m unittest \
             tests.test_anthro_assets \
@@ -57,6 +57,7 @@ jobs:
             tests.test_anthro_m32 \
             tests.test_anthro_m33 \
             tests.test_anthro_m34 \
+            tests.test_anthro_m35 \
             tests.test_anthro_model \
             tests.test_anthro_rl \
             tests.test_anthro_rl_tools \
@@ -127,8 +128,8 @@ jobs:
             modules: tests.test_anthro_rl tests.test_anthro_rl_tools tests.test_anthro_m20 tests.test_anthro_m29
           - name: shard-2-m21-m22-m23-m30
             modules: tests.test_anthro_m21 tests.test_anthro_m22 tests.test_anthro_m23 tests.test_anthro_m30
-          - name: shard-3-m24-m25-m26-m32
-            modules: tests.test_anthro_m24 tests.test_anthro_m25 tests.test_anthro_m26 tests.test_anthro_m32
+          - name: shard-3-m24-m25-m26-m32-m35
+            modules: tests.test_anthro_m24 tests.test_anthro_m25 tests.test_anthro_m26 tests.test_anthro_m32 tests.test_anthro_m35
           - name: shard-4-m27-m28-m31-m33-m34
             modules: tests.test_anthro_m27 tests.test_anthro_m28 tests.test_anthro_m31 tests.test_anthro_m33 tests.test_anthro_m34
     steps:

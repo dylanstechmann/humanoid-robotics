@@ -1,4 +1,4 @@
-# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-33)
+# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-35)
 
 > **Scope & Safety Notice:** This repository is a personal hobby and learning
 > project developed with AI assistance. All simulation benchmarks, neural
@@ -682,6 +682,49 @@ verification:
   3. The printed planter funnel guide helps seating as designed (rescuing `ergo_t1_cylinder_funnel` on Mars from `293.6 mm` tipped to `27.8 mm` PASS, and reducing nominal `v1` `peak_rb_n` from `62.8` to `55.6 N` and Mars `xy` from `32.2` to `27.0 mm`), but cannot overcome dominant Stage-1 pinch drops (`outside_cavity_xy` / `stem_tilt`).
   4. The binding constraint is the QP teacher's own `~44%` unseen perturbation robustness ceiling, not the neural student alone. Note also a wording correction from M33: Stage 1's picking hand is the **left hand**, carrying the sapling `~255 mm` from `x = +175 mm` to the planter at `x = -80 mm` (the earlier M33 right-shoulder distance note applied only to the exploratory bimanual prototype).
 - **Optional Future Directions:** (a) a layout-aware QP teacher (re-calibrating pinch offsets per tray or flange-aware grasp/release height) followed by a re-sweep; or (b) accepting `8/9` (`88.9%`) zero-QP coverage with `sapling_planting` on its verified QP reference and moving on. All safety checks remain simulation-only (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`).
+
+---
+
+## Milestone 35: Pinch-Neck Pot, Tapered Planting Well, `nursery_v2` Teacher & `9/9` (`100%`) Zero-QP Recurrent Promotion -- Completed (Simulation Only)
+
+> **Status (2026-12-25, Agent-Run, Simulation Only, `16.07 CU` Colab T4 High-RAM Spend, `0` Active Sessions):**
+> In this personal hobby and learning repository developed with AI assistance
+> (crediting `MyoHub/myo_sim 0.2.5`, Apache-2.0, and `MuJoCo 4.1.0`, Apache-2.0;
+> distinct from owner-reviewed checks), Milestone 35 broke the M34 `~44%`
+> `sapling_planting` QP-teacher bottleneck without weakening a single threshold
+> or perturbing the bit-exact `v1` default, unlocking **`9/9` (`100.0%`)**
+> promoted zero-QP floating-base recurrent policies across all 9 Anthro-01 RL
+> slots:
+>
+> - **Gate 1 Passed (`47/48 = 97.9% >= 42/48`, `0.00 CU`, [`experiments/sapling_layout_sweep_m35.json`](../experiments/sapling_layout_sweep_m35.json)):**
+>   Added `6` opt-in M35 layouts (`M35_SAPLING_LAYOUTS`, `22` total layouts)
+>   pairing a printable stepped PETG pinch-neck nursery pot (`r_base=29 mm`,
+>   `r_neck=22/23/24 mm`, same total mass, both geoms counted in
+>   `sapling_pot_geom_ids <= 85.0 N`), a `4.5 deg`-tapered smooth-PETG octagonal
+>   planting well (`h=58 mm`, `r_bot=31.5 mm`, `mu=0.06`, all corners `< 0.088 m`
+>   clear of tamp pads), and the opt-in zero-oracle `nursery_v2` teacher profile.
+>   `ergo_t0_pinch24_well` + `nursery_v2` cleared `24/24` on `seed=35101`,
+>   `23/24` on disjoint `seed=35201`, `3/3` canonical, Mars PASS (`xy=2.6 mm,
+>   up=1.000, rb=48.6 N`), and `blocked_cavity` rejected (median `rb=64.97 N`,
+>   `97.9% <= 80 N`), while `v1` stayed `0.0` drift bit-exact.
+> - **Gate 2 Passed (`10/12` `seed=9001` + `9/12` `seed=7777`, `--workers 1` Float64 CPU):**
+>   Smooth Markovian Stage-1 DAgger (`--no-stage1-reactive-grasp`) + local
+>   15-core Stage-1 ES (`0.00 CU`, `63/72 = 87.5%` unseen) + two-pass warm-started
+>   Stage-2 DAgger on Colab T4 (`95.8%` upright, `100%` bilateral tamp) + local
+>   15-core Stage-2 Full-Body Balance+Manip ES (`0.00 CU`, `78/96 = 81.2%` across
+>   `36501-36504`) produced `robots/anthro-01/policies/assembly/trained_sapling_planting_gru_colab.json`
+>   (`handoff_step=1070`, `sapling_scene_layout="ergo_t0_pinch24_well"`,
+>   `3/3` canonical, **`10/12` (`83.3% >= 9/12`)** on `seed=9001`, **`9/12`
+>   (`75.0% >= 8/12`)** on anti-lucky-seed `seed=7777`, and **`2.51e-6`**
+>   cross-handoff stdlib parity).
+> - **Studio Preset #31, 16-Clip Showcase & `38`-Module CI:** Wired MuJoCo
+>   Studio Preset #31 (`unwelded_sapling_planting_neural`, `<= 1e-12`
+>   cross-handoff `SimHistory` parity), expanded `robots/anthro-01/showcase/motion-clips.json`
+>   to `16/16` clips (`<= 250 KiB`, adding `sapling_planting_gru` while keeping
+>   `sapling_planting_tamp` `v1` QP intact), and added `tests/test_anthro_m35.py`
+>   (`38` standalone stdlib modules). All boundaries remain simulation-only
+>   (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`,
+>   `wood_used: false`, `bioprinted_skin_used: false`).
 
 ---
 

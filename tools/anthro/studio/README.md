@@ -15,7 +15,7 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, thirty one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, thirty-one one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
@@ -27,7 +27,8 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `unwelded_fruit_juicing_neural`, `unwelded_pancake_cooking`,
   `unwelded_pancake_cooking_neural`, `unwelded_laundry_handling`,
   `unwelded_laundry_handling_neural`, `unwelded_modular_assembly`,
-  `unwelded_modular_assembly_neural`, `unwelded_sapling_planting`),
+  `unwelded_modular_assembly_neural`, `unwelded_sapling_planting`,
+  `unwelded_sapling_planting_neural`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -432,6 +433,29 @@ pre-registered local float64 CPU QP-teacher sweep (`tools/anthro/sapling_layout_
 `0.00` Colab CU). Because no layout cleared the pre-registered `>= 42/48`
 teacher robustness gate (`v1` led at `21/48`, `ergo_t0_cylinder_funnel` at
 `19/48`), no training or promotion was performed and **no Preset #31 was added**:
-MuJoCo Studio remains at **`30` one-click presets** (`8` neural task modes +
+MuJoCo Studio remained at **`30` one-click presets** (`8` neural task modes +
 `22` QP/kinematic presets) with `unwelded_sapling_planting` on its verified `v1`
 floating-base QP reference.
+
+## Milestone 35 Preset #31: Zero-QP Hierarchical 2-Skill Sapling Planting GRU (`31` Total Presets, `9/9` Neural Task Modes)
+
+One additional Milestone 35 floating-base (`pelvis_weld_stand=False`) zero-QP
+stewardship hierarchical 2-skill preset extends the studio workspace to **`31`
+one-click presets** (`9/9` promoted neural task modes + `22` QP/kinematic
+presets) while preserving all `30` M14-M32 presets (including
+`unwelded_sapling_planting` on its bit-exact `v1` QP reference), `OBS_DIM=1515`,
+`SIMULATION ONLY / smoke_untrained` status clarity, and `smoke_untrained.json`
+index-0 policy discovery order:
+
+- `unwelded_sapling_planting_neural` -> `physics_unwelded_sapling_planting_neural`:
+  zero-QP promoted 2-skill hierarchical `224+224` Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/assembly/trained_sapling_planting_gru_colab.json`,
+  `handoff_step=1070`, `sapling_scene_layout="ergo_t0_pinch24_well"`, promoted in
+  M35 with `3/3` canonical, `10/12` `83.3%` unseen `seed=9001`, `9/12` `75.0%`
+  secondary `seed=7777`, and `2.51e-6` cross-handoff stdlib parity) executing
+  floating-base `416`-muscle Stage-1 PETG pinch-neck pickup and tapered-well
+  seating followed by Stage-2 knee-flex bilateral soil tamping and upright
+  recovery (`16.50 s` rollout, live `NEURAL HIER GRU (zero-QP)` badge,
+  `Sapling Layout: ergo_t0_pinch24_well`, exact `stage1 -> stage2` skill
+  transition at `k=1070`, automatic `scene_changed` reload when switching from
+  `v1` QP, and `<= 1e-12` cross-handoff `SimHistory` scrub/resume parity).

@@ -677,6 +677,11 @@ _NEURAL_TASK_POLICY_SPECS: dict[str, tuple[str, str, str]] = {
         "modular_plastic_assembly",
         "_asm_controller",
     ),
+    "physics_unwelded_sapling_planting_neural": (
+        "sapling_planting",
+        "sapling_planting",
+        "_asm_controller",
+    ),
 }
 
 
@@ -702,6 +707,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
     domestic_scene: str = ""
     assembly_scene: str = ""
     assembly_include_pin_stage: bool = True
+    sapling_scene_layout: str = "v1"
     pelvis_weld_stand: bool = False
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
@@ -972,6 +978,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             and str(spec.get("assembly_scene", "")) == str(self.assembly_scene)
             and bool(spec.get("assembly_include_pin_stage", True))
             == bool(self.assembly_include_pin_stage)
+            and str(spec.get("sapling_scene_layout", "v1"))
+            == str(self.sapling_scene_layout)
             and str(spec["play_mode"]) == str(self.play_mode)
         )
 
@@ -1228,6 +1236,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 rig_config=cfg,
                 gravity_g=float(self.gravity_g),
                 covering=phys_cov,
+                scene_layout=str(self.sapling_scene_layout),
                 lod=self.lod,
             )
             return spec
@@ -3283,6 +3292,25 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self._asm_controller.reset(
                     self.tonic_level, float(data.time), model=model, data=d_ref
                 )
+            elif self.play_mode == "physics_unwelded_sapling_planting_neural":
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES["sapling_planting"]
+                pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
+                if pol_path is None:
+                    raise FileNotFoundError(
+                        f"Promoted neural sapling policy not found: {pol_rel}"
+                    )
+                self._asm_controller = ntc.NeuralTaskController(
+                    model,
+                    d_ref,
+                    task="sapling_planting",
+                    policy_path=pol_path,
+                    gravity_g=float(self.gravity_g),
+                )
+                self._asm_controller.reset(
+                    self.tonic_level, float(data.time), model=model, data=d_ref
+                )
             else:
                 self._asm_controller = asm_mod.UnweldedSaplingPlantingController(
                     model,
@@ -3294,7 +3322,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self._asm_controller.reset(self.tonic_level, float(data.time))
             self._asm_start_time = float(data.time)
             self._asm_monitor = safety_mod.SafetyRigMonitor(model, cfg)
-            if self.play_mode == "physics_unwelded_modular_assembly_neural":
+            if self.play_mode in (
+                "physics_unwelded_modular_assembly_neural",
+                "physics_unwelded_sapling_planting_neural",
+            ):
                 self._asm_monitor.reset()
             else:
                 self._asm_monitor.sample_substep(model, data)
@@ -3383,7 +3414,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 xy_mm, up_cos = 0.0, 1.0
             self._asm_primary_metric = xy_mm
             self._asm_secondary_metric = up_cos
-            self._asm_status = "planted" if (xy_mm <= 36.0 and up_cos >= 0.96) else str(info.get("stage", "planting"))
+            if "active_skill" in info:
+                self._asm_status = str(info["active_skill"])
+            else:
+                self._asm_status = "planted" if (xy_mm <= 36.0 and up_cos >= 0.96) else str(info.get("stage", "planting"))
 
     def _compute_assembly_qp_ctrl(
         self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
@@ -3771,6 +3805,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 "physics_unwelded_pancake_cooking_neural",
                 "physics_unwelded_laundry_handling_neural",
                 "physics_unwelded_modular_assembly_neural",
+                "physics_unwelded_sapling_planting_neural",
             )
             and model.nkey > 0
         ):
@@ -4198,9 +4233,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 int(self._asm_non_rubber_contacts) if is_asm else 0
             ),
             assembly_status=(self._asm_status if is_asm else ""),
+            sapling_scene_layout=str(self.sapling_scene_layout),
             controller_kind=(
                 "neural_hierarchical_gru"
-                if self.play_mode == "physics_unwelded_fruit_juicing_neural"
+                if self.play_mode
+                in (
+                    "physics_unwelded_fruit_juicing_neural",
+                    "physics_unwelded_sapling_planting_neural",
+                )
                 else (
                     "neural_gru"
                     if self._is_neural_task_mode(self.play_mode)
@@ -4482,6 +4522,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.sports_scene = ""
             self.domestic_scene = ""
             self.assembly_scene = ""
+            self.sapling_scene_layout = "v1"
             self._overlay_applied_model_id = -1
             self._active_preset = self._resolve_active_preset()
             self.handle.reload()
@@ -4631,12 +4672,27 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_domestic = str(spec.get("domestic_scene", ""))
         new_assembly = str(spec.get("assembly_scene", ""))
         new_asm_pin = bool(spec.get("assembly_include_pin_stage", True))
+        new_sap_layout = str(spec.get("sapling_scene_layout", "v1"))
         new_cov = str(spec.get("covering", self.covering))
         if new_cov not in user_messages.COVERING_MODES:
             new_cov = self.covering
         new_weld = bool(spec["pelvis_weld_stand"])
         new_dyn = bool(spec["dynamic_props"])
         new_mode = str(spec["play_mode"])
+        if (
+            new_mode == "physics_unwelded_sapling_planting_neural"
+            and "sapling_scene_layout" not in spec
+        ):
+            from tools.anthro.studio import neural_task_controller as ntc
+
+            pol_path = resolve_policy_rel_path(
+                ntc.PROMOTED_STUDIO_NEURAL_POLICIES["sapling_planting"], REPO_ROOT
+            )
+            if pol_path is not None:
+                sap_mod, _ = _get_fresh_sapling_planting()
+                new_sap_layout = sap_mod.sapling_scene_layout_from_policy(
+                    json.loads(pol_path.read_text(encoding="ascii"))
+                )
         new_clip = str(spec.get("clip", "stand_neutral"))
         new_hand = str(spec.get("hand_posture", "open"))
 
@@ -4652,6 +4708,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             or new_domestic != self.domestic_scene
             or new_assembly != self.assembly_scene
             or new_asm_pin != self.assembly_include_pin_stage
+            or new_sap_layout != self.sapling_scene_layout
             or new_cov != self.covering
             or new_weld != self.pelvis_weld_stand
             or new_dyn != self.dynamic_props
@@ -4667,6 +4724,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self.domestic_scene = new_domestic
         self.assembly_scene = new_assembly
         self.assembly_include_pin_stage = new_asm_pin
+        self.sapling_scene_layout = new_sap_layout
         self.covering = new_cov
         self.pelvis_weld_stand = new_weld
         self.dynamic_props = new_dyn
@@ -4762,6 +4820,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             target_preset = "unwelded_modular_assembly_neural"
         elif self.play_mode == "physics_unwelded_sapling_planting_qp":
             target_preset = "unwelded_sapling_planting"
+        elif self.play_mode == "physics_unwelded_sapling_planting_neural":
+            target_preset = "unwelded_sapling_planting_neural"
         else:
             target_preset = "pick_place_tabletop"
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
@@ -5021,7 +5081,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ):
                 self._dom_monitor.sample_substep(event.model, event.data)
             elif (
-                self.play_mode == "physics_unwelded_modular_assembly_neural"
+                self.play_mode
+                in (
+                    "physics_unwelded_modular_assembly_neural",
+                    "physics_unwelded_sapling_planting_neural",
+                )
                 and self._asm_monitor is not None
             ):
                 self._asm_monitor.sample_substep(event.model, event.data)

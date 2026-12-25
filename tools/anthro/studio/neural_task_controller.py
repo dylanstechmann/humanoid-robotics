@@ -26,6 +26,9 @@ PROMOTED_STUDIO_NEURAL_POLICIES: dict[str, str] = {
     "modular_plastic_assembly": (
         "robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json"
     ),
+    "sapling_planting": (
+        "robots/anthro-01/policies/assembly/trained_sapling_planting_gru_colab.json"
+    ),
     "laundry_handling": (
         "robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json"
     ),
@@ -73,6 +76,12 @@ class NeuralTaskController:
         self.policy_schema = str(policy.get("schema", ""))
         self.policy_quality = str(
             policy.get("policy_quality", policy.get("quality", "neural_policy"))
+        )
+        tmeta = policy.get("training_metadata")
+        self.sapling_scene_layout = (
+            str(tmeta.get("sapling_scene_layout", "v1"))
+            if isinstance(tmeta, dict) and self.task == "sapling_planting"
+            else "v1"
         )
         self.is_recurrent = bool(ra.is_recurrent_policy(policy))
         self.is_hierarchical = bool(ra.is_hierarchical_recurrent_policy(policy))

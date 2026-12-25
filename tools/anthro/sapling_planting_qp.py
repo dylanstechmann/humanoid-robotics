@@ -98,12 +98,14 @@ PLANTER_BOX_XY: tuple[float, float] = (-0.080, -0.425)
 
 @dataclass(frozen=True)
 class SaplingSceneLayout:
-    """Declared nursery scene layout (pickup tray, printable pot, planter funnel)."""
+    """Declared nursery scene layout (pickup tray, printable pot, planter guide)."""
 
     name: str
     stage_xy: tuple[float, float]
     pot: str
     planter_funnel: bool
+    planting_well: bool = False
+    neck_radius_m: float | None = None
 
 
 SAPLING_TRAYS: dict[str, tuple[float, float]] = {
@@ -113,6 +115,26 @@ SAPLING_TRAYS: dict[str, tuple[float, float]] = {
     "t3": (0.130, -0.460),
 }
 DEFAULT_SAPLING_SCENE_LAYOUT: str = "v1"
+DEFAULT_SAPLING_TEACHER_PROFILE: str = "v1"
+VALID_SAPLING_TEACHER_PROFILES: tuple[str, ...] = ("v1", "nursery_v2")
+
+PINCH_NECK_BASE_HEIGHT_M: float = 0.082
+PINCH_NECK_GEOM_NAME: str = "sapling_pot_neck_col"
+PLANTING_WELL_INNER_RADIUS_M: float = 0.0315
+PLANTING_WELL_HEIGHT_M: float = 0.058
+PLANTING_WELL_TAPER_DEG: float = 4.5
+PLANTING_WELL_FLARE_DEG: float = 52.0
+PLANTING_WELL_SEG_GEOMS: tuple[str, ...] = tuple(
+    f"planter_well_seg_{i}" for i in range(8)
+)
+PLANTING_WELL_FLARE_GEOMS: tuple[str, ...] = tuple(
+    f"planter_well_flare_{i}" for i in range(8)
+)
+PLANTING_WELL_GEOM_NAMES: tuple[str, ...] = (
+    PLANTING_WELL_SEG_GEOMS + PLANTING_WELL_FLARE_GEOMS
+)
+
+M35_PINCH_NECK_RADII_MM: tuple[int, ...] = (22, 23, 24)
 
 
 def _build_sapling_scene_layouts() -> dict[str, SaplingSceneLayout]:
@@ -136,10 +158,28 @@ def _build_sapling_scene_layouts() -> dict[str, SaplingSceneLayout]:
                     pot=pot_kind,
                     planter_funnel=has_funnel,
                 )
+    for neck_mm in M35_PINCH_NECK_RADII_MM:
+        r_neck = float(neck_mm) / 1000.0
+        for planter_kind, has_well in (("plain", False), ("well", True)):
+            lname = f"ergo_t0_pinch{neck_mm}_{planter_kind}"
+            layouts[lname] = SaplingSceneLayout(
+                name=lname,
+                stage_xy=SAPLING_TRAYS["t0"],
+                pot="pinch_neck",
+                planter_funnel=False,
+                planting_well=has_well,
+                neck_radius_m=r_neck,
+            )
     return layouts
 
 
 SAPLING_SCENE_LAYOUTS: dict[str, SaplingSceneLayout] = _build_sapling_scene_layouts()
+M34_SAPLING_LAYOUTS: tuple[str, ...] = tuple(
+    nm for nm, lay in SAPLING_SCENE_LAYOUTS.items() if lay.pot in ("cylinder", "flanged")
+)
+M35_SAPLING_LAYOUTS: tuple[str, ...] = tuple(
+    nm for nm, lay in SAPLING_SCENE_LAYOUTS.items() if lay.pot == "pinch_neck"
+)
 
 
 def resolve_sapling_scene_layout(name: str) -> SaplingSceneLayout:
@@ -150,15 +190,25 @@ def resolve_sapling_scene_layout(name: str) -> SaplingSceneLayout:
     return SAPLING_SCENE_LAYOUTS[name]
 
 
+def resolve_sapling_teacher_profile(name: str) -> str:
+    """Resolve and validate a declared sapling_planting QP teacher profile."""
+    if not isinstance(name, str) or name not in VALID_SAPLING_TEACHER_PROFILES:
+        raise ValueError(
+            f"Unknown sapling teacher_profile {name!r}; "
+            f"expected one of {VALID_SAPLING_TEACHER_PROFILES!r}"
+        )
+    return name
+
+
 def layout_change_rank(layout: SaplingSceneLayout | str) -> int:
-    """Tie-break rank by minimal divergence from v1 (0=v1, 1=tray, 2=pot, 3=funnel, 4=combo)."""
+    """Tie-break rank by minimal divergence from v1 (0=v1, 1=tray, 2=pot, 3=planter, 4=combo)."""
     resolved = (
         resolve_sapling_scene_layout(layout) if isinstance(layout, str) else layout
     )
     tray_changed = resolved.stage_xy != SAPLING_TRAYS["t0"]
     pot_changed = resolved.pot != "cylinder"
-    funnel_changed = bool(resolved.planter_funnel)
-    n_changes = int(tray_changed) + int(pot_changed) + int(funnel_changed)
+    planter_changed = bool(resolved.planter_funnel) or bool(resolved.planting_well)
+    n_changes = int(tray_changed) + int(pot_changed) + int(planter_changed)
     if n_changes == 0:
         return 0
     if n_changes == 1:
@@ -248,6 +298,7 @@ class SaplingPlantingTrialSpec:
     expect_tether_arrest: bool = False
     scene_layout: str = DEFAULT_SAPLING_SCENE_LAYOUT
     stage2_high_clearance: bool = False
+    teacher_profile: str = DEFAULT_SAPLING_TEACHER_PROFILE
 
 
 def build_sapling_planting_scene_spec(
@@ -424,6 +475,70 @@ def build_sapling_planting_scene_spec(
             fg.group = 2
             fg.rgba = [0.38, 0.44, 0.48, 1.0]
 
+    # Optional printed-PETG tapered octagonal self-righting planting well + flared mouth
+    # inside the soil bed (8-deg outward taper eliminates peg-in-hole wedging under 0.378 g
+    # Mars gravity while guiding the 29 mm pot base into a 32 mm bottom socket; all corners
+    # strictly < 0.088 m from cavity center, clear of tamp pads, and cleanly obstructed by
+    # planter_cavity_blocker when cavity_blocked=True).
+    if layout.planting_well:
+        bed_z = wb_z + PLANTER_BASE_THICKNESS_M
+        r_bot = float(PLANTING_WELL_INNER_RADIUS_M)
+        well_h = float(PLANTING_WELL_HEIGHT_M)
+        wt = 0.0025
+        wtilt = math.radians(PLANTING_WELL_TAPER_DEG)
+        r_mid = r_bot + 0.5 * well_h * math.sin(wtilt) + wt * math.cos(wtilt)
+        z_mid = bed_z + 0.5 * well_h * math.cos(wtilt) - wt * math.sin(wtilt)
+        r_top = r_bot + well_h * math.sin(wtilt)
+        z_top = bed_z + well_h * math.cos(wtilt)
+        side_half = r_top * math.tan(math.pi / 8.0) + 0.004
+        ftilt = math.radians(PLANTING_WELL_FLARE_DEG)
+        fh = 0.014
+        ft = 0.003
+        r_f = r_top + fh * math.sin(ftilt) + ft * math.cos(ftilt)
+        z_f = z_top + fh * math.cos(ftilt) - ft * math.sin(ftilt)
+        qyw = (math.cos(0.5 * wtilt), 0.0, math.sin(0.5 * wtilt), 0.0)
+        qyf = (math.cos(0.5 * ftilt), 0.0, math.sin(0.5 * ftilt), 0.0)
+
+        def _qmul(
+            q1: tuple[float, float, float, float],
+            q2: tuple[float, float, float, float],
+        ) -> list[float]:
+            w1, x1, y1, z1 = q1
+            w2, x2, y2, z2 = q2
+            return [
+                w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+                w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+                w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+                w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+            ]
+
+        for i in range(8):
+            ang = i * (math.pi / 4.0)
+            ca = math.cos(ang)
+            sa = math.sin(ang)
+            qz = (math.cos(0.5 * ang), 0.0, 0.0, math.sin(0.5 * ang))
+            wg = spec.worldbody.add_geom()
+            wg.name = PLANTING_WELL_SEG_GEOMS[i]
+            wg.type = mujoco.mjtGeom.mjGEOM_BOX
+            wg.pos = [px + r_mid * ca, py + r_mid * sa, z_mid]
+            wg.size = [wt, side_half, 0.5 * well_h]
+            wg.quat = _qmul(qz, qyw)
+            wg.friction = [0.06, 0.005, 0.001]
+            wg.solref = [0.024, 1.3]
+            wg.group = 2
+            wg.rgba = [0.32, 0.44, 0.38, 1.0]
+
+            fg = spec.worldbody.add_geom()
+            fg.name = PLANTING_WELL_FLARE_GEOMS[i]
+            fg.type = mujoco.mjtGeom.mjGEOM_BOX
+            fg.pos = [px + r_f * ca, py + r_f * sa, z_f]
+            fg.size = [ft, side_half + 0.012, fh]
+            fg.quat = _qmul(qz, qyf)
+            fg.friction = [0.06, 0.005, 0.001]
+            fg.solref = [0.024, 1.3]
+            fg.group = 2
+            fg.rgba = [0.38, 0.50, 0.44, 1.0]
+
     # Compliant bilateral soil-tamping collars flanking the front of the planter
     # cavity (y = py + TAMP_PAD_DY_M, x = px +- 0.115 m, top z = wb_z + 0.076 m).
     # Keeping the pads forward of the rear cavity rim lets Stage 1 seat the sapling
@@ -464,15 +579,53 @@ def build_sapling_planting_scene_spec(
     rootball = sap.add_geom()
     rootball.name = ROOTBALL_GEOM_NAME
     rootball.type = mujoco.mjtGeom.mjGEOM_CYLINDER
-    rootball.pos = [0.0, 0.0, 0.5 * ROOTBALL_HEIGHT_M]
-    rootball.size = [ROOTBALL_RADIUS_M, 0.5 * ROOTBALL_HEIGHT_M, 0.0]
-    rootball.mass = 0.162 * ms
+    if layout.pot == "pinch_neck":
+        # 2-tier printed-PETG pinch-neck nursery pot: full-width r=29 mm base (z=0..82 mm)
+        # tapering to an ergonomic upper pinch neck matching Anthro-01's calibrated opposing
+        # grasp envelope (identical total pot mass 0.162*ms; BOTH collision geoms belong to
+        # potted_sapling and count toward <= 85 N rootball crush force).
+        neck_r = float(layout.neck_radius_m if layout.neck_radius_m is not None else 0.024)
+        base_h = float(PINCH_NECK_BASE_HEIGHT_M)
+        rootball.pos = [0.0, 0.0, 0.5 * base_h]
+        rootball.size = [ROOTBALL_RADIUS_M, 0.5 * base_h, 0.0]
+        rootball.mass = 0.125 * ms
+    else:
+        neck_r = ROOTBALL_RADIUS_M
+        rootball.pos = [0.0, 0.0, 0.5 * ROOTBALL_HEIGHT_M]
+        rootball.size = [ROOTBALL_RADIUS_M, 0.5 * ROOTBALL_HEIGHT_M, 0.0]
+        rootball.mass = 0.162 * ms
     rootball.condim = 6
     rootball.friction = [1.05, 0.025, 0.006]
     rootball.solref = [0.004, 1.0]
     rootball.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
     rootball.group = 2
     rootball.rgba = [0.64, 0.34, 0.20, 1.0]
+
+    # Optional upper printed-PETG pinch-neck collision geom (counts toward pot crush force).
+    if layout.pot == "pinch_neck":
+        neck = sap.add_geom()
+        neck.name = PINCH_NECK_GEOM_NAME
+        neck.type = mujoco.mjtGeom.mjGEOM_CYLINDER
+        neck.pos = [0.0, 0.0, PINCH_NECK_BASE_HEIGHT_M + 0.5 * (ROOTBALL_HEIGHT_M - PINCH_NECK_BASE_HEIGHT_M)]
+        neck.size = [neck_r, 0.5 * (ROOTBALL_HEIGHT_M - PINCH_NECK_BASE_HEIGHT_M), 0.0]
+        neck.mass = 0.037 * ms
+        neck.condim = 6
+        neck.friction = [1.05, 0.025, 0.006]
+        neck.solref = [0.004, 1.0]
+        neck.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
+        neck.group = 2
+        neck.rgba = [0.72, 0.42, 0.26, 1.0]
+
+        shoulder = sap.add_geom()
+        shoulder.name = "sapling_pot_shoulder_visual"
+        shoulder.type = mujoco.mjtGeom.mjGEOM_CYLINDER
+        shoulder.pos = [0.0, 0.0, PINCH_NECK_BASE_HEIGHT_M + 0.002]
+        shoulder.size = [0.5 * (ROOTBALL_RADIUS_M + neck_r), 0.002, 0.0]
+        shoulder.mass = 0.0
+        shoulder.contype = 0
+        shoulder.conaffinity = 0
+        shoulder.group = 2
+        shoulder.rgba = [0.76, 0.78, 0.80, 1.0]
 
     # Optional printed-polymer flanged rim collision geom (counts toward pot crush force).
     if layout.pot == "flanged":
@@ -494,7 +647,7 @@ def build_sapling_planting_scene_spec(
     collar.name = "sapling_pot_rim_visual"
     collar.type = mujoco.mjtGeom.mjGEOM_CYLINDER
     collar.pos = [0.0, 0.0, ROOTBALL_HEIGHT_M - 0.006]
-    collar.size = [ROOTBALL_RADIUS_M + 0.003, 0.006, 0.0]
+    collar.size = [(neck_r + 0.002) if layout.pot == "pinch_neck" else (ROOTBALL_RADIUS_M + 0.003), 0.006, 0.0]
     collar.mass = 0.0
     collar.contype = 0
     collar.conaffinity = 0
@@ -553,6 +706,9 @@ def build_sapling_planting_scene_spec(
         "sapling_mass_kg": round(SAPLING_DEFAULT_MASS_KG * ms, 4),
         "cavity_blocked": bool(cavity_blocked),
         "scene_layout": layout.name,
+        "pot": layout.pot,
+        "neck_radius_m": layout.neck_radius_m,
+        "planting_well": bool(layout.planting_well),
         "sapling_stage_xy_m": [round(sx, 5), round(sy, 5)],
         "planter_box_xy_m": [round(px, 5), round(py, 5)],
     }
@@ -578,6 +734,7 @@ class UnweldedSaplingPlantingController:
         stage1_squeeze_n: float | None = None,
         stage1_lift_height_m: float | None = None,
         stage1_reactive_grasp: bool = True,
+        teacher_profile: str = DEFAULT_SAPLING_TEACHER_PROFILE,
     ) -> None:
         self.model = model
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
@@ -585,6 +742,7 @@ class UnweldedSaplingPlantingController:
         self.gravity_g = float(gravity_g)
         self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
         self.stage2_high_clearance = bool(stage2_high_clearance)
+        self.teacher_profile = resolve_sapling_teacher_profile(teacher_profile)
         if stage1_squeeze_n is not None and (
             not math.isfinite(float(stage1_squeeze_n)) or float(stage1_squeeze_n) <= 0.0
         ):
@@ -655,34 +813,80 @@ class UnweldedSaplingPlantingController:
         # Stage 1: zero-oracle tactile 5-finger pickup & upright seating into soil cavity.
         # Use 0.160 m lift & 1.60x deliberate cadence on Mars (0.378 g) so the light low-g
         # rootball clears the planter rim cleanly with tilt < 2 deg and zero inertia bounce.
-        s1_lift_h = (
-            float(self.stage1_lift_height_m)
-            if self.stage1_lift_height_m is not None
-            else (
-                0.160
-                if self._use_grav_scale
-                else wqp.WorkbenchPickPlaceStepper.VIAL_TO_TOTE_LIFT_HEIGHT_M
+        has_planting_well = bool(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, PLANTING_WELL_SEG_GEOMS[0]) >= 0
+        )
+        if self.teacher_profile == "nursery_v2":
+            s1_lift_h = (
+                float(self.stage1_lift_height_m)
+                if self.stage1_lift_height_m is not None
+                else (0.175 if self._use_grav_scale else 0.148)
             )
-        )
-        self.stage1 = umq.UnweldedPickPlaceStepper.for_vial_to_tote(
-            model,
-            self.topology,
-            d_init,
-            initial_vial=self._sap_t0.copy(),
-            place_object=self._cav_t0.copy() + np.array([-0.012, -0.010, 0.008], dtype=np.float64),
-            q_start=self._q_stand,
-            lift_height_m=s1_lift_h,
-            phase_steps=self._s1_phase_steps,
-            tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
-            reactive_grasp=self.stage1_reactive_grasp,
-            perturbation_hardened=False,
-            com_y_offset_m=cov_com_y,
-            gravity_scale_gains=self._use_grav_scale,
-            friction_coeff=self._cov_mu,
-        )
-        if self.stage1_squeeze_n is not None:
-            self.stage1.SQUEEZE_N = float(self.stage1_squeeze_n)
-            self.stage1.SQUEEZE_HOLD_N = float(self.stage1_squeeze_n)
+            place_dz = (
+                (0.086 if self._use_grav_scale else 0.064)
+                if has_planting_well
+                else 0.046
+            )
+            place_off = (
+                np.array([-0.014, -0.006, 0.0], dtype=np.float64)
+                if self._use_grav_scale
+                else np.array([-0.008, -0.006, 0.0], dtype=np.float64)
+            )
+            self.stage1 = umq.UnweldedPickPlaceStepper(
+                model,
+                self.topology,
+                initial_vial=self._sap_t0.copy(),
+                place_object=self._cav_t0.copy() + place_off,
+                q_start=self._q_stand,
+                lift_height_m=s1_lift_h,
+                phase_steps=dict(self._s1_phase_steps),
+                tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+                place_dz_m=place_dz,
+                place_open_dz_m=0.012,
+                place_extra_xy=(0.012, 0.008),
+                retract_offset_m=(0.025, 0.045, 0.155),
+                reactive_grasp=self.stage1_reactive_grasp,
+                com_y_offset_m=cov_com_y,
+                perturbation_hardened=False,
+                gravity_scale_gains=self._use_grav_scale,
+                friction_coeff=self._cov_mu,
+            )
+            s1_sq = (
+                float(self.stage1_squeeze_n)
+                if self.stage1_squeeze_n is not None
+                else (18.0 if self._use_grav_scale else 13.5)
+            )
+            self.stage1.SQUEEZE_N = s1_sq
+            self.stage1.SQUEEZE_HOLD_N = s1_sq
+        else:
+            s1_lift_h = (
+                float(self.stage1_lift_height_m)
+                if self.stage1_lift_height_m is not None
+                else (
+                    0.160
+                    if self._use_grav_scale
+                    else wqp.WorkbenchPickPlaceStepper.VIAL_TO_TOTE_LIFT_HEIGHT_M
+                )
+            )
+            self.stage1 = umq.UnweldedPickPlaceStepper.for_vial_to_tote(
+                model,
+                self.topology,
+                d_init,
+                initial_vial=self._sap_t0.copy(),
+                place_object=self._cav_t0.copy() + np.array([-0.012, -0.010, 0.008], dtype=np.float64),
+                q_start=self._q_stand,
+                lift_height_m=s1_lift_h,
+                phase_steps=self._s1_phase_steps,
+                tabletop_z=compose_anthro_scene.WORKBENCH_SURFACE_Z,
+                reactive_grasp=self.stage1_reactive_grasp,
+                perturbation_hardened=False,
+                com_y_offset_m=cov_com_y,
+                gravity_scale_gains=self._use_grav_scale,
+                friction_coeff=self._cov_mu,
+            )
+            if self.stage1_squeeze_n is not None:
+                self.stage1.SQUEEZE_N = float(self.stage1_squeeze_n)
+                self.stage1.SQUEEZE_HOLD_N = float(self.stage1_squeeze_n)
         self.s1_total_steps = sum(
             int(self._s1_phase_steps[p]) for p in wqp.PICK_PLACE_PHASE_NAMES
         )
@@ -701,10 +905,20 @@ class UnweldedSaplingPlantingController:
             else 1.0
         )
         arm_names = wqp.ARM_IND_JOINTS_R | wqp.ARM_IND_JOINTS_L
+        s2_arm_kp = (
+            155.0
+            if (self.teacher_profile == "nursery_v2" and not self._use_grav_scale)
+            else 190.0
+        )
+        s2_arm_kd = (
+            30.0
+            if (self.teacher_profile == "nursery_v2" and not self._use_grav_scale)
+            else 28.0
+        )
         for idx, jname in enumerate(self.topology.ind_names):
             if jname in arm_names:
-                self.s2_balance.kp[idx] = 190.0 * g_arm
-                self.s2_balance.kd[idx] = 28.0 * math.sqrt(g_arm)
+                self.s2_balance.kp[idx] = s2_arm_kp * g_arm
+                self.s2_balance.kd[idx] = s2_arm_kd * math.sqrt(g_arm)
                 self.s2_balance.dof_importance[idx] = 2.0
 
         self._s2_q = self._build_stage2_keyframes(model)
@@ -739,17 +953,22 @@ class UnweldedSaplingPlantingController:
         # gentle crouch flexion matching CROUCH_DROP_M = 0.029 m (safely below knee buckle)
         # plus mild forward lumbar flexion keeping COM well inside bilateral support.
         cf = float(np.clip(crouch_frac, 0.0, 1.0))
+        leg_scale = (
+            1.12
+            if (self.teacher_profile == "nursery_v2" and self._use_grav_scale)
+            else 1.0
+        )
         for side in ("r", "l"):
             for jn, base_v, delta in (
-                (f"hip_flexion_{side}", 0.020, 0.14 * cf),
-                (f"knee_angle_{side}", 0.040, 0.24 * cf),
-                (f"ankle_angle_{side}", 0.000, 0.10 * cf),
+                (f"hip_flexion_{side}", 0.020, 0.14 * cf * leg_scale),
+                (f"knee_angle_{side}", 0.040, 0.24 * cf * leg_scale),
+                (f"ankle_angle_{side}", 0.000, 0.10 * cf * leg_scale),
             ):
                 if jn in self.topology.name_to_ind:
                     qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind[jn]])
                     q_work[qadr] = base_v + delta
         le_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["flex_extension"]])
-        fe_max = -0.15
+        fe_max = -0.168 if self.teacher_profile == "nursery_v2" else -0.15
         q_work[le_qadr] = fe_max * cf
         q_work = self.topology.apply_couplings(q_work, clamp_limits=True)
 
@@ -819,14 +1038,20 @@ class UnweldedSaplingPlantingController:
         hover_dz = 0.060 if self.stage2_high_clearance else 0.075
         r_hover = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + hover_dz], dtype=np.float64)
         l_hover = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + hover_dz], dtype=np.float64)
-        if self.stage2_high_clearance:
-            z_tamp_r = -0.018
-            z_tamp_l = -0.020
+        if self.teacher_profile == "nursery_v2":
+            z_tamp_r = -0.013
+            z_tamp_l = -0.021
+            r_tamp = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_r], dtype=np.float64)
+            l_tamp = np.array([px + TAMP_PAD_X_OFF_M + 0.012, tamp_y + 0.005, tamp_top_z + z_tamp_l], dtype=np.float64)
         else:
-            z_tamp_r = -0.014 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.010
-            z_tamp_l = -0.012 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.008
-        r_tamp = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_r], dtype=np.float64)
-        l_tamp = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_l], dtype=np.float64)
+            if self.stage2_high_clearance:
+                z_tamp_r = -0.018
+                z_tamp_l = -0.020
+            else:
+                z_tamp_r = -0.014 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.010
+                z_tamp_l = -0.012 if (self._use_grav_scale or self.use_initial_pose_feedback) else -0.008
+            r_tamp = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_r], dtype=np.float64)
+            l_tamp = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_l], dtype=np.float64)
 
         q_clear = self._solve_arm_pose(
             model, {"capitate_r": r_clear_up, "capitate_l": l_clear_up}, self._q_stand, posture="open", crouch_frac=0.0
@@ -1013,7 +1238,12 @@ class UnweldedSaplingPlantingController:
                 frac = float(np.clip((t_rel - t0) / max(t1 - t0, 1e-6), 0.0, 1.0))
                 break
 
-        s = frac * frac * (3.0 - 2.0 * frac)
+        eff_frac = (
+            min(1.0, frac / 0.68)
+            if (self.teacher_profile == "nursery_v2" and phase_name == "s2_gentle_soil_tamp")
+            else frac
+        )
+        s = eff_frac * eff_frac * (3.0 - 2.0 * eff_frac)
         base_drop = sbq.UnweldedStandBalanceController.COM_Z_DROP_M
         crouch_max = (
             0.0385
@@ -1036,16 +1266,41 @@ class UnweldedSaplingPlantingController:
             q_a, q_b = self._s2_q["s2_retract_clear"], self._s2_q["s2_upright_recover"]
             crouch_drop = base_drop + 0.30 * (1.0 - s) * crouch_max
 
-        com_y_tgt = (
-            -0.024
-            if self._use_grav_scale
-            else (0.018 if phase_name in ("s2_crouch_approach", "s2_gentle_soil_tamp") else 0.044)
-        )
-        self.s2_balance.COM_Y_OFFSET_M = (
-            float(com_y_tgt)
-            if self._use_grav_scale
-            else (0.94 * float(self.s2_balance.COM_Y_OFFSET_M) + 0.06 * com_y_tgt)
-        )
+        if self.teacher_profile == "nursery_v2" and not self._use_grav_scale:
+            # Keep Earth Stage-2 COM slightly forward over mid-foot during lift-clear
+            # (prevents backward +Y torso-push tip at handoff) and blend back to 0.044
+            # during retract/recover so upright end pelvis tilt stays well below 8.5 deg.
+            if phase_name == "s2_lift_clear":
+                com_y_tgt = 0.028
+                self.s2_balance.COM_Y_OFFSET_M = min(
+                    float(self.s2_balance.COM_Y_OFFSET_M), 0.028
+                )
+                com_alpha = 0.06
+            elif phase_name in ("s2_crouch_approach", "s2_gentle_soil_tamp"):
+                com_y_tgt = 0.018
+                com_alpha = 0.06
+            else:
+                com_y_tgt = 0.044
+                com_alpha = 0.10
+            self.s2_balance.COM_Y_OFFSET_M = (
+                (1.0 - com_alpha) * float(self.s2_balance.COM_Y_OFFSET_M)
+                + com_alpha * com_y_tgt
+            )
+        else:
+            com_y_tgt = (
+                -0.024
+                if self._use_grav_scale
+                else (
+                    0.018
+                    if phase_name in ("s2_crouch_approach", "s2_gentle_soil_tamp")
+                    else 0.044
+                )
+            )
+            self.s2_balance.COM_Y_OFFSET_M = (
+                float(com_y_tgt)
+                if self._use_grav_scale
+                else (0.94 * float(self.s2_balance.COM_Y_OFFSET_M) + 0.06 * com_y_tgt)
+            )
         q_target = self.topology.apply_couplings((1.0 - s) * q_a + s * q_b, clamp_limits=True)
         self._q_cmd = self.topology.apply_couplings(0.78 * self._q_cmd + 0.22 * q_target, clamp_limits=True)
         self.s2_balance.COM_Z_DROP_M = float(crouch_drop)
@@ -1111,6 +1366,7 @@ def run_sapling_planting_trial(
             covering=trial.covering,
             gravity_g=trial.gravity_g,
             stage2_high_clearance=trial.stage2_high_clearance,
+            teacher_profile=trial.teacher_profile,
         )
         ctrl_obj.reset(0.05, 0.0)
 
@@ -1321,6 +1577,7 @@ def run_sapling_planting_trial(
         "non_destructive_stewardship": NON_DESTRUCTIVE_STEWARDSHIP,
         "name": trial.name,
         "mode": trial.mode,
+        "teacher_profile": resolve_sapling_teacher_profile(trial.teacher_profile),
         "gravity_g": float(trial.gravity_g),
         "covering": str(trial.covering),
         "sapling_mass_scale": round(float(trial.sapling_mass_scale), 4),
@@ -1440,6 +1697,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=tuple(SAPLING_SCENE_LAYOUTS.keys()),
         default=DEFAULT_SAPLING_SCENE_LAYOUT,
     )
+    parser.add_argument(
+        "--teacher-profile",
+        choices=VALID_SAPLING_TEACHER_PROFILES,
+        default=DEFAULT_SAPLING_TEACHER_PROFILE,
+    )
     args = parser.parse_args(argv)
 
     if args.mode == "nominal":
@@ -1449,6 +1711,7 @@ def main(argv: list[str] | None = None) -> int:
                 gravity_g=args.gravity_g,
                 covering=args.covering,
                 scene_layout=args.scene_layout,
+                teacher_profile=args.teacher_profile,
             )
         )
     else:
