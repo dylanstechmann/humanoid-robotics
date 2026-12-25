@@ -15,6 +15,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,10 +38,26 @@ jobs:
       - name: Lint with Ruff
         run: uv run --no-project --with ruff==0.17.6 ruff check .
 
-      - name: Run standalone stdlib unit tests (22 modules)
+      - name: Run standalone stdlib unit tests (38 modules)
         run: |
           PYTHONPATH=src python3 -B -m unittest \
             tests.test_anthro_assets \
+            tests.test_anthro_m20 \
+            tests.test_anthro_m21 \
+            tests.test_anthro_m22 \
+            tests.test_anthro_m23 \
+            tests.test_anthro_m24 \
+            tests.test_anthro_m25 \
+            tests.test_anthro_m26 \
+            tests.test_anthro_m27 \
+            tests.test_anthro_m28 \
+            tests.test_anthro_m29 \
+            tests.test_anthro_m30 \
+            tests.test_anthro_m31 \
+            tests.test_anthro_m32 \
+            tests.test_anthro_m33 \
+            tests.test_anthro_m34 \
+            tests.test_anthro_m35 \
             tests.test_anthro_model \
             tests.test_anthro_rl \
             tests.test_anthro_rl_tools \
@@ -72,7 +89,7 @@ jobs:
           PYTHONPATH=src python3 -B -m humanoid_robotics audit-settlement-run experiments/settlement_runs/
           PYTHONPATH=src python3 -B -m humanoid_robotics audit-subsystem-evidence robots/anthro-01/subsystem-evidence.json robots/pocket-pal/subsystem-evidence.json
 
-      - name: Run MuJoCo 4.1.0 model, asset, benchmark, Studio, and RL tests
+      - name: Run MuJoCo 4.1.0 model, asset, benchmark, and Studio tests
         env:
           MUJOCO_GL: osmesa
           ANTHRO_REQUIRE_RENDER: "1"
@@ -82,9 +99,6 @@ jobs:
             tests.test_anthro_assets \
             tests.test_benchmarks \
             tests.test_anthro_studio_and_render -v
-          uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy python3 -B -m unittest \
-            tests.test_anthro_rl \
-            tests.test_anthro_rl_tools -v
 
       - name: Run reproducible 4-benchmark harness suite
         run: uv run --no-project --with mujoco==4.1.0 --with numpy python3 -B -m benchmarks.run_all --seed 42 --steps 100
@@ -103,8 +117,51 @@ jobs:
           python3 -B tools/export_course_fixture.py --out "$RUNNER_TEMP/course-fixture.json" --force
           cmp -s "$RUNNER_TEMP/course-fixture.json" examples/course-scheduling-fixture.json
 
+  mujoco-rl-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: shard-1-rl-m20-m29-m35
+            modules: tests.test_anthro_rl tests.test_anthro_rl_tools tests.test_anthro_m20 tests.test_anthro_m29 tests.test_anthro_m35
+          - name: shard-2-m21-m22-m23-m30
+            modules: tests.test_anthro_m21 tests.test_anthro_m22 tests.test_anthro_m23 tests.test_anthro_m30
+          - name: shard-3-m24-m25-m26-m32
+            modules: tests.test_anthro_m24 tests.test_anthro_m25 tests.test_anthro_m26 tests.test_anthro_m32
+          - name: shard-4-m27-m28-m31-m33-m34
+            modules: tests.test_anthro_m27 tests.test_anthro_m28 tests.test_anthro_m31 tests.test_anthro_m33 tests.test_anthro_m34
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install OSMesa for headless MuJoCo rendering
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libosmesa6
+
+      - name: Run MuJoCo 4.1.0 RL & milestone tests (${{ matrix.name }})
+        env:
+          MUJOCO_GL: osmesa
+          ANTHRO_REQUIRE_RENDER: "1"
+        run: |
+          uv run --no-project --with mujoco==4.1.0 --with gymnasium --with numpy \
+            python3 -B -m unittest ${{ matrix.modules }} -v
+
   mjwarp-parity:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

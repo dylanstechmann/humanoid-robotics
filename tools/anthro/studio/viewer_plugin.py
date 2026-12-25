@@ -59,6 +59,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
     _trace_r_force: list[float] | None = None
     _trace_l_force: list[float] | None = None
     _trace_swing_clr: list[float] | None = None
+    _trace_yaw_deg: list[float] | None = None
+    _trace_stance_w: list[float] | None = None
+    _trace_tether_n: list[float] | None = None
+    _trace_court_shear_n: list[float] | None = None
+    _trace_domestic_primary: list[float] | None = None
     _trace_mode: str = ""
     _trace_sample_idx: int = 0
 
@@ -79,6 +84,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             or self._trace_r_force is None
             or self._trace_l_force is None
             or self._trace_swing_clr is None
+            or self._trace_yaw_deg is None
+            or self._trace_stance_w is None
+            or self._trace_tether_n is None
+            or self._trace_court_shear_n is None
+            or self._trace_domestic_primary is None
         ):
             self._trace_x = []
             self._trace_com_z = []
@@ -86,6 +96,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             self._trace_r_force = []
             self._trace_l_force = []
             self._trace_swing_clr = []
+            self._trace_yaw_deg = []
+            self._trace_stance_w = []
+            self._trace_tether_n = []
+            self._trace_court_shear_n = []
+            self._trace_domestic_primary = []
         return (
             self._trace_x,
             self._trace_com_z,
@@ -103,27 +118,30 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         rfs.clear()
         lfs.clear()
         sws.clear()
+        if self._trace_yaw_deg is not None:
+            self._trace_yaw_deg.clear()
+        if self._trace_stance_w is not None:
+            self._trace_stance_w.clear()
+        if self._trace_tether_n is not None:
+            self._trace_tether_n.clear()
+        if self._trace_court_shear_n is not None:
+            self._trace_court_shear_n.clear()
+        if self._trace_domestic_primary is not None:
+            self._trace_domestic_primary.clear()
         self._trace_sample_idx = 0
 
     def _append_trace_sample(self, snapshot: user_messages.PlaybackStateSnapshot) -> None:
         xs, coms, tilts, rfs, lfs, sws = self._ensure_trace_buffers()
+        assert self._trace_yaw_deg is not None and self._trace_stance_w is not None
+        assert self._trace_tether_n is not None and self._trace_court_shear_n is not None
+        assert self._trace_domestic_primary is not None
+        yaws = self._trace_yaw_deg
+        widths = self._trace_stance_w
+        tethers = self._trace_tether_n
+        shears = self._trace_court_shear_n
+        dom_prim = self._trace_domestic_primary
         mode = snapshot.play_mode
-        is_physics = mode in (
-            "physics_tonic",
-            "physics_smoke_untrained",
-            "physics_policy",
-            "physics_workbench_qp",
-            "physics_pick_place_qp",
-            "physics_vial_to_tote_qp",
-            "physics_bimanual_tote_qp",
-            "physics_stand_balance_qp",
-            "physics_tactile_bimanual_tote_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-            "physics_unwelded_chained_workflow_qp",
-            "physics_unwelded_bipedal_step_qp",
-        )
+        is_physics = user_messages.is_physics_mode(mode)
         if mode != self._trace_mode:
             self._clear_traces()
             self._trace_mode = mode
@@ -131,6 +149,26 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         tilt_val = float(getattr(snapshot, "pelvis_tilt_deg", 0.0))
         sw_raw = getattr(snapshot, "step_swing_foot_clearance_mm", None)
         sw_val = 0.0 if sw_raw is None else float(sw_raw)
+        yaw_val = float(getattr(snapshot, "pelvis_yaw_deg", 0.0))
+        w_raw = getattr(snapshot, "stance_width_mm", None)
+        w_val = 0.0 if w_raw is None else float(w_raw)
+        is_dom_mode = user_messages.is_domestic_mode(mode)
+        is_asm_mode = user_messages.is_assembly_mode(mode)
+        tet_val = float(
+            getattr(snapshot, "assembly_tether_tension_n", 0.0)
+            if is_asm_mode
+            else (
+                getattr(snapshot, "domestic_tether_tension_n", 0.0)
+                if is_dom_mode
+                else getattr(snapshot, "sports_tether_tension_n", 0.0)
+            )
+        )
+        shr_val = float(getattr(snapshot, "sports_court_shear_n", 0.0))
+        dom_p_val = float(
+            getattr(snapshot, "assembly_primary_metric", 0.0)
+            if is_asm_mode
+            else getattr(snapshot, "domestic_primary_metric", 0.0)
+        )
         if is_physics:
             x_val = float(snapshot.sim_time)
             if xs and x_val < xs[-1]:
@@ -141,6 +179,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 rfs[-1] = float(snapshot.r_foot_force_n)
                 lfs[-1] = float(snapshot.l_foot_force_n)
                 sws[-1] = sw_val
+                yaws[-1] = yaw_val
+                widths[-1] = w_val
+                tethers[-1] = tet_val
+                shears[-1] = shr_val
+                dom_prim[-1] = dom_p_val
                 return
         else:
             x_val = float(self._trace_sample_idx)
@@ -152,6 +195,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         rfs.append(float(snapshot.r_foot_force_n))
         lfs.append(float(snapshot.l_foot_force_n))
         sws.append(sw_val)
+        yaws.append(yaw_val)
+        widths.append(w_val)
+        tethers.append(tet_val)
+        shears.append(shr_val)
+        dom_prim.append(dom_p_val)
 
         limit = max(16, int(self.max_trace_samples))
         if len(xs) > limit:
@@ -162,6 +210,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             del rfs[:overflow]
             del lfs[:overflow]
             del sws[:overflow]
+            del yaws[:overflow]
+            del widths[:overflow]
+            del tethers[:overflow]
+            del shears[:overflow]
+            del dom_prim[:overflow]
 
     @messages.handler
     def on_state_snapshot(
@@ -232,15 +285,32 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
 
     def build_header_gui(self) -> None:
         quality = str(getattr(self.state, "policy_quality", "smoke_untrained"))
-        if quality == "smoke_untrained":
+        ctrl_kind = str(getattr(self.state, "controller_kind", "qp"))
+        if ctrl_kind == "neural_hierarchical_gru":
+            imgui.TextUnformatted(
+                "Status: SIMULATION ONLY / NEURAL HIER GRU (zero-QP)"
+            )
+        elif ctrl_kind == "neural_gru":
+            imgui.TextUnformatted("Status: SIMULATION ONLY / NEURAL GRU (zero-QP)")
+        elif quality == "smoke_untrained":
             imgui.TextUnformatted("Status: SIMULATION ONLY / smoke_untrained")
         else:
             imgui.TextUnformatted(f"Status: SIMULATION ONLY / {quality}")
-        imgui.SetItemTooltip(
-            "Digital concept verification only.\n"
-            "smoke_untrained policy is untrained\n"
-            "and not for physical operation."
-        )
+        if (
+            ctrl_kind in ("neural_gru", "neural_hierarchical_gru")
+            or quality != "smoke_untrained"
+        ):
+            imgui.SetItemTooltip(
+                "Digital concept verification only.\n"
+                f"Active simulation-only policy: {quality}.\n"
+                "Not qualified for physical operation."
+            )
+        else:
+            imgui.SetItemTooltip(
+                "Digital concept verification only.\n"
+                "smoke_untrained policy is untrained\n"
+                "and not for physical operation."
+            )
         imgui.TextUnformatted(f"Workspace: {_short_path(_STUDIO_DIR)}")
         imgui.SetItemTooltip(
             "Hot-reloaded files (workspace)\n"
@@ -313,6 +383,101 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_bipedal_step",
                 "Unwelded Bipedal Stepping###PresetUnweldedBipedalStepBtn",
                 "One-click unwelded 416-muscle dynamic\nalternating 4-step forward walk & recovery.",
+            ),
+            (
+                "unwelded_bipedal_step_neural",
+                "Bipedal Step 7.2s (Neural GRU)###PresetUnweldedBipedalNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU 7.2s bipedal walk (12/12 held-out).",
+            ),
+            (
+                "unwelded_yaw_turn",
+                "Unwelded Yaw Turn (-25 deg)###PresetUnweldedYawTurnBtn",
+                "One-click unwelded 6-step progressive\n-25 deg yaw turn with stance-width preservation.",
+            ),
+            (
+                "unwelded_walk_and_pick",
+                "Unwelded Walk & Pick###PresetUnweldedWalkPickBtn",
+                "One-click zero-reset walk-to-workbench\nfollowed by tabletop vial pick-and-place.",
+            ),
+            (
+                "unwelded_lunar_step",
+                "Unwelded Lunar Step (0.165 g)###PresetUnweldedLunarStepBtn",
+                "One-click Moon gravity (0.165 g)\nelastomer-rubber 4-step bipedal walk.",
+            ),
+            (
+                "unwelded_lunar_step_neural",
+                "Lunar Step 7.2s (0.165 g Neural GRU)###PresetUnweldedLunarNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU 7.2s Moon (0.165 g) walk (10/12 held-out).",
+            ),
+            (
+                "unwelded_martian_step_neural",
+                "Martian Step 7.2s (0.378 g Neural GRU)###PresetUnweldedMartianNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU 7.2s Mars (0.378 g) walk (9/12 held-out).",
+            ),
+            (
+                "unwelded_soccer_goalie",
+                "Unwelded Soccer Goalie###PresetUnweldedSoccerGoalieBtn",
+                "One-click floating-base soccer goalie\nwith SafetyHarnessRig & elastomer soles.",
+            ),
+            (
+                "unwelded_tennis_rally",
+                "Unwelded Tennis Rally###PresetUnweldedTennisRallyBtn",
+                "One-click floating-base tennis rally\nwith anchored racket & court protection.",
+            ),
+            (
+                "unwelded_tennis_rally_neural",
+                "Tennis Rally (Neural GRU)###PresetUnweldedTennisNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU tennis rally (9/12 held-out, 0 scrapes).",
+            ),
+            (
+                "unwelded_fruit_juicing",
+                "Unwelded Fruit Juicing###PresetUnweldedFruitJuicingBtn",
+                "One-click floating-base whole-citrus\npick-to-press & bimanual juicing QP.",
+            ),
+            (
+                "unwelded_fruit_juicing_neural",
+                "Fruit Juicing (Neural Hier GRU)###PresetUnweldedFruitJuicingNeuralBtn",
+                "One-click zero-QP promoted hierarchical 2-skill\nrecurrent GRU whole-citrus juicing (9/12 held-out, 0 pinches).",
+            ),
+            (
+                "unwelded_pancake_cooking",
+                "Unwelded Pancake Cooking###PresetUnweldedPancakeCookingBtn",
+                "One-click floating-base ladle pour &\nbeveled-spatula pancake flip QP.",
+            ),
+            (
+                "unwelded_pancake_cooking_neural",
+                "Pancake Cooking (Neural GRU)###PresetUnweldedPancakeNeuralBtn",
+                "One-click zero-QP promoted recurrent\nneural GRU pancake scoop & 180-deg flip\n(9/12 held-out).",
+            ),
+            (
+                "unwelded_laundry_handling",
+                "Unwelded Laundry Handling###PresetUnweldedLaundryHandlingBtn",
+                "One-click floating-base bare-hand 3-wing\nlaundry folding & basket transfer QP.",
+            ),
+            (
+                "unwelded_laundry_handling_neural",
+                "Laundry Handling (Neural GRU)###PresetUnweldedLaundryNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU laundry folding & deposit.",
+            ),
+            (
+                "unwelded_modular_assembly",
+                "Unwelded Modular Assembly###PresetUnweldedModularAssemblyBtn",
+                "One-click floating-base printable polymer\nwall panel + elastomer dock + metal pin QP (zero wood).",
+            ),
+            (
+                "unwelded_modular_assembly_neural",
+                "Modular Assembly (Neural GRU)###PresetUnweldedAssemblyNeuralBtn",
+                "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU polymer panel dock (Stage 1, zero wood).",
+            ),
+            (
+                "unwelded_sapling_planting",
+                "Unwelded Sapling Planting###PresetUnweldedSaplingPlantingBtn",
+                "One-click floating-base non-destructive\nsapling pickup, seating, crouch tamp & recovery QP.",
+            ),
+            (
+                "unwelded_sapling_planting_neural",
+                "Sapling Planting (Neural GRU)###PresetUnweldedSaplingNeuralBtn",
+                "One-click zero-QP promoted 2-skill hierarchical\nDecoupledAnthroGRU sapling planting (ergo_t0_pinch24_well,\n10/12 seed=9001 + 9/12 seed=7777).",
             ),
         )
         if imgui.BeginTable("##anthro_presets_table", 2, preset_flags):
@@ -632,23 +797,31 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 imgui.TableSetupColumn(
                     "Value", int(imgui.TableColumnFlags.WidthStretch), 1.0
                 )
+                ctrl_kind = str(getattr(s, "controller_kind", "qp"))
                 telemetry_rows = [
                     ("COM Height (z)", f"{s.com_z:.4f} m"),
                     ("Right Foot Force", f"{s.r_foot_force_n:.2f} N"),
                     ("Left Foot Force", f"{s.l_foot_force_n:.2f} N"),
                     ("Peak Muscle Act", f"{s.peak_act:.4f}"),
                     ("Sim Time", f"{s.sim_time:.4f} s"),
+                    (
+                        "Controller",
+                        (
+                            "NEURAL HIER GRU (zero-QP)"
+                            if ctrl_kind == "neural_hierarchical_gru"
+                            else (
+                                "NEURAL GRU (zero-QP)"
+                                if ctrl_kind == "neural_gru"
+                                else ctrl_kind
+                            )
+                        ),
+                    ),
                     ("Policy Quality", policy_quality),
                 ]
-                if s.play_mode in (
-                    "physics_workbench_qp",
-                    "physics_pick_place_qp",
-                    "physics_vial_to_tote_qp",
-                    "physics_bimanual_tote_qp",
-                    "physics_tactile_bimanual_tote_qp",
-                    "physics_unwelded_pick_place_qp",
-                    "physics_unwelded_vial_to_tote_qp",
-                    "physics_unwelded_bimanual_tote_qp",
+                if (
+                    user_messages.is_workbench_qp_mode(s.play_mode)
+                    or user_messages.is_pick_place_mode(s.play_mode)
+                    or user_messages.is_bimanual_mode(s.play_mode)
                 ):
                     telemetry_rows.append(
                         (
@@ -656,12 +829,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(getattr(s, 'qp_wrist_error_mm', 0.0)):.2f} mm",
                         )
                     )
-                if s.play_mode in (
-                    "physics_pick_place_qp",
-                    "physics_vial_to_tote_qp",
-                    "physics_unwelded_pick_place_qp",
-                    "physics_unwelded_vial_to_tote_qp",
-                ):
+                if user_messages.is_pick_place_mode(s.play_mode):
                     telemetry_rows.append(
                         (
                             "Pick/Place Phase",
@@ -733,11 +901,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     else:
                         reactive_label = "-"
                     telemetry_rows.append(("Reactive Grasp", reactive_label))
-                if s.play_mode in (
-                    "physics_bimanual_tote_qp",
-                    "physics_tactile_bimanual_tote_qp",
-                    "physics_unwelded_bimanual_tote_qp",
-                ):
+                if user_messages.is_bimanual_mode(s.play_mode):
                     bm_r = getattr(s, "bimanual_right_force_n", None)
                     bm_l = getattr(s, "bimanual_left_force_n", None)
                     bm_lift = getattr(s, "bimanual_tote_lift_mm", None)
@@ -829,7 +993,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             else "-",
                         )
                     )
-                if s.play_mode == "physics_unwelded_chained_workflow_qp":
+                if user_messages.is_chained_mode(s.play_mode):
                     ch_stage = int(getattr(s, "chained_stage", 0))
                     stage_lbl = (
                         "1: Vial -> Tote"
@@ -927,12 +1091,14 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(ch_shift):.2f} mm" if ch_shift is not None else "-",
                         )
                     )
-                if s.play_mode == "physics_unwelded_bipedal_step_qp":
+                if user_messages.is_bipedal_step_mode(s.play_mode):
                     st_r_clr = getattr(s, "step_r_foot_clearance_mm", None)
                     st_l_clr = getattr(s, "step_l_foot_clearance_mm", None)
                     st_sw_clr = getattr(s, "step_swing_foot_clearance_mm", None)
                     st_fwd = getattr(s, "step_forward_progress_m", None)
                     st_cfwd = getattr(s, "step_com_forward_progress_m", None)
+                    st_yaw = float(getattr(s, "pelvis_yaw_deg", 0.0))
+                    st_width = getattr(s, "stance_width_mm", None)
                     telemetry_rows.append(
                         (
                             "Step Phase",
@@ -979,14 +1145,155 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                             f"{float(st_cfwd):+.4f} m" if st_cfwd is not None else "-",
                         )
                     )
-                if s.play_mode in (
-                    "physics_stand_balance_qp",
-                    "physics_unwelded_pick_place_qp",
-                    "physics_unwelded_vial_to_tote_qp",
-                    "physics_unwelded_bimanual_tote_qp",
-                    "physics_unwelded_chained_workflow_qp",
-                    "physics_unwelded_bipedal_step_qp",
-                ):
+                    telemetry_rows.append(("Pelvis Yaw", f"{st_yaw:+.2f} deg"))
+                    telemetry_rows.append(
+                        (
+                            "Stance Width",
+                            f"{float(st_width):.1f} mm" if st_width is not None else "-",
+                        )
+                    )
+                if user_messages.is_loco_manip_mode(s.play_mode):
+                    lm_stage = int(getattr(s, "loco_manip_stage", 0))
+                    lm_lbl = (
+                        "1: Approach Walk"
+                        if lm_stage == 1
+                        else ("2: Workbench Pick & Place" if lm_stage == 2 else "-")
+                    )
+                    lm_gerr = getattr(s, "loco_manip_goal_xy_err_mm", None)
+                    lm_w = getattr(s, "stance_width_mm", None)
+                    telemetry_rows.append(("Loco-Manip Stage", lm_lbl))
+                    telemetry_rows.append(
+                        ("Loco-Manip Phase", str(getattr(s, "loco_manip_phase", "") or "-"))
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Grasp Retained",
+                            "yes"
+                            if bool(getattr(s, "loco_manip_grasp_retained", False))
+                            else "no",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Goal XY Error",
+                            f"{float(lm_gerr):.1f} mm" if lm_gerr is not None else "-",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Stance Width",
+                            f"{float(lm_w):.1f} mm" if lm_w is not None else "-",
+                        )
+                    )
+                if user_messages.is_sports_mode(s.play_mode):
+                    telemetry_rows.append(
+                        ("Sports Phase", str(getattr(s, "sports_phase", "") or "-"))
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tether Tension",
+                            f"{float(getattr(s, 'sports_tether_tension_n', 0.0)):.2f} N",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Court Shear",
+                            f"{float(getattr(s, 'sports_court_shear_n', 0.0)):.2f} N",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Non-Rubber Contacts",
+                            f"{int(getattr(s, 'sports_non_rubber_contacts', 0))}",
+                        )
+                    )
+                    r_clr = getattr(s, "sports_racket_clearance_mm", None)
+                    if r_clr is not None:
+                        telemetry_rows.append(
+                            ("Racket Clearance", f"{float(r_clr):.1f} mm")
+                        )
+                        telemetry_rows.append(
+                            (
+                                "Racket Released",
+                                "YES"
+                                if bool(getattr(s, "sports_racket_released", False))
+                                else "no",
+                            )
+                        )
+                    telemetry_rows.append(
+                        (
+                            "Ball Contact / Outcome",
+                            f"{'yes' if bool(getattr(s, 'sports_ball_contacted', False)) else 'no'} / "
+                            f"{str(getattr(s, 'sports_shot_outcome', '') or '-')}",
+                        )
+                    )
+                if user_messages.is_domestic_mode(s.play_mode):
+                    telemetry_rows.append(
+                        ("Domestic Phase", str(getattr(s, "domestic_phase", "") or "-"))
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Primary / Secondary",
+                            f"{float(getattr(s, 'domestic_primary_metric', 0.0)):.3f} / "
+                            f"{float(getattr(s, 'domestic_secondary_metric', 0.0)):.3f}",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Domestic Status",
+                            str(getattr(s, "domestic_status", "") or "-"),
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Tether Tension",
+                            f"{float(getattr(s, 'domestic_tether_tension_n', 0.0)):.2f} N",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Hazards / Non-Rubber",
+                            f"{int(getattr(s, 'domestic_hazard_count', 0))} / "
+                            f"{int(getattr(s, 'domestic_non_rubber_contacts', 0))}",
+                        )
+                    )
+                if user_messages.is_assembly_mode(s.play_mode):
+                    telemetry_rows.append(
+                        ("Assembly Phase", str(getattr(s, "assembly_phase", "") or "-"))
+                    )
+                    telemetry_rows.append(
+                        (
+                            "XY Error / Upright",
+                            f"{float(getattr(s, 'assembly_primary_metric', 0.0)):.2f} mm / "
+                            f"{float(getattr(s, 'assembly_secondary_metric', 0.0)):.4f}",
+                        )
+                    )
+                    telemetry_rows.append(
+                        (
+                            "Assembly Status",
+                            str(getattr(s, "assembly_status", "") or "-"),
+                        )
+                    )
+                    if str(getattr(s, "assembly_scene", "")) == "sapling_planting":
+                        telemetry_rows.append(
+                            (
+                                "Sapling Layout",
+                                str(getattr(s, "sapling_scene_layout", "v1") or "v1"),
+                            )
+                        )
+                    telemetry_rows.append(
+                        (
+                            "Tether / Non-Rubber",
+                            f"{float(getattr(s, 'assembly_tether_tension_n', 0.0)):.2f} N / "
+                            f"{int(getattr(s, 'assembly_non_rubber_contacts', 0))}",
+                        )
+                    )
+                grav_g = float(getattr(s, "gravity_g", 1.0))
+                phys_cov = str(getattr(s, "physical_covering", "none"))
+                if abs(grav_g - 1.0) > 1e-4 or phys_cov != "none":
+                    telemetry_rows.append(("Gravity", f"{grav_g:.3f} g"))
+                    telemetry_rows.append(("Physical Covering", phys_cov))
+                if user_messages.is_balance_mode(s.play_mode):
                     telemetry_rows.append(
                         (
                             "Pelvis Tilt",
@@ -1025,22 +1332,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
         ):
             return
         xs, coms, tilts, rfs, lfs, sws = self._ensure_trace_buffers()
-        is_physics = self.state.play_mode in (
-            "physics_tonic",
-            "physics_smoke_untrained",
-            "physics_policy",
-            "physics_workbench_qp",
-            "physics_pick_place_qp",
-            "physics_vial_to_tote_qp",
-            "physics_bimanual_tote_qp",
-            "physics_stand_balance_qp",
-            "physics_tactile_bimanual_tote_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-            "physics_unwelded_chained_workflow_qp",
-            "physics_unwelded_bipedal_step_qp",
-        )
+        is_physics = user_messages.is_physics_mode(self.state.play_mode)
         x_label = "Sim Time (s)" if is_physics else "Sample"
         axis_flags = int(implot.AxisFlags.AutoFit)
 
@@ -1054,14 +1346,7 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             finally:
                 implot.EndPlot()
 
-        if self.state.play_mode in (
-            "physics_stand_balance_qp",
-            "physics_unwelded_pick_place_qp",
-            "physics_unwelded_vial_to_tote_qp",
-            "physics_unwelded_bimanual_tote_qp",
-            "physics_unwelded_chained_workflow_qp",
-            "physics_unwelded_bipedal_step_qp",
-        ):
+        if user_messages.is_balance_mode(self.state.play_mode):
             if implot.BeginPlot(
                 "Pelvis Tilt##AnthroPelvisTiltPlot", imgui.Vec2(-1.0, 110.0)
             ):
@@ -1072,7 +1357,42 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 finally:
                     implot.EndPlot()
 
-        if self.state.play_mode == "physics_unwelded_bipedal_step_qp":
+        is_dom_trace = user_messages.is_domestic_mode(self.state.play_mode)
+        is_asm_trace = user_messages.is_assembly_mode(self.state.play_mode)
+        if is_dom_trace or is_asm_trace:
+            assert self._trace_domestic_primary is not None and self._trace_tether_n is not None
+            plot_title = (
+                "Assembly XY Error & Tether##AnthroAssemblyPlot"
+                if is_asm_trace
+                else "Domestic Metric & Tether##AnthroDomesticPlot"
+            )
+            if implot.BeginPlot(
+                plot_title,
+                imgui.Vec2(-1.0, 110.0),
+            ):
+                try:
+                    implot.SetupAxes(x_label, "metric / N", axis_flags, axis_flags)
+                    if xs:
+                        implot.PlotLine("Primary metric", xs, self._trace_domestic_primary)
+                        implot.PlotLine("Tether (N)", xs, self._trace_tether_n)
+                finally:
+                    implot.EndPlot()
+
+        if user_messages.is_sports_mode(self.state.play_mode):
+            assert self._trace_tether_n is not None and self._trace_court_shear_n is not None
+            if implot.BeginPlot(
+                "Safety Harness & Court Shear##AnthroSportsSafetyPlot",
+                imgui.Vec2(-1.0, 110.0),
+            ):
+                try:
+                    implot.SetupAxes(x_label, "N", axis_flags, axis_flags)
+                    if xs:
+                        implot.PlotLine("Tether (N)", xs, self._trace_tether_n)
+                        implot.PlotLine("Court shear (N)", xs, self._trace_court_shear_n)
+                finally:
+                    implot.EndPlot()
+
+        if user_messages.is_bipedal_step_mode(self.state.play_mode):
             if implot.BeginPlot(
                 "Swing Foot Clearance##AnthroSwingClearancePlot",
                 imgui.Vec2(-1.0, 110.0),
@@ -1081,6 +1401,20 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                     implot.SetupAxes(x_label, "mm", axis_flags, axis_flags)
                     if xs:
                         implot.PlotLine("Swing clr (mm)", xs, sws)
+                finally:
+                    implot.EndPlot()
+
+        if user_messages.is_yaw_width_trace_mode(self.state.play_mode):
+            assert self._trace_yaw_deg is not None and self._trace_stance_w is not None
+            if implot.BeginPlot(
+                "Pelvis Yaw & Stance Width##AnthroYawWidthPlot",
+                imgui.Vec2(-1.0, 110.0),
+            ):
+                try:
+                    implot.SetupAxes(x_label, "deg / mm", axis_flags, axis_flags)
+                    if xs:
+                        implot.PlotLine("Yaw (deg)", xs, self._trace_yaw_deg)
+                        implot.PlotLine("Width (mm)", xs, self._trace_stance_w)
                 finally:
                     implot.EndPlot()
 

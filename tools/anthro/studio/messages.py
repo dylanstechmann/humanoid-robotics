@@ -63,7 +63,237 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_bimanual_tote_qp",
     "physics_unwelded_chained_workflow_qp",
     "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_loco_manip_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+    "physics_unwelded_soccer_goalie_qp",
+    "physics_unwelded_tennis_rally_qp",
+    "physics_unwelded_tennis_rally_neural",
+    "physics_unwelded_fruit_juicing_qp",
+    "physics_unwelded_fruit_juicing_neural",
+    "physics_unwelded_pancake_cooking_qp",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_laundry_handling_neural",
+    "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_qp",
+    "physics_unwelded_sapling_planting_neural",
 )
+
+KINEMATIC_MODES: tuple[str, ...] = (
+    "kinematic_play",
+    "kinematic_scrub",
+)
+
+POLICY_MODES: tuple[str, ...] = (
+    "physics_smoke_untrained",
+    "physics_policy",
+)
+
+UNWELDED_PICK_PLACE_MODES: tuple[str, ...] = (
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+)
+
+PICK_PLACE_MODES: tuple[str, ...] = (
+    "physics_pick_place_qp",
+    "physics_vial_to_tote_qp",
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+)
+
+BIMANUAL_MODES: tuple[str, ...] = (
+    "physics_bimanual_tote_qp",
+    "physics_tactile_bimanual_tote_qp",
+    "physics_unwelded_bimanual_tote_qp",
+)
+
+BIPEDAL_STEP_MODES: tuple[str, ...] = (
+    "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+)
+
+YAW_WIDTH_TRACE_MODES: tuple[str, ...] = (
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_loco_manip_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+)
+
+SPORTS_MODES: tuple[str, ...] = (
+    "physics_unwelded_soccer_goalie_qp",
+    "physics_unwelded_tennis_rally_qp",
+    "physics_unwelded_tennis_rally_neural",
+)
+
+NEURAL_TASK_MODES: tuple[str, ...] = (
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+    "physics_unwelded_tennis_rally_neural",
+    "physics_unwelded_fruit_juicing_neural",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_neural",
+    "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_neural",
+)
+
+DOMESTIC_MODES: tuple[str, ...] = (
+    "physics_unwelded_fruit_juicing_qp",
+    "physics_unwelded_fruit_juicing_neural",
+    "physics_unwelded_pancake_cooking_qp",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_laundry_handling_neural",
+)
+
+ASSEMBLY_MODES: tuple[str, ...] = (
+    "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_qp",
+    "physics_unwelded_sapling_planting_neural",
+)
+
+BALANCE_MODES: tuple[str, ...] = (
+    "physics_stand_balance_qp",
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+    "physics_unwelded_bimanual_tote_qp",
+    "physics_unwelded_chained_workflow_qp",
+    "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_loco_manip_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+    "physics_unwelded_soccer_goalie_qp",
+    "physics_unwelded_tennis_rally_qp",
+    "physics_unwelded_tennis_rally_neural",
+    "physics_unwelded_fruit_juicing_qp",
+    "physics_unwelded_fruit_juicing_neural",
+    "physics_unwelded_pancake_cooking_qp",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_laundry_handling_neural",
+    "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_qp",
+    "physics_unwelded_sapling_planting_neural",
+)
+
+PHYSICS_MODES: tuple[str, ...] = (
+    "physics_tonic",
+    "physics_smoke_untrained",
+    "physics_policy",
+    "physics_workbench_qp",
+    "physics_pick_place_qp",
+    "physics_vial_to_tote_qp",
+    "physics_bimanual_tote_qp",
+    "physics_stand_balance_qp",
+    "physics_tactile_bimanual_tote_qp",
+    "physics_unwelded_pick_place_qp",
+    "physics_unwelded_vial_to_tote_qp",
+    "physics_unwelded_bimanual_tote_qp",
+    "physics_unwelded_chained_workflow_qp",
+    "physics_unwelded_bipedal_step_qp",
+    "physics_unwelded_bipedal_step_neural",
+    "physics_unwelded_yaw_turn_qp",
+    "physics_unwelded_loco_manip_qp",
+    "physics_unwelded_lunar_step_qp",
+    "physics_unwelded_lunar_step_neural",
+    "physics_unwelded_martian_step_neural",
+    "physics_unwelded_soccer_goalie_qp",
+    "physics_unwelded_tennis_rally_qp",
+    "physics_unwelded_tennis_rally_neural",
+    "physics_unwelded_fruit_juicing_qp",
+    "physics_unwelded_fruit_juicing_neural",
+    "physics_unwelded_pancake_cooking_qp",
+    "physics_unwelded_pancake_cooking_neural",
+    "physics_unwelded_laundry_handling_qp",
+    "physics_unwelded_laundry_handling_neural",
+    "physics_unwelded_modular_assembly_qp",
+    "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_sapling_planting_qp",
+    "physics_unwelded_sapling_planting_neural",
+)
+
+
+def is_kinematic_mode(mode: str) -> bool:
+    return mode in KINEMATIC_MODES
+
+
+def is_policy_mode(mode: str) -> bool:
+    return mode in POLICY_MODES
+
+
+def is_workbench_qp_mode(mode: str) -> bool:
+    return mode == "physics_workbench_qp"
+
+
+def is_unwelded_pick_place_mode(mode: str) -> bool:
+    return mode in UNWELDED_PICK_PLACE_MODES
+
+
+def is_pick_place_mode(mode: str) -> bool:
+    return mode in PICK_PLACE_MODES
+
+
+def is_unwelded_bimanual_mode(mode: str) -> bool:
+    return mode == "physics_unwelded_bimanual_tote_qp"
+
+
+def is_bimanual_mode(mode: str) -> bool:
+    return mode in BIMANUAL_MODES
+
+
+def is_chained_mode(mode: str) -> bool:
+    return mode == "physics_unwelded_chained_workflow_qp"
+
+
+def is_bipedal_step_mode(mode: str) -> bool:
+    return mode in BIPEDAL_STEP_MODES
+
+
+def is_loco_manip_mode(mode: str) -> bool:
+    return mode == "physics_unwelded_loco_manip_qp"
+
+
+def is_yaw_width_trace_mode(mode: str) -> bool:
+    return mode in YAW_WIDTH_TRACE_MODES
+
+
+def is_sports_mode(mode: str) -> bool:
+    return mode in SPORTS_MODES
+
+
+def is_neural_task_mode(mode: str) -> bool:
+    return mode in NEURAL_TASK_MODES
+
+
+def is_domestic_mode(mode: str) -> bool:
+    return mode in DOMESTIC_MODES
+
+
+def is_assembly_mode(mode: str) -> bool:
+    return mode in ASSEMBLY_MODES
+
+
+def is_balance_mode(mode: str) -> bool:
+    return mode in BALANCE_MODES
+
+
+def is_physics_mode(mode: str) -> bool:
+    return mode in PHYSICS_MODES
 
 WORKBENCH_PRESETS: tuple[str, ...] = (
     "kinematic_stand",
@@ -78,6 +308,25 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_bimanual_tote",
     "unwelded_chained_workflow",
     "unwelded_bipedal_step",
+    "unwelded_bipedal_step_neural",
+    "unwelded_yaw_turn",
+    "unwelded_walk_and_pick",
+    "unwelded_lunar_step",
+    "unwelded_lunar_step_neural",
+    "unwelded_martian_step_neural",
+    "unwelded_soccer_goalie",
+    "unwelded_tennis_rally",
+    "unwelded_tennis_rally_neural",
+    "unwelded_fruit_juicing",
+    "unwelded_fruit_juicing_neural",
+    "unwelded_pancake_cooking",
+    "unwelded_pancake_cooking_neural",
+    "unwelded_laundry_handling",
+    "unwelded_laundry_handling_neural",
+    "unwelded_modular_assembly",
+    "unwelded_modular_assembly_neural",
+    "unwelded_sapling_planting",
+    "unwelded_sapling_planting_neural",
 )
 
 WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
@@ -213,6 +462,295 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "play_mode": "physics_unwelded_bipedal_step_qp",
         "clip": "stand_neutral",
         "hand_posture": "open",
+    },
+    "unwelded_bipedal_step_neural": {
+        "label": "Unwelded Bipedal Step 7.2s (Neural GRU)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "gravity_g": 1.0,
+        "physical_covering": "none",
+        "play_mode": "physics_unwelded_bipedal_step_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/trained_bipedal_step_gru_colab.json"
+        ),
+    },
+    "unwelded_yaw_turn": {
+        "label": "Unwelded Yaw Turn (-25 deg)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "gravity_g": 1.0,
+        "play_mode": "physics_unwelded_yaw_turn_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_walk_and_pick": {
+        "label": "Unwelded Walk & Pick",
+        "include_workbench": True,
+        "include_tote": True,
+        "include_prop": True,
+        "workbench_pos": (-0.025, -0.925, 0.0),
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "gravity_g": 1.0,
+        "play_mode": "physics_unwelded_loco_manip_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_lunar_step": {
+        "label": "Unwelded Lunar Step (0.165 g)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "covering": "printed_polymer",
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 0.165,
+        "play_mode": "physics_unwelded_lunar_step_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_lunar_step_neural": {
+        "label": "Lunar Step 7.2s (0.165 g Neural GRU)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "gravity_g": 0.165,
+        "physical_covering": "none",
+        "play_mode": "physics_unwelded_lunar_step_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/trained_bipedal_step_moon_gru_colab.json"
+        ),
+    },
+    "unwelded_martian_step_neural": {
+        "label": "Martian Step 7.2s (0.378 g Neural GRU)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "gravity_g": 0.378,
+        "physical_covering": "none",
+        "play_mode": "physics_unwelded_martian_step_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/trained_bipedal_step_mars_gru_colab.json"
+        ),
+    },
+    "unwelded_soccer_goalie": {
+        "label": "Unwelded Soccer Goalie",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "sports_scene": "soccer_goalie",
+        "play_mode": "physics_unwelded_soccer_goalie_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_tennis_rally": {
+        "label": "Unwelded Tennis Rally",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "sports_scene": "tennis_rally",
+        "play_mode": "physics_unwelded_tennis_rally_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_tennis_rally_neural": {
+        "label": "Unwelded Tennis Rally (Neural GRU)",
+        "include_workbench": False,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": False,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "sports_scene": "tennis_rally",
+        "play_mode": "physics_unwelded_tennis_rally_neural",
+        "policy_relpath": "robots/anthro-01/policies/sports/trained_tennis_rally_gru_colab.json",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_fruit_juicing": {
+        "label": "Unwelded Fruit Juicing",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "fruit_juicing",
+        "play_mode": "physics_unwelded_fruit_juicing_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_fruit_juicing_neural": {
+        "label": "Unwelded Fruit Juicing (Neural Hier GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "fruit_juicing",
+        "play_mode": "physics_unwelded_fruit_juicing_neural",
+        "policy_relpath": (
+            "robots/anthro-01/policies/domestic/trained_fruit_juicing_gru_colab.json"
+        ),
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_pancake_cooking": {
+        "label": "Unwelded Pancake Cooking",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "pancake_cooking",
+        "play_mode": "physics_unwelded_pancake_cooking_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_pancake_cooking_neural": {
+        "label": "Unwelded Pancake Cooking (Neural GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "pancake_cooking",
+        "play_mode": "physics_unwelded_pancake_cooking_neural",
+        "policy_relpath": (
+            "robots/anthro-01/policies/domestic/trained_pancake_cooking_gru_colab.json"
+        ),
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_laundry_handling": {
+        "label": "Unwelded Laundry Handling",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "laundry_handling",
+        "play_mode": "physics_unwelded_laundry_handling_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_laundry_handling_neural": {
+        "label": "Unwelded Laundry Handling (Neural GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "domestic_scene": "laundry_handling",
+        "play_mode": "physics_unwelded_laundry_handling_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/domestic/trained_laundry_handling_gru_colab.json"
+        ),
+    },
+    "unwelded_modular_assembly": {
+        "label": "Unwelded Modular Assembly",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "assembly_scene": "modular_plastic_assembly",
+        "assembly_include_pin_stage": True,
+        "play_mode": "physics_unwelded_modular_assembly_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_modular_assembly_neural": {
+        "label": "Unwelded Modular Assembly (Neural GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "assembly_scene": "modular_plastic_assembly",
+        "assembly_include_pin_stage": False,
+        "play_mode": "physics_unwelded_modular_assembly_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json"
+        ),
+    },
+    "unwelded_sapling_planting": {
+        "label": "Unwelded Sapling Planting",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "assembly_scene": "sapling_planting",
+        "sapling_scene_layout": "v1",
+        "play_mode": "physics_unwelded_sapling_planting_qp",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+    },
+    "unwelded_sapling_planting_neural": {
+        "label": "Unwelded Sapling Planting (Neural GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "elastomer_rubber",
+        "gravity_g": 1.0,
+        "assembly_scene": "sapling_planting",
+        "sapling_scene_layout": "ergo_t0_pinch24_well",
+        "play_mode": "physics_unwelded_sapling_planting_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/assembly/trained_sapling_planting_gru_colab.json"
+        ),
     },
 }
 
@@ -380,6 +918,8 @@ class PlaybackStateSnapshot(messages.Snapshot):
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
     iris_pigment: str = "cyan_sensor"
+    gravity_g: float | None = None
+    physical_covering: str | None = None
     play_mode: str = "kinematic_play"
     selected_policy: str = DEFAULT_POLICY_REL
     policy_quality: str = "smoke_untrained"
@@ -444,6 +984,40 @@ class PlaybackStateSnapshot(messages.Snapshot):
     step_swing_foot_clearance_mm: float | None = None
     step_forward_progress_m: float | None = None
     step_com_forward_progress_m: float | None = None
+    gravity_g: float = 1.0
+    physical_covering: str = "none"
+    pelvis_yaw_deg: float = 0.0
+    stance_width_mm: float | None = None
+    loco_manip_stage: int = 0
+    loco_manip_phase: str = ""
+    loco_manip_grasp_retained: bool = False
+    loco_manip_goal_xy_err_mm: float | None = None
+    sports_scene: str = ""
+    sports_phase: str = ""
+    sports_tether_tension_n: float = 0.0
+    sports_court_shear_n: float = 0.0
+    sports_non_rubber_contacts: int = 0
+    sports_racket_clearance_mm: float | None = None
+    sports_racket_released: bool = False
+    sports_ball_contacted: bool = False
+    sports_shot_outcome: str = ""
+    domestic_scene: str = ""
+    domestic_phase: str = ""
+    domestic_primary_metric: float = 0.0
+    domestic_secondary_metric: float = 0.0
+    domestic_hazard_count: int = 0
+    domestic_tether_tension_n: float = 0.0
+    domestic_non_rubber_contacts: int = 0
+    domestic_status: str = ""
+    assembly_scene: str = ""
+    assembly_phase: str = ""
+    assembly_primary_metric: float = 0.0
+    assembly_secondary_metric: float = 0.0
+    assembly_tether_tension_n: float = 0.0
+    assembly_non_rubber_contacts: int = 0
+    assembly_status: str = ""
+    sapling_scene_layout: str = "v1"
+    controller_kind: str = "qp"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -479,6 +1053,8 @@ class SetSceneOptionsEvent(messages.Event):
     dynamic_props: bool = False
     hair_pigment: str = "obsidian_black"
     iris_pigment: str = "cyan_sensor"
+    gravity_g: float | None = None
+    physical_covering: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)

@@ -1,0 +1,925 @@
+{
+  "bioprinted_skin_used": false,
+  "colab_cu_spent": 0.0,
+  "combined_qualifiers": {
+    "ergo_t0_pinch23_well": {
+      "change_rank": 4,
+      "combined_pass_rate": 0.8958,
+      "combined_passed": 43,
+      "combined_total": 48,
+      "fixed_all_ok": true,
+      "frac_all_rb_le_80": 0.875,
+      "frac_passing_rb_le_80": 0.9535,
+      "gate1_passed": true,
+      "layout": "ergo_t0_pinch23_well",
+      "median_peak_rb_n": 68.085,
+      "stage_a_passed": 21,
+      "stage_a_total": 24,
+      "stage_b_passed": 22,
+      "stage_b_total": 24
+    },
+    "ergo_t0_pinch24_well": {
+      "change_rank": 4,
+      "combined_pass_rate": 0.9792,
+      "combined_passed": 47,
+      "combined_total": 48,
+      "fixed_all_ok": true,
+      "frac_all_rb_le_80": 0.9583,
+      "frac_passing_rb_le_80": 0.9787,
+      "gate1_passed": true,
+      "layout": "ergo_t0_pinch24_well",
+      "median_peak_rb_n": 64.965,
+      "stage_a_passed": 24,
+      "stage_a_total": 24,
+      "stage_b_passed": 23,
+      "stage_b_total": 24
+    }
+  },
+  "gate1_criteria": {
+    "all_pot_collision_geoms_counted": true,
+    "combined_total": 48,
+    "min_combined_passed": 42,
+    "min_frac_passing_rb_le_80": 0.9,
+    "require_blocked_cavity_reject": true,
+    "require_canonical_3_of_3": true,
+    "require_mars_pass": true,
+    "rootball_force_limit_n": 85.0
+  },
+  "gate1_passed": true,
+  "manufacturing_release": false,
+  "milestone": "M35",
+  "physical_operation_authorized": false,
+  "protective_functions_qualified": false,
+  "reserved_seeds_excluded": [
+    7777,
+    9001
+  ],
+  "schema": "humanoid-robotics/sapling-layout-sweep-m35-receipt/1",
+  "selected_layout": "ergo_t0_pinch24_well",
+  "simulation_only": true,
+  "stage_a_elapsed_s": 736.93,
+  "stage_a_seed": 35101,
+  "stage_a_summary": {
+    "ergo_t0_pinch22_plain": {
+      "change_rank": 2,
+      "dominant_failures": {
+        "not_seated_z": 11,
+        "outside_cavity_xy": 9,
+        "rootball_crush_gt_85n": 2,
+        "stem_tilt": 13
+      },
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "ergo_t0_pinch22_plain",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0013
+      },
+      "feasible": true,
+      "fixed_summary": {
+        "blocked_rejected": true,
+        "canonical_passed": 2,
+        "canonical_total": 3,
+        "fixed_all_ok": false,
+        "mars_passed": false,
+        "trials": {
+          "blocked_cavity": {
+            "crouch_mm": 13.9,
+            "end_pelvis_tilt_deg": 6.977,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 65.09,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 117,
+            "tamp_r": 545,
+            "upright_cos": -0.0018,
+            "xy_err_mm": 114.661,
+            "z_err_mm": 121.102
+          },
+          "canonical_mid_tamp_nudge": {
+            "crouch_mm": 14.4,
+            "end_pelvis_tilt_deg": 7.091,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 65.09,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 410,
+            "tamp_r": 183,
+            "upright_cos": 1.0,
+            "xy_err_mm": 29.083,
+            "z_err_mm": 0.086
+          },
+          "canonical_nominal": {
+            "crouch_mm": 14.42,
+            "end_pelvis_tilt_deg": 6.309,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 65.09,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 294,
+            "tamp_r": 617,
+            "upright_cos": 1.0,
+            "xy_err_mm": 29.083,
+            "z_err_mm": 0.086
+          },
+          "canonical_wet": {
+            "crouch_mm": 13.96,
+            "end_pelvis_tilt_deg": 7.654,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 65.35,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 270,
+            "tamp_r": 45,
+            "upright_cos": -0.69034,
+            "xy_err_mm": 47.361,
+            "z_err_mm": 112.461
+          },
+          "mars": {
+            "crouch_mm": 14.18,
+            "end_pelvis_tilt_deg": 2.003,
+            "failure_reasons": [
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 50.14,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 1489,
+            "tamp_r": 873,
+            "upright_cos": 0.31725,
+            "xy_err_mm": 30.031,
+            "z_err_mm": 27.471
+          }
+        }
+      },
+      "frac_rb_le_80": 0.9167,
+      "layout": "ergo_t0_pinch22_plain",
+      "median_peak_rb_n": 68.51,
+      "neck_radius_m": 0.022,
+      "planter_funnel": false,
+      "planting_well": false,
+      "pot": "pinch_neck",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 0.375,
+      "sweep_passed": 9,
+      "sweep_total": 24
+    },
+    "ergo_t0_pinch22_well": {
+      "change_rank": 4,
+      "dominant_failures": {
+        "not_seated_z": 4,
+        "rootball_crush_gt_85n": 2,
+        "stem_tilt": 4
+      },
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "ergo_t0_pinch22_well",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0013
+      },
+      "feasible": true,
+      "fixed_summary": {
+        "blocked_rejected": true,
+        "canonical_passed": 3,
+        "canonical_total": 3,
+        "fixed_all_ok": true,
+        "mars_passed": true,
+        "trials": {
+          "blocked_cavity": {
+            "crouch_mm": 13.93,
+            "end_pelvis_tilt_deg": 6.899,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 65.09,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 372,
+            "tamp_r": 278,
+            "upright_cos": -0.11891,
+            "xy_err_mm": 108.619,
+            "z_err_mm": 130.491
+          },
+          "canonical_mid_tamp_nudge": {
+            "crouch_mm": 14.23,
+            "end_pelvis_tilt_deg": 7.61,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 65.09,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 371,
+            "tamp_r": 13,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.414,
+            "z_err_mm": 0.086
+          },
+          "canonical_nominal": {
+            "crouch_mm": 14.79,
+            "end_pelvis_tilt_deg": 6.054,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 65.09,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 370,
+            "tamp_r": 252,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.414,
+            "z_err_mm": 0.086
+          },
+          "canonical_wet": {
+            "crouch_mm": 13.81,
+            "end_pelvis_tilt_deg": 6.692,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 65.35,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 226,
+            "tamp_r": 440,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.507,
+            "z_err_mm": 0.086
+          },
+          "mars": {
+            "crouch_mm": 14.0,
+            "end_pelvis_tilt_deg": 2.265,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 50.14,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 1115,
+            "tamp_r": 1397,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.447,
+            "z_err_mm": 0.033
+          }
+        }
+      },
+      "frac_rb_le_80": 0.9167,
+      "layout": "ergo_t0_pinch22_well",
+      "median_peak_rb_n": 68.51,
+      "neck_radius_m": 0.022,
+      "planter_funnel": false,
+      "planting_well": true,
+      "pot": "pinch_neck",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 0.75,
+      "sweep_passed": 18,
+      "sweep_total": 24
+    },
+    "ergo_t0_pinch23_plain": {
+      "change_rank": 2,
+      "dominant_failures": {
+        "not_seated_z": 10,
+        "outside_cavity_xy": 7,
+        "rootball_crush_gt_85n": 2,
+        "stem_tilt": 11
+      },
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "ergo_t0_pinch23_plain",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0013
+      },
+      "feasible": true,
+      "fixed_summary": {
+        "blocked_rejected": true,
+        "canonical_passed": 0,
+        "canonical_total": 3,
+        "fixed_all_ok": false,
+        "mars_passed": true,
+        "trials": {
+          "blocked_cavity": {
+            "crouch_mm": 14.96,
+            "end_pelvis_tilt_deg": 5.351,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt",
+              "rootball_crush_gt_85n"
+            ],
+            "passed": false,
+            "peak_rb_n": 173.04,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 339,
+            "tamp_r": 42,
+            "upright_cos": -0.46805,
+            "xy_err_mm": 70.862,
+            "z_err_mm": 131.569
+          },
+          "canonical_mid_tamp_nudge": {
+            "crouch_mm": 13.86,
+            "end_pelvis_tilt_deg": 6.333,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 68.35,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 236,
+            "tamp_r": 221,
+            "upright_cos": -0.47799,
+            "xy_err_mm": 50.06,
+            "z_err_mm": 86.95
+          },
+          "canonical_nominal": {
+            "crouch_mm": 13.39,
+            "end_pelvis_tilt_deg": 7.0,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 68.35,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 193,
+            "tamp_r": 172,
+            "upright_cos": -0.47799,
+            "xy_err_mm": 50.06,
+            "z_err_mm": 86.95
+          },
+          "canonical_wet": {
+            "crouch_mm": 13.64,
+            "end_pelvis_tilt_deg": 7.705,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 66.83,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 270,
+            "tamp_r": 277,
+            "upright_cos": 0.28832,
+            "xy_err_mm": 36.641,
+            "z_err_mm": 27.66
+          },
+          "mars": {
+            "crouch_mm": 13.99,
+            "end_pelvis_tilt_deg": 2.379,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 46.11,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 854,
+            "tamp_r": 975,
+            "upright_cos": 1.0,
+            "xy_err_mm": 24.731,
+            "z_err_mm": 0.033
+          }
+        }
+      },
+      "frac_rb_le_80": 0.9167,
+      "layout": "ergo_t0_pinch23_plain",
+      "median_peak_rb_n": 67.69,
+      "neck_radius_m": 0.023,
+      "planter_funnel": false,
+      "planting_well": false,
+      "pot": "pinch_neck",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 0.5,
+      "sweep_passed": 12,
+      "sweep_total": 24
+    },
+    "ergo_t0_pinch23_well": {
+      "change_rank": 4,
+      "dominant_failures": {
+        "outside_cavity_xy": 1,
+        "rootball_crush_gt_85n": 2,
+        "stem_tilt": 1
+      },
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "ergo_t0_pinch23_well",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0013
+      },
+      "feasible": true,
+      "fixed_summary": {
+        "blocked_rejected": true,
+        "canonical_passed": 3,
+        "canonical_total": 3,
+        "fixed_all_ok": true,
+        "mars_passed": true,
+        "trials": {
+          "blocked_cavity": {
+            "crouch_mm": 13.87,
+            "end_pelvis_tilt_deg": 6.41,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "rootball_crush_gt_85n"
+            ],
+            "passed": false,
+            "peak_rb_n": 153.47,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 278,
+            "tamp_r": 14,
+            "upright_cos": 1.0,
+            "xy_err_mm": 273.588,
+            "z_err_mm": 30.001
+          },
+          "canonical_mid_tamp_nudge": {
+            "crouch_mm": 13.41,
+            "end_pelvis_tilt_deg": 7.601,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 68.35,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 303,
+            "tamp_r": 352,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.567,
+            "z_err_mm": 0.086
+          },
+          "canonical_nominal": {
+            "crouch_mm": 13.81,
+            "end_pelvis_tilt_deg": 6.599,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 68.35,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 282,
+            "tamp_r": 519,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.567,
+            "z_err_mm": 0.086
+          },
+          "canonical_wet": {
+            "crouch_mm": 14.62,
+            "end_pelvis_tilt_deg": 7.397,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 66.83,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 423,
+            "tamp_r": 586,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.416,
+            "z_err_mm": 0.086
+          },
+          "mars": {
+            "crouch_mm": 14.23,
+            "end_pelvis_tilt_deg": 2.263,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 46.11,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 1272,
+            "tamp_r": 1805,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.408,
+            "z_err_mm": 0.033
+          }
+        }
+      },
+      "frac_rb_le_80": 0.9167,
+      "layout": "ergo_t0_pinch23_well",
+      "median_peak_rb_n": 68.56,
+      "neck_radius_m": 0.023,
+      "planter_funnel": false,
+      "planting_well": true,
+      "pot": "pinch_neck",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 0.875,
+      "sweep_passed": 21,
+      "sweep_total": 24
+    },
+    "ergo_t0_pinch24_plain": {
+      "change_rank": 2,
+      "dominant_failures": {
+        "not_seated_z": 9,
+        "outside_cavity_xy": 7,
+        "stem_tilt": 11
+      },
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "ergo_t0_pinch24_plain",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0013
+      },
+      "feasible": true,
+      "fixed_summary": {
+        "blocked_rejected": true,
+        "canonical_passed": 1,
+        "canonical_total": 3,
+        "fixed_all_ok": false,
+        "mars_passed": false,
+        "trials": {
+          "blocked_cavity": {
+            "crouch_mm": 339.81,
+            "end_pelvis_tilt_deg": 45.102,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt",
+              "rootball_crush_gt_85n",
+              "missing_bilateral_tamp",
+              "pelvis_collapse",
+              "end_tilt_gt_8p5",
+              "tether_engaged"
+            ],
+            "passed": false,
+            "peak_rb_n": 230.65,
+            "peak_tether_tension_n": 2121.8,
+            "tamp_l": 0,
+            "tamp_r": 0,
+            "upright_cos": -0.0006,
+            "xy_err_mm": 45.988,
+            "z_err_mm": 120.998
+          },
+          "canonical_mid_tamp_nudge": {
+            "crouch_mm": 13.28,
+            "end_pelvis_tilt_deg": 7.535,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 65.81,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 369,
+            "tamp_r": 323,
+            "upright_cos": 0.3343,
+            "xy_err_mm": 36.032,
+            "z_err_mm": 27.243
+          },
+          "canonical_nominal": {
+            "crouch_mm": 13.19,
+            "end_pelvis_tilt_deg": 7.01,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 65.81,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 300,
+            "tamp_r": 426,
+            "upright_cos": 0.3343,
+            "xy_err_mm": 36.032,
+            "z_err_mm": 27.243
+          },
+          "canonical_wet": {
+            "crouch_mm": 14.21,
+            "end_pelvis_tilt_deg": 6.972,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 67.42,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 228,
+            "tamp_r": 110,
+            "upright_cos": 1.0,
+            "xy_err_mm": 14.514,
+            "z_err_mm": 0.086
+          },
+          "mars": {
+            "crouch_mm": 14.19,
+            "end_pelvis_tilt_deg": 2.077,
+            "failure_reasons": [
+              "not_seated_z",
+              "stem_tilt"
+            ],
+            "passed": false,
+            "peak_rb_n": 48.65,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 954,
+            "tamp_r": 604,
+            "upright_cos": 0.40595,
+            "xy_err_mm": 19.715,
+            "z_err_mm": 26.478
+          }
+        }
+      },
+      "frac_rb_le_80": 0.9583,
+      "layout": "ergo_t0_pinch24_plain",
+      "median_peak_rb_n": 64.625,
+      "neck_radius_m": 0.024,
+      "planter_funnel": false,
+      "planting_well": false,
+      "pot": "pinch_neck",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 0.5417,
+      "sweep_passed": 13,
+      "sweep_total": 24
+    },
+    "ergo_t0_pinch24_well": {
+      "change_rank": 4,
+      "dominant_failures": {},
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "ergo_t0_pinch24_well",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0013
+      },
+      "feasible": true,
+      "fixed_summary": {
+        "blocked_rejected": true,
+        "canonical_passed": 3,
+        "canonical_total": 3,
+        "fixed_all_ok": true,
+        "mars_passed": true,
+        "trials": {
+          "blocked_cavity": {
+            "crouch_mm": 330.25,
+            "end_pelvis_tilt_deg": 67.076,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "not_seated_z",
+              "stem_tilt",
+              "rootball_crush_gt_85n",
+              "missing_bilateral_tamp",
+              "pelvis_collapse",
+              "end_tilt_gt_8p5",
+              "tether_engaged"
+            ],
+            "passed": false,
+            "peak_rb_n": 182.93,
+            "peak_tether_tension_n": 2020.556,
+            "tamp_l": 0,
+            "tamp_r": 0,
+            "upright_cos": -0.99186,
+            "xy_err_mm": 338.842,
+            "z_err_mm": 688.137
+          },
+          "canonical_mid_tamp_nudge": {
+            "crouch_mm": 13.92,
+            "end_pelvis_tilt_deg": 7.422,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 65.81,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 242,
+            "tamp_r": 404,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.51,
+            "z_err_mm": 0.086
+          },
+          "canonical_nominal": {
+            "crouch_mm": 13.37,
+            "end_pelvis_tilt_deg": 7.757,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 65.81,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 304,
+            "tamp_r": 433,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.51,
+            "z_err_mm": 0.086
+          },
+          "canonical_wet": {
+            "crouch_mm": 14.13,
+            "end_pelvis_tilt_deg": 7.084,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 67.42,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 343,
+            "tamp_r": 405,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.356,
+            "z_err_mm": 0.086
+          },
+          "mars": {
+            "crouch_mm": 13.8,
+            "end_pelvis_tilt_deg": 2.255,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 48.65,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 2274,
+            "tamp_r": 1508,
+            "upright_cos": 1.0,
+            "xy_err_mm": 2.595,
+            "z_err_mm": 0.032
+          }
+        }
+      },
+      "frac_rb_le_80": 0.9583,
+      "layout": "ergo_t0_pinch24_well",
+      "median_peak_rb_n": 64.625,
+      "neck_radius_m": 0.024,
+      "planter_funnel": false,
+      "planting_well": true,
+      "pot": "pinch_neck",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 1.0,
+      "sweep_passed": 24,
+      "sweep_total": 24
+    },
+    "v1": {
+      "change_rank": 0,
+      "dominant_failures": {
+        "insufficient_lift": 4,
+        "missing_bilateral_tamp": 1,
+        "not_seated_z": 5,
+        "outside_cavity_xy": 15,
+        "stem_tilt": 13
+      },
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "v1",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0012
+      },
+      "feasible": true,
+      "fixed_summary": {
+        "blocked_rejected": true,
+        "canonical_passed": 3,
+        "canonical_total": 3,
+        "fixed_all_ok": true,
+        "mars_passed": true,
+        "trials": {
+          "blocked_cavity": {
+            "crouch_mm": 13.78,
+            "end_pelvis_tilt_deg": 6.766,
+            "failure_reasons": [
+              "outside_cavity_xy",
+              "stem_tilt",
+              "rootball_crush_gt_85n"
+            ],
+            "passed": false,
+            "peak_rb_n": 136.77,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 292,
+            "tamp_r": 714,
+            "upright_cos": -1e-05,
+            "xy_err_mm": 272.361,
+            "z_err_mm": 1.002
+          },
+          "canonical_mid_tamp_nudge": {
+            "crouch_mm": 14.12,
+            "end_pelvis_tilt_deg": 6.671,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 57.43,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 464,
+            "tamp_r": 22,
+            "upright_cos": 1.0,
+            "xy_err_mm": 16.036,
+            "z_err_mm": 0.086
+          },
+          "canonical_nominal": {
+            "crouch_mm": 13.62,
+            "end_pelvis_tilt_deg": 7.322,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 57.43,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 356,
+            "tamp_r": 103,
+            "upright_cos": 1.0,
+            "xy_err_mm": 16.036,
+            "z_err_mm": 0.086
+          },
+          "canonical_wet": {
+            "crouch_mm": 13.49,
+            "end_pelvis_tilt_deg": 7.843,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 63.66,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 211,
+            "tamp_r": 458,
+            "upright_cos": 1.0,
+            "xy_err_mm": 4.005,
+            "z_err_mm": 0.086
+          },
+          "mars": {
+            "crouch_mm": 13.87,
+            "end_pelvis_tilt_deg": 2.186,
+            "failure_reasons": [],
+            "passed": true,
+            "peak_rb_n": 54.52,
+            "peak_tether_tension_n": 0.0,
+            "tamp_l": 714,
+            "tamp_r": 883,
+            "upright_cos": 1.0,
+            "xy_err_mm": 15.271,
+            "z_err_mm": 0.033
+          }
+        }
+      },
+      "frac_rb_le_80": 1.0,
+      "layout": "v1",
+      "median_peak_rb_n": 58.77,
+      "neck_radius_m": null,
+      "planter_funnel": false,
+      "planting_well": false,
+      "pot": "cylinder",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 0.375,
+      "sweep_passed": 9,
+      "sweep_total": 24
+    }
+  },
+  "stage_b_elapsed_s": 177.73,
+  "stage_b_seed": 35201,
+  "stage_b_summary": {
+    "ergo_t0_pinch23_well": {
+      "change_rank": 4,
+      "dominant_failures": {
+        "rootball_crush_gt_85n": 2
+      },
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "ergo_t0_pinch23_well",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0013
+      },
+      "feasible": true,
+      "fixed_summary": null,
+      "frac_rb_le_80": 0.8333,
+      "layout": "ergo_t0_pinch23_well",
+      "median_peak_rb_n": 66.245,
+      "neck_radius_m": 0.023,
+      "planter_funnel": false,
+      "planting_well": true,
+      "pot": "pinch_neck",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 0.9167,
+      "sweep_passed": 22,
+      "sweep_total": 24
+    },
+    "ergo_t0_pinch24_well": {
+      "change_rank": 4,
+      "dominant_failures": {
+        "rootball_crush_gt_85n": 1
+      },
+      "feasibility": {
+        "feasible": true,
+        "illegal_contacts": [],
+        "layout": "ergo_t0_pinch24_well",
+        "upright_cos": 1.0,
+        "z_err_mm": 0.0013
+      },
+      "feasible": true,
+      "fixed_summary": null,
+      "frac_rb_le_80": 0.9583,
+      "layout": "ergo_t0_pinch24_well",
+      "median_peak_rb_n": 66.12,
+      "neck_radius_m": 0.024,
+      "planter_funnel": false,
+      "planting_well": true,
+      "pot": "pinch_neck",
+      "stage_xy": [
+        0.175,
+        -0.4
+      ],
+      "sweep_pass_rate": 0.9583,
+      "sweep_passed": 23,
+      "sweep_total": 24
+    }
+  },
+  "teacher_profile": "nursery_v2",
+  "wood_used": false
+}
