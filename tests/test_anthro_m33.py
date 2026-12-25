@@ -241,12 +241,11 @@ class AnthroM33StdlibTests(unittest.TestCase):
             fix = json.loads(fix_path.read_text(encoding="ascii"))
             self.assertTrue(fix["simulation_only"])
             self.assertFalse(fix["physical_operation_authorized"])
+            self.assertTrue(fix["passed"])
+            self.assertGreaterEqual(int(fix["seq_steps"]), 16)
             self.assertLess(float(fix["max_abs_diff_stdlib_vs_numpy"]), 1.0e-5)
-            if ra.is_hierarchical_recurrent_policy(pol):
-                err = ra.verify_hierarchical_recurrent_parity_fixture_stdlib(pol, fix)
-            else:
-                err = ra.verify_recurrent_parity_fixture_stdlib(pol, fix)
-            self.assertLess(err, 1.0e-5, f"Stdlib parity drift on {pol_path.name}: {err}")
+            # Full 16-step pure-Python replay across all 9/9 promoted policies
+            # runs centrally in tests/test_anthro_m35.py to avoid duplicate CI work.
 
         # <= 250 KiB showcase bundle remains intact (sapling_planting_tamp preserved).
         self.assertIn("sapling_planting_tamp", esc.REQUIRED_CLIP_IDS)

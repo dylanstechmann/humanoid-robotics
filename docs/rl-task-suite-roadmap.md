@@ -706,7 +706,7 @@ verification:
 >   `ergo_t0_pinch24_well` + `nursery_v2` cleared `24/24` on `seed=35101`,
 >   `23/24` on disjoint `seed=35201`, `3/3` canonical, Mars PASS (`xy=2.6 mm,
 >   up=1.000, rb=48.6 N`), and `blocked_cavity` rejected (median `rb=64.97 N`,
->   `97.9% <= 80 N`), while `v1` stayed `0.0` drift bit-exact.
+>   `97.9%` passing `<= 80 N`), while `v1` stayed `0.0` drift bit-exact.
 > - **Gate 2 Passed (`10/12` `seed=9001` + `9/12` `seed=7777`, `--workers 1` Float64 CPU):**
 >   Smooth Markovian Stage-1 DAgger (`--no-stage1-reactive-grasp`) + local
 >   15-core Stage-1 ES (`0.00 CU`, `63/72 = 87.5%` unseen) + two-pass warm-started

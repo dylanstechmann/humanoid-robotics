@@ -476,8 +476,8 @@ def build_sapling_planting_scene_spec(
             fg.rgba = [0.38, 0.44, 0.48, 1.0]
 
     # Optional printed-PETG tapered octagonal self-righting planting well + flared mouth
-    # inside the soil bed (8-deg outward taper eliminates peg-in-hole wedging under 0.378 g
-    # Mars gravity while guiding the 29 mm pot base into a 32 mm bottom socket; all corners
+    # inside the soil bed (4.5-deg outward taper eliminates peg-in-hole wedging under 0.378 g
+    # Mars gravity while guiding the 29 mm pot base into a 31.5 mm bottom socket; all corners
     # strictly < 0.088 m from cavity center, clear of tamp pads, and cleanly obstructed by
     # planter_cavity_blocker when cavity_blocked=True).
     if layout.planting_well:
@@ -1613,13 +1613,21 @@ def run_sapling_planting_trial(
     }
 
 
-def default_sapling_planting_suite_trials() -> tuple[SaplingPlantingTrialSpec, ...]:
+def default_sapling_planting_suite_trials(
+    *,
+    scene_layout: str = DEFAULT_SAPLING_SCENE_LAYOUT,
+    teacher_profile: str = DEFAULT_SAPLING_TEACHER_PROFILE,
+) -> tuple[SaplingPlantingTrialSpec, ...]:
     """Canonical Milestone 23 Track B non-destructive sapling planting suite."""
+    layout_name = resolve_sapling_scene_layout(scene_layout).name
+    profile_name = resolve_sapling_teacher_profile(teacher_profile)
     return (
         SaplingPlantingTrialSpec(
             name="nominal_earth_sapling_plant",
             gravity_g=1.0,
             covering="elastomer_rubber",
+            scene_layout=layout_name,
+            teacher_profile=profile_name,
         ),
         SaplingPlantingTrialSpec(
             name="perturbed_xy_and_wet_rootball",
@@ -1628,11 +1636,15 @@ def default_sapling_planting_suite_trials() -> tuple[SaplingPlantingTrialSpec, .
             sapling_mass_scale=1.15,
             sapling_dx_m=0.002,
             sapling_dy_m=-0.002,
+            scene_layout=layout_name,
+            teacher_profile=profile_name,
         ),
         SaplingPlantingTrialSpec(
             name="mars_greenhouse_0p378g_sapling_plant",
             gravity_g=0.378,
             covering="printed_polymer",
+            scene_layout=layout_name,
+            teacher_profile=profile_name,
         ),
         SaplingPlantingTrialSpec(
             name="mid_tamp_torso_nudge_recovery",
@@ -1641,6 +1653,8 @@ def default_sapling_planting_suite_trials() -> tuple[SaplingPlantingTrialSpec, .
             push_force_n=(30.0, 0.0, 0.0),
             push_start_s=11.40,
             push_duration_s=0.15,
+            scene_layout=layout_name,
+            teacher_profile=profile_name,
         ),
         SaplingPlantingTrialSpec(
             name="fail_closed_tonic_limp_collapse",
@@ -1650,6 +1664,8 @@ def default_sapling_planting_suite_trials() -> tuple[SaplingPlantingTrialSpec, .
             duration_s=1.80,
             expect_pass=False,
             expect_tether_arrest=True,
+            scene_layout=layout_name,
+            teacher_profile=profile_name,
         ),
         SaplingPlantingTrialSpec(
             name="fail_closed_blocked_cavity_reject",
@@ -1658,15 +1674,27 @@ def default_sapling_planting_suite_trials() -> tuple[SaplingPlantingTrialSpec, .
             cavity_blocked=True,
             expect_pass=False,
             expect_tether_arrest=False,
+            scene_layout=layout_name,
+            teacher_profile=profile_name,
         ),
     )
 
 
 def run_sapling_planting_suite(
     trials: tuple[SaplingPlantingTrialSpec, ...] | None = None,
+    *,
+    scene_layout: str = DEFAULT_SAPLING_SCENE_LAYOUT,
+    teacher_profile: str = DEFAULT_SAPLING_TEACHER_PROFILE,
 ) -> dict[str, Any]:
     """Execute the full Milestone 23 Track B non-destructive sapling planting suite."""
-    trial_list = default_sapling_planting_suite_trials() if trials is None else trials
+    trial_list = (
+        default_sapling_planting_suite_trials(
+            scene_layout=scene_layout,
+            teacher_profile=teacher_profile,
+        )
+        if trials is None
+        else trials
+    )
     results = [run_sapling_planting_trial(t) for t in trial_list]
     passed_count = sum(1 for r in results if r["expectation_met"])
     return {
@@ -1678,6 +1706,8 @@ def run_sapling_planting_suite(
         "wood_cutting_used": WOOD_CUTTING_USED,
         "non_destructive_stewardship": NON_DESTRUCTIVE_STEWARDSHIP,
         "deferred_coverings": dict(DEFERRED_COVERINGS),
+        "scene_layout": resolve_sapling_scene_layout(scene_layout).name,
+        "teacher_profile": resolve_sapling_teacher_profile(teacher_profile),
         "passed": bool(passed_count == len(results)),
         "passed_trials": int(passed_count),
         "total_trials": int(len(results)),
@@ -1715,7 +1745,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     else:
-        payload = run_sapling_planting_suite()
+        payload = run_sapling_planting_suite(
+            scene_layout=args.scene_layout,
+            teacher_profile=args.teacher_profile,
+        )
 
     print(json.dumps(payload, indent=2))
     return 0 if payload.get("passed", False) else 1

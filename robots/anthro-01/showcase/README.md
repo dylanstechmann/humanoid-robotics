@@ -18,7 +18,7 @@ zero-QP neural policies -- `9/9` (`100%`) recurrent slots promoted plus the M21
 `sapling_planting_tamp` `v1` QP intact alongside the newly promoted
 `sapling_planting_gru` 2-skill hierarchical GRU) into a single pure-ASCII JSON
 bundle strictly under the **`<= 250 KiB` (`256,000` bytes)** budget
-(`240,648` bytes / `235.01 KiB`, `15,352` bytes headroom, `36` frames/clip) for
+(`240,717` bytes / `235.08 KiB`, `15,283` bytes headroom, `36` frames/clip) for
 offline playback and `living-settlement-sim` Integration Pulse previews:
 
 | Clip ID | Milestone | Controller | Venue Tag | Props Tracked (7D Pose) |

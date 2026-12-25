@@ -77,12 +77,12 @@ class NeuralTaskController:
         self.policy_quality = str(
             policy.get("policy_quality", policy.get("quality", "neural_policy"))
         )
-        tmeta = policy.get("training_metadata")
-        self.sapling_scene_layout = (
-            str(tmeta.get("sapling_scene_layout", "v1"))
-            if isinstance(tmeta, dict) and self.task == "sapling_planting"
-            else "v1"
-        )
+        if self.task == "sapling_planting":
+            from tools.anthro import sapling_planting_qp as spp
+
+            self.sapling_scene_layout = spp.sapling_scene_layout_from_policy(policy)
+        else:
+            self.sapling_scene_layout = "v1"
         self.is_recurrent = bool(ra.is_recurrent_policy(policy))
         self.is_hierarchical = bool(ra.is_hierarchical_recurrent_policy(policy))
         self.controller_kind = (

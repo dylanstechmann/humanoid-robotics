@@ -7,11 +7,13 @@
 #   "numpy>=2.0,<3",
 # ]
 # ///
-"""Pre-registered QP-teacher ergonomic layout sweep for sapling_planting (Milestone 34).
+"""Pre-registered QP-teacher ergonomic layout sweep for sapling_planting (M34/M35).
 
-Evaluates declared sapling_planting scene layouts (pickup tray x printable flanged
-pot x printable planter funnel) under the unmodified zero-oracle QP teacher and
-unmodified pass/crush thresholds on local float64 CPU MuJoCo 4.1.0.
+Evaluates declared sapling_planting scene layouts (M34 pickup tray x printable
+flanged pot x planter funnel, plus M35 printable PETG pinch-neck pot x tapered
+octagonal planting well) under selected zero-oracle QP teacher profiles (`v1`
+or `nursery_v2`) and unmodified pass/crush thresholds on local float64 CPU
+MuJoCo 4.1.0.
 
 Strictly simulation-only (``simulation_only: true``,
 ``physical_operation_authorized: false``, ``manufacturing_release: false``,
@@ -549,7 +551,7 @@ def _print_summary_table(report: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run Milestone 34 QP-teacher ergonomic layout sweep for sapling_planting."
+        description="Run M34/M35 QP-teacher ergonomic layout sweep for sapling_planting."
     )
     parser.add_argument("--layouts", type=str, default="all")
     parser.add_argument("--seed", type=int, default=35101)

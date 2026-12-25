@@ -308,6 +308,30 @@ class AnthroM35StdlibTests(unittest.TestCase):
         self.assertEqual(
             gru_clip["metrics"]["sapling_scene_layout"], "ergo_t0_pinch24_well"
         )
+        # F1 regression: authoritative hand-only summed crush & filtered tamp metrics.
+        self.assertAlmostEqual(
+            float(gru_clip["metrics"]["peak_rootball_n"]), 58.2, places=2
+        )
+        self.assertLessEqual(float(gru_clip["metrics"]["peak_tamp_n"]), 80.0)
+        self.assertEqual(int(gru_clip["metrics"]["tamp_l"]), 1350)
+        self.assertEqual(int(gru_clip["metrics"]["tamp_r"]), 888)
+        self.assertLessEqual(
+            float(gru_clip["metrics"]["upright_recovery_err_mm"]), 22.0
+        )
+
+    def test_m35_suite_trials_propagate_scene_layout_and_teacher_profile(self) -> None:
+        trials = spp.default_sapling_planting_suite_trials(
+            scene_layout="ergo_t0_pinch24_well",
+            teacher_profile="nursery_v2",
+        )
+        self.assertEqual(len(trials), 6)
+        for tr in trials:
+            self.assertEqual(tr.scene_layout, "ergo_t0_pinch24_well")
+            self.assertEqual(tr.teacher_profile, "nursery_v2")
+        with self.assertRaises(ValueError):
+            spp.default_sapling_planting_suite_trials(scene_layout="invalid_layout")
+        with self.assertRaises(ValueError):
+            spp.default_sapling_planting_suite_trials(teacher_profile="invalid_profile")
 
 
 @unittest.skipUnless(
@@ -560,9 +584,16 @@ class AnthroM35MuJoCoTests(unittest.TestCase):
             ("mid_hold", 5343, buf_midhold),
             ("on_grid", 5340, buf_ongrid),
         ):
+            assert plug._asm_monitor is not None
+            mon_before = plug._asm_monitor.summary()
             mujoco.mj_setState(m, d, buf, state_spec)
             mujoco.mj_forward(m, d)
             plug.on_sim_history_scrub(studio_hist.SimHistorySnapshot())
+            self.assertEqual(
+                plug._asm_monitor.summary(),
+                mon_before,
+                f"Paused neural scrub ({label}) must not mutate SafetyRigMonitor accumulators",
+            )
             plug._paused = False
             for _ in range(sub_start, 5401):
                 ev = types.SimpleNamespace(model=m, data=d)
@@ -573,6 +604,117 @@ class AnthroM35MuJoCoTests(unittest.TestCase):
             self.assertLessEqual(
                 q_err, 1.0e-12, f"Cross-handoff {label} scrub drift: {q_err}"
             )
+
+    def test_m35_distill_assembly_rejects_nursery_v2_on_modular_assembly(self) -> None:
+        from rl import distill_assembly_policy as dap
+
+        with self.assertRaises(ValueError):
+            dap.distill_assembly_policy(
+                task="modular_plastic_assembly",
+                sapling_teacher_profile="nursery_v2",
+            )
+
+    def test_m35_studio_play_mode_and_scene_options_reconciliation(self) -> None:
+        import mujoco
+        import numpy as np
+        from tools.anthro.studio import messages as user_messages
+        from tools.anthro.studio import sim_plugin
+
+        class _StubHandle:
+            def __init__(self) -> None:
+                self.model: Any = None
+                self.data: Any = None
+                self.reloads: int = 0
+                self.snaps: list[Any] = []
+
+            def reload(self) -> None:
+                self.reloads += 1
+
+            def dispatch(self, _ev: Any) -> None:
+                pass
+
+            def send_to_viewer(self, snap: Any) -> None:
+                self.snaps.append(snap)
+
+        def _reload_into_stub(plug_inst: Any, stub_inst: _StubHandle) -> tuple[Any, Any]:
+            spec = plug_inst._build_spec()
+            mod = _compile_retry(spec)
+            dat = mujoco.MjData(mod)
+            stub_inst.model = mod
+            stub_inst.data = dat
+            plug_inst.on_post_model(
+                types.SimpleNamespace(model=mod, data=dat, path="reloaded")
+            )
+            return mod, dat
+
+        plug = sim_plugin.AnthroSimPlugin()
+        plug.lod = "lod0"
+        stub = _StubHandle()
+        plug.handle = stub  # type: ignore[assignment]
+
+        # 1. kinematic_stand -> SetPlayModeEvent(sapling neural) auto-loads Preset #31.
+        _reload_into_stub(plug, stub)
+        reloads_0 = stub.reloads
+        plug.on_set_play_mode(
+            user_messages.SetPlayModeEvent(
+                play_mode="physics_unwelded_sapling_planting_neural"
+            )
+        )
+        self.assertEqual(plug.assembly_scene, "sapling_planting")
+        self.assertEqual(plug.sapling_scene_layout, "ergo_t0_pinch24_well")
+        self.assertEqual(plug.play_mode, "physics_unwelded_sapling_planting_neural")
+        self.assertGreater(stub.reloads, reloads_0)
+        m, d = _reload_into_stub(plug, stub)
+        for _ in range(10):
+            ev = types.SimpleNamespace(model=m, data=d)
+            plug.on_pre_step(ev)
+            mujoco.mj_step(m, d)
+            plug.on_post_step(ev)
+        self.assertEqual(stub.snaps[-1].controller_kind, "neural_hierarchical_gru")
+
+        # 2. Preset #31 -> SetPlayModeEvent(sapling QP) auto-reverts layout to v1.
+        reloads_1 = stub.reloads
+        plug.on_set_play_mode(
+            user_messages.SetPlayModeEvent(
+                play_mode="physics_unwelded_sapling_planting_qp"
+            )
+        )
+        self.assertEqual(plug.sapling_scene_layout, "v1")
+        self.assertEqual(plug.play_mode, "physics_unwelded_sapling_planting_qp")
+        self.assertGreater(stub.reloads, reloads_1)
+
+        # 3. Preset #30 (v1) -> SetPlayModeEvent(sapling neural) auto-switches to ergo_t0_pinch24_well.
+        reloads_2 = stub.reloads
+        plug.on_set_play_mode(
+            user_messages.SetPlayModeEvent(
+                play_mode="physics_unwelded_sapling_planting_neural"
+            )
+        )
+        self.assertEqual(plug.sapling_scene_layout, "ergo_t0_pinch24_well")
+        self.assertGreater(stub.reloads, reloads_2)
+        _reload_into_stub(plug, stub)
+
+        # 4. Preset #31 -> SetSceneOptionsEvent cleanly falls back play_mode without KeyError.
+        reloads_3 = stub.reloads
+        plug.on_set_scene_options(
+            user_messages.SetSceneOptionsEvent(covering="printed_polymer")
+        )
+        self.assertEqual(plug.assembly_scene, "")
+        self.assertEqual(plug.sapling_scene_layout, "v1")
+        self.assertEqual(plug.play_mode, "kinematic_play")
+        self.assertGreater(stub.reloads, reloads_3)
+        m_bare, d_bare = _reload_into_stub(plug, stub)
+        for _ in range(5):
+            ev = types.SimpleNamespace(model=m_bare, data=d_bare)
+            plug.on_pre_step(ev)
+            mujoco.mj_step(m_bare, d_bare)
+            plug.on_post_step(ev)
+
+        # 5. Defensive fail-closed guard if assembly ctrl is called on a bare model.
+        plug.play_mode = "physics_unwelded_sapling_planting_neural"
+        u_safe = plug._compute_assembly_qp_ctrl(m_bare, d_bare, 0.01)
+        self.assertEqual(plug._asm_status, "scene_missing")
+        self.assertTrue(np.allclose(u_safe, plug.tonic_level))
 
 
 if __name__ == "__main__":

@@ -124,12 +124,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: shard-1-rl-m20-m29
-            modules: tests.test_anthro_rl tests.test_anthro_rl_tools tests.test_anthro_m20 tests.test_anthro_m29
+          - name: shard-1-rl-m20-m29-m35
+            modules: tests.test_anthro_rl tests.test_anthro_rl_tools tests.test_anthro_m20 tests.test_anthro_m29 tests.test_anthro_m35
           - name: shard-2-m21-m22-m23-m30
             modules: tests.test_anthro_m21 tests.test_anthro_m22 tests.test_anthro_m23 tests.test_anthro_m30
-          - name: shard-3-m24-m25-m26-m32-m35
-            modules: tests.test_anthro_m24 tests.test_anthro_m25 tests.test_anthro_m26 tests.test_anthro_m32 tests.test_anthro_m35
+          - name: shard-3-m24-m25-m26-m32
+            modules: tests.test_anthro_m24 tests.test_anthro_m25 tests.test_anthro_m26 tests.test_anthro_m32
           - name: shard-4-m27-m28-m31-m33-m34
             modules: tests.test_anthro_m27 tests.test_anthro_m28 tests.test_anthro_m31 tests.test_anthro_m33 tests.test_anthro_m34
     steps:

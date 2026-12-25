@@ -1509,7 +1509,7 @@ def _record_sapling_planting_gru(num_frames: int) -> dict[str, Any]:
     )
     frame_skip = 5
     step_dt = float(model.opt.timestep) * frame_skip
-    s1_steps = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
+    s1_steps = int(pol["handoff_step"])
     total_steps = int(obs_builder.total_steps)
     sample_set = set(_select_sample_indices(total_steps, num_frames))
 
@@ -1519,10 +1519,13 @@ def _record_sapling_planting_gru(num_frames: int) -> dict[str, Any]:
     init_pz = float(data.body(pelvis_id).xpos[2])
     min_s2_pz = init_pz
     init_sap_z = float(data.body(sap_bid).xpos[2])
+    wb_z = float(compose_anthro_scene.WORKBENCH_SURFACE_Z)
     max_lift_m = 0.0
     peak_rb_n = 0.0
+    peak_tamp_n = 0.0
     tamp_l = 0
     tamp_r = 0
+    sap_floor_drop = False
 
     import numpy as np
 
@@ -1531,25 +1534,42 @@ def _record_sapling_planting_gru(num_frames: int) -> dict[str, Any]:
     for k in range(total_steps):
         obs = obs_builder.build(model, data, monitor, k)
         u = ra.step_any_policy_numpy(compiled, obs)
-        data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
+        data.ctrl[: wqp.ANTHRO_NU] = np.clip(u[: wqp.ANTHRO_NU], 0.0, 1.0)
         for _ in range(frame_skip):
             mujoco.mj_step(model, data)
             monitor.sample_substep(model, data)
-            max_lift_m = max(max_lift_m, float(data.body(sap_bid).xpos[2]) - init_sap_z)
+            sap_z = float(data.body(sap_bid).xpos[2])
+            max_lift_m = max(max_lift_m, sap_z - init_sap_z)
+            if sap_z < wb_z - 0.12:
+                sap_floor_drop = True
             in_s2 = k >= s1_steps
             if in_s2:
                 min_s2_pz = min(min_s2_pz, float(data.body(pelvis_id).xpos[2]))
+            rbf = 0.0
+            tf = 0.0
             for ci in range(int(data.ncon)):
                 con = data.contact[ci]
                 g1, g2 = int(con.geom1), int(con.geom2)
                 b1, b2 = int(model.geom_bodyid[g1]), int(model.geom_bodyid[g2])
-                if g1 in pot_gids or g2 in pot_gids:
+                if (g1 in pot_gids and b2 in hand_bids) or (g2 in pot_gids and b1 in hand_bids):
                     mujoco.mj_contactForce(model, data, ci, cf_arr)
-                    peak_rb_n = max(peak_rb_n, float(np.linalg.norm(cf_arr[:3])))
+                    rbf += float(wqp._det_norm(cf_arr[:3]))
                 if in_s2 and ((g1 == tamp_l_gid and b2 in hand_bids) or (g2 == tamp_l_gid and b1 in hand_bids)):
-                    tamp_l += 1
+                    mujoco.mj_contactForce(model, data, ci, cf_arr)
+                    fn = float(wqp._det_norm(cf_arr[:3]))
+                    if fn > 0.5:
+                        tamp_l += 1
+                        tf += fn
                 if in_s2 and ((g1 == tamp_r_gid and b2 in hand_bids) or (g2 == tamp_r_gid and b1 in hand_bids)):
-                    tamp_r += 1
+                    mujoco.mj_contactForce(model, data, ci, cf_arr)
+                    fn = float(wqp._det_norm(cf_arr[:3]))
+                    if fn > 0.5:
+                        tamp_r += 1
+                        tf += fn
+            if rbf > peak_rb_n:
+                peak_rb_n = rbf
+            if tf > peak_tamp_n:
+                peak_tamp_n = tf
         if k in sample_set:
             _capture_sample(model, data, prop_bids, qpos_seq, prop_pos_seq, prop_quat_seq)
 
@@ -1559,12 +1579,13 @@ def _record_sapling_planting_gru(num_frames: int) -> dict[str, Any]:
     xy_err_mm = 1000.0 * math.hypot(
         float(spos[0]) - float(planter_xy[0]), float(spos[1]) - float(planter_xy[1])
     )
-    wb_z = float(compose_anthro_scene.WORKBENCH_SURFACE_Z)
     z_err_mm = 1000.0 * abs(float(spos[2]) - (wb_z + float(spp.PLANTER_BASE_THICKNESS_M)))
     stem_cos = float(data.body(sap_bid).xmat.reshape(3, 3)[2, 2])
     crouch_mm = max(0.0, (init_pz - min_s2_pz) * 1000.0)
+    upright_recovery_err_mm = abs(float(data.body(pelvis_id).xpos[2]) - init_pz) * 1000.0
     passed = bool(
         rig_sum["nan_free"]
+        and not sap_floor_drop
         and max_lift_m * 1000.0 >= 50.0
         and xy_err_mm <= 36.0
         and z_err_mm <= 18.0
@@ -1572,7 +1593,9 @@ def _record_sapling_planting_gru(num_frames: int) -> dict[str, Any]:
         and peak_rb_n <= 85.0
         and tamp_l > 0
         and tamp_r > 0
+        and peak_tamp_n <= 80.0
         and crouch_mm >= 12.0
+        and upright_recovery_err_mm <= 22.0
         and rig_sum["tether_peak_tension_n"] <= 1.0
         and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.78
         and end_tilt <= 8.5
@@ -1601,7 +1624,9 @@ def _record_sapling_planting_gru(num_frames: int) -> dict[str, Any]:
             "planter_z_err_mm": round(z_err_mm, 3),
             "stem_upright_cos": round(stem_cos, 4),
             "peak_rootball_n": round(peak_rb_n, 2),
+            "peak_tamp_n": round(peak_tamp_n, 2),
             "crouch_mm": round(crouch_mm, 2),
+            "upright_recovery_err_mm": round(upright_recovery_err_mm, 2),
             "tamp_l": int(tamp_l),
             "tamp_r": int(tamp_r),
             "wood_used": False,

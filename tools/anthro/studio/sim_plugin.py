@@ -946,6 +946,64 @@ class AnthroSimPlugin(plugin.SimPlugin):
     def _is_assembly_mode(mode: str) -> bool:
         return user_messages.is_assembly_mode(mode)
 
+    _PLAY_MODE_TO_PRESET: dict[str, str] = {
+        "physics_vial_to_tote_qp": "pick_place_vial_to_tote",
+        "physics_bimanual_tote_qp": "bimanual_tote_lift",
+        "physics_tactile_bimanual_tote_qp": "tactile_bimanual_tote",
+        "physics_stand_balance_qp": "unwelded_stand_balance",
+        "physics_unwelded_pick_place_qp": "unwelded_pick_place",
+        "physics_unwelded_vial_to_tote_qp": "unwelded_vial_to_tote",
+        "physics_unwelded_bimanual_tote_qp": "unwelded_bimanual_tote",
+        "physics_unwelded_chained_workflow_qp": "unwelded_chained_workflow",
+        "physics_unwelded_bipedal_step_qp": "unwelded_bipedal_step",
+        "physics_unwelded_bipedal_step_neural": "unwelded_bipedal_step_neural",
+        "physics_unwelded_yaw_turn_qp": "unwelded_yaw_turn",
+        "physics_unwelded_loco_manip_qp": "unwelded_walk_and_pick",
+        "physics_unwelded_lunar_step_qp": "unwelded_lunar_step",
+        "physics_unwelded_lunar_step_neural": "unwelded_lunar_step_neural",
+        "physics_unwelded_martian_step_neural": "unwelded_martian_step_neural",
+        "physics_unwelded_soccer_goalie_qp": "unwelded_soccer_goalie",
+        "physics_unwelded_tennis_rally_qp": "unwelded_tennis_rally",
+        "physics_unwelded_tennis_rally_neural": "unwelded_tennis_rally_neural",
+        "physics_unwelded_fruit_juicing_qp": "unwelded_fruit_juicing",
+        "physics_unwelded_fruit_juicing_neural": "unwelded_fruit_juicing_neural",
+        "physics_unwelded_pancake_cooking_qp": "unwelded_pancake_cooking",
+        "physics_unwelded_pancake_cooking_neural": "unwelded_pancake_cooking_neural",
+        "physics_unwelded_laundry_handling_qp": "unwelded_laundry_handling",
+        "physics_unwelded_laundry_handling_neural": "unwelded_laundry_handling_neural",
+        "physics_unwelded_modular_assembly_qp": "unwelded_modular_assembly",
+        "physics_unwelded_modular_assembly_neural": "unwelded_modular_assembly_neural",
+        "physics_unwelded_sapling_planting_qp": "unwelded_sapling_planting",
+        "physics_unwelded_sapling_planting_neural": "unwelded_sapling_planting_neural",
+    }
+
+    def _resolve_controller_kind(self) -> str:
+        if self._is_neural_task_mode(self.play_mode):
+            active_ctrl: Any = None
+            if self._is_assembly_mode(self.play_mode):
+                active_ctrl = self._asm_controller
+            elif self._is_domestic_mode(self.play_mode):
+                active_ctrl = self._dom_controller
+            elif self._is_sports_mode(self.play_mode):
+                active_ctrl = self._sp_controller
+            elif self._is_bipedal_step_mode(self.play_mode):
+                active_ctrl = self._st_controller
+            if active_ctrl is not None and hasattr(active_ctrl, "controller_kind"):
+                return str(active_ctrl.controller_kind)
+            if self.play_mode in (
+                "physics_unwelded_fruit_juicing_neural",
+                "physics_unwelded_sapling_planting_neural",
+            ):
+                return "neural_hierarchical_gru"
+            return "neural_gru"
+        if self._is_kinematic_mode(self.play_mode):
+            return "kinematic"
+        if self._is_policy_mode(self.play_mode):
+            return "neural_mlp"
+        if self.play_mode == "physics_tonic":
+            return "tonic"
+        return "qp"
+
     @staticmethod
     def _is_balance_mode(mode: str) -> bool:
         return user_messages.is_balance_mode(mode)
@@ -3422,6 +3480,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
     def _compute_assembly_qp_ctrl(
         self, model: mujoco.MjModel, data: mujoco.MjData, dt_ctrl: float
     ) -> np.ndarray:
+        req_body = (
+            "polymer_wall_panel"
+            if self.play_mode
+            in (
+                "physics_unwelded_modular_assembly_qp",
+                "physics_unwelded_modular_assembly_neural",
+            )
+            else "potted_sapling"
+        )
+        if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, req_body) < 0:
+            self._asm_phase = "scene_missing"
+            self._asm_status = "scene_missing"
+            return np.full(ANTHRO_NU, float(self.tonic_level), dtype=np.float64)
         asm_mod, controller, monitor = self._ensure_assembly_qp(model, data)
         t0 = 0.0 if self._asm_start_time is None else float(self._asm_start_time)
         elapsed = max(0.0, float(data.time) - t0)
@@ -3700,6 +3771,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if sim_t < t0 - 1e-9:
                 self._reset_assembly_state()
                 return
+            is_neural_asm = self._is_neural_task_mode(self.play_mode)
             if restore_state and self._asm_ctrl_history:
                 matching = [
                     entry for entry in self._asm_ctrl_history if entry[0] <= sim_t + 1e-9
@@ -3708,6 +3780,14 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     grid_t, _, st_b, st_a = matching[-1]
                     use_state = st_b if sim_t <= grid_t + 1e-9 else st_a
                     self._asm_controller.restore_state(use_state)
+                    if (
+                        is_neural_asm
+                        and isinstance(use_state, dict)
+                        and "_monitor_last_step" in use_state
+                    ):
+                        self._asm_monitor.last_step = dict(
+                            use_state["_monitor_last_step"]
+                        )
             if self.play_mode in (
                 "physics_unwelded_modular_assembly_qp",
                 "physics_unwelded_modular_assembly_neural",
@@ -3715,7 +3795,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 asm_mod, _ = _get_fresh_modular_assembly()
             else:
                 asm_mod, _ = _get_fresh_sapling_planting()
-            rig_snap = self._asm_monitor.sample_substep(model, data)
+            rig_snap = (
+                dict(self._asm_monitor.last_step)
+                if is_neural_asm
+                else self._asm_monitor.sample_substep(model, data)
+            )
             self._update_assembly_telemetry(
                 asm_mod, model, data, self._asm_controller.last_info, rig_snap
             )
@@ -4234,27 +4318,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ),
             assembly_status=(self._asm_status if is_asm else ""),
             sapling_scene_layout=str(self.sapling_scene_layout),
-            controller_kind=(
-                "neural_hierarchical_gru"
-                if self.play_mode
-                in (
-                    "physics_unwelded_fruit_juicing_neural",
-                    "physics_unwelded_sapling_planting_neural",
-                )
-                else (
-                    "neural_gru"
-                    if self._is_neural_task_mode(self.play_mode)
-                    else (
-                        "kinematic"
-                        if self._is_kinematic_mode(self.play_mode)
-                        else (
-                            "neural_mlp"
-                            if self._is_policy_mode(self.play_mode)
-                            else ("tonic" if self.play_mode == "physics_tonic" else "qp")
-                        )
-                    )
-                )
-            ),
+            controller_kind=self._resolve_controller_kind(),
         )
 
     def _publish_snapshot(
@@ -4523,6 +4587,19 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self.domestic_scene = ""
             self.assembly_scene = ""
             self.sapling_scene_layout = "v1"
+            if (
+                self._is_sports_mode(self.play_mode)
+                or self._is_domestic_mode(self.play_mode)
+                or self._is_assembly_mode(self.play_mode)
+            ):
+                self.play_mode = "kinematic_play"
+                self._reset_qp_state()
+                self._last_policy_ctrl = None
+                self._last_policy_ctrl_time = None
+                self._history_scrubbed = False
+                self._kinematic_dirty = True
+                self._applied_kinematic_key = None
+                self._pending_physics_init = False
             self._overlay_applied_model_id = -1
             self._active_preset = self._resolve_active_preset()
             self.handle.reload()
@@ -4566,6 +4643,36 @@ class AnthroSimPlugin(plugin.SimPlugin):
             return
         prev_mode = self.play_mode
         new_mode = event.play_mode
+        if (
+            self._is_sports_mode(new_mode)
+            or self._is_domestic_mode(new_mode)
+            or self._is_assembly_mode(new_mode)
+        ):
+            target_preset = self._PLAY_MODE_TO_PRESET.get(new_mode)
+            spec = (
+                getattr(user_messages, "WORKBENCH_PRESET_SPECS", {}).get(target_preset)
+                if target_preset
+                else None
+            )
+            if spec is not None and target_preset is not None:
+                req_sports = str(spec.get("sports_scene", ""))
+                req_domestic = str(spec.get("domestic_scene", ""))
+                req_assembly = str(spec.get("assembly_scene", ""))
+                req_asm_pin = bool(spec.get("assembly_include_pin_stage", True))
+                req_sap_layout = str(spec.get("sapling_scene_layout", "v1"))
+                req_weld = bool(spec["pelvis_weld_stand"])
+                if (
+                    req_sports != self.sports_scene
+                    or req_domestic != self.domestic_scene
+                    or req_assembly != self.assembly_scene
+                    or req_asm_pin != self.assembly_include_pin_stage
+                    or req_sap_layout != self.sapling_scene_layout
+                    or req_weld != self.pelvis_weld_stand
+                ):
+                    self.on_apply_preset(
+                        user_messages.ApplyPresetEvent(preset=target_preset)
+                    )
+                    return
         self.play_mode = new_mode
         if (
             new_mode == "physics_smoke_untrained"
@@ -4679,20 +4786,6 @@ class AnthroSimPlugin(plugin.SimPlugin):
         new_weld = bool(spec["pelvis_weld_stand"])
         new_dyn = bool(spec["dynamic_props"])
         new_mode = str(spec["play_mode"])
-        if (
-            new_mode == "physics_unwelded_sapling_planting_neural"
-            and "sapling_scene_layout" not in spec
-        ):
-            from tools.anthro.studio import neural_task_controller as ntc
-
-            pol_path = resolve_policy_rel_path(
-                ntc.PROMOTED_STUDIO_NEURAL_POLICIES["sapling_planting"], REPO_ROOT
-            )
-            if pol_path is not None:
-                sap_mod, _ = _get_fresh_sapling_planting()
-                new_sap_layout = sap_mod.sapling_scene_layout_from_policy(
-                    json.loads(pol_path.read_text(encoding="ascii"))
-                )
         new_clip = str(spec.get("clip", "stand_neutral"))
         new_hand = str(spec.get("hand_posture", "open"))
 
@@ -4766,64 +4859,9 @@ class AnthroSimPlugin(plugin.SimPlugin):
         self, event: user_messages.ReplayPickPlaceEvent
     ) -> None:
         del event
-        if self.play_mode == "physics_vial_to_tote_qp":
-            target_preset = "pick_place_vial_to_tote"
-        elif self.play_mode == "physics_bimanual_tote_qp":
-            target_preset = "bimanual_tote_lift"
-        elif self.play_mode == "physics_tactile_bimanual_tote_qp":
-            target_preset = "tactile_bimanual_tote"
-        elif self.play_mode == "physics_stand_balance_qp":
-            target_preset = "unwelded_stand_balance"
-        elif self.play_mode == "physics_unwelded_pick_place_qp":
-            target_preset = "unwelded_pick_place"
-        elif self.play_mode == "physics_unwelded_vial_to_tote_qp":
-            target_preset = "unwelded_vial_to_tote"
-        elif self.play_mode == "physics_unwelded_bimanual_tote_qp":
-            target_preset = "unwelded_bimanual_tote"
-        elif self.play_mode == "physics_unwelded_chained_workflow_qp":
-            target_preset = "unwelded_chained_workflow"
-        elif self.play_mode == "physics_unwelded_bipedal_step_qp":
-            target_preset = "unwelded_bipedal_step"
-        elif self.play_mode == "physics_unwelded_bipedal_step_neural":
-            target_preset = "unwelded_bipedal_step_neural"
-        elif self.play_mode == "physics_unwelded_yaw_turn_qp":
-            target_preset = "unwelded_yaw_turn"
-        elif self.play_mode == "physics_unwelded_loco_manip_qp":
-            target_preset = "unwelded_walk_and_pick"
-        elif self.play_mode == "physics_unwelded_lunar_step_qp":
-            target_preset = "unwelded_lunar_step"
-        elif self.play_mode == "physics_unwelded_lunar_step_neural":
-            target_preset = "unwelded_lunar_step_neural"
-        elif self.play_mode == "physics_unwelded_martian_step_neural":
-            target_preset = "unwelded_martian_step_neural"
-        elif self.play_mode == "physics_unwelded_soccer_goalie_qp":
-            target_preset = "unwelded_soccer_goalie"
-        elif self.play_mode == "physics_unwelded_tennis_rally_qp":
-            target_preset = "unwelded_tennis_rally"
-        elif self.play_mode == "physics_unwelded_tennis_rally_neural":
-            target_preset = "unwelded_tennis_rally_neural"
-        elif self.play_mode == "physics_unwelded_fruit_juicing_qp":
-            target_preset = "unwelded_fruit_juicing"
-        elif self.play_mode == "physics_unwelded_fruit_juicing_neural":
-            target_preset = "unwelded_fruit_juicing_neural"
-        elif self.play_mode == "physics_unwelded_pancake_cooking_qp":
-            target_preset = "unwelded_pancake_cooking"
-        elif self.play_mode == "physics_unwelded_pancake_cooking_neural":
-            target_preset = "unwelded_pancake_cooking_neural"
-        elif self.play_mode == "physics_unwelded_laundry_handling_qp":
-            target_preset = "unwelded_laundry_handling"
-        elif self.play_mode == "physics_unwelded_laundry_handling_neural":
-            target_preset = "unwelded_laundry_handling_neural"
-        elif self.play_mode == "physics_unwelded_modular_assembly_qp":
-            target_preset = "unwelded_modular_assembly"
-        elif self.play_mode == "physics_unwelded_modular_assembly_neural":
-            target_preset = "unwelded_modular_assembly_neural"
-        elif self.play_mode == "physics_unwelded_sapling_planting_qp":
-            target_preset = "unwelded_sapling_planting"
-        elif self.play_mode == "physics_unwelded_sapling_planting_neural":
-            target_preset = "unwelded_sapling_planting_neural"
-        else:
-            target_preset = "pick_place_tabletop"
+        target_preset = self._PLAY_MODE_TO_PRESET.get(
+            self.play_mode, "pick_place_tabletop"
+        )
         self.on_apply_preset(user_messages.ApplyPresetEvent(preset=target_preset))
 
     @messages.handler
