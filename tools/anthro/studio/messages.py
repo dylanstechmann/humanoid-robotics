@@ -80,6 +80,7 @@ PLAY_MODES: tuple[str, ...] = (
     "physics_unwelded_laundry_handling_neural",
     "physics_unwelded_modular_assembly_qp",
     "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_modular_assembly_mars_neural",
     "physics_unwelded_sapling_planting_qp",
     "physics_unwelded_sapling_planting_neural",
 )
@@ -144,6 +145,7 @@ NEURAL_TASK_MODES: tuple[str, ...] = (
     "physics_unwelded_pancake_cooking_neural",
     "physics_unwelded_laundry_handling_neural",
     "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_modular_assembly_mars_neural",
     "physics_unwelded_sapling_planting_neural",
 )
 
@@ -159,6 +161,7 @@ DOMESTIC_MODES: tuple[str, ...] = (
 ASSEMBLY_MODES: tuple[str, ...] = (
     "physics_unwelded_modular_assembly_qp",
     "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_modular_assembly_mars_neural",
     "physics_unwelded_sapling_planting_qp",
     "physics_unwelded_sapling_planting_neural",
 )
@@ -187,6 +190,7 @@ BALANCE_MODES: tuple[str, ...] = (
     "physics_unwelded_laundry_handling_neural",
     "physics_unwelded_modular_assembly_qp",
     "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_modular_assembly_mars_neural",
     "physics_unwelded_sapling_planting_qp",
     "physics_unwelded_sapling_planting_neural",
 )
@@ -223,6 +227,7 @@ PHYSICS_MODES: tuple[str, ...] = (
     "physics_unwelded_laundry_handling_neural",
     "physics_unwelded_modular_assembly_qp",
     "physics_unwelded_modular_assembly_neural",
+    "physics_unwelded_modular_assembly_mars_neural",
     "physics_unwelded_sapling_planting_qp",
     "physics_unwelded_sapling_planting_neural",
 )
@@ -325,6 +330,7 @@ WORKBENCH_PRESETS: tuple[str, ...] = (
     "unwelded_laundry_handling_neural",
     "unwelded_modular_assembly",
     "unwelded_modular_assembly_neural",
+    "unwelded_modular_assembly_mars_neural",
     "unwelded_sapling_planting",
     "unwelded_sapling_planting_neural",
 )
@@ -717,6 +723,24 @@ WORKBENCH_PRESET_SPECS: dict[str, dict[str, object]] = {
         "hand_posture": "open",
         "policy_relpath": (
             "robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json"
+        ),
+    },
+    "unwelded_modular_assembly_mars_neural": {
+        "label": "Modular Assembly Mars 0.378 g (Neural GRU)",
+        "include_workbench": True,
+        "include_tote": False,
+        "include_prop": False,
+        "pelvis_weld_stand": False,
+        "dynamic_props": True,
+        "physical_covering": "printed_polymer",
+        "gravity_g": 0.378,
+        "assembly_scene": "modular_plastic_assembly",
+        "assembly_include_pin_stage": False,
+        "play_mode": "physics_unwelded_modular_assembly_mars_neural",
+        "clip": "stand_neutral",
+        "hand_posture": "open",
+        "policy_relpath": (
+            "robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_mars_gru_colab.json"
         ),
     },
     "unwelded_sapling_planting": {

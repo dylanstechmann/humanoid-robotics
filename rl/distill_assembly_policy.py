@@ -151,17 +151,23 @@ def _step_assembly_episode(
     push_t0 = float(push_start_s)
     push_t1 = push_t0 + float(push_duration_s)
 
+    from rl import neural_obs as _nobs_dart
+
     dart_pushes: list[tuple[int, int, np.ndarray]] = []
-    # Sapling Stage-1 (k < 1070) has zero pushes in heldout_eval (pushes start at 10.5-12.2 s),
-    # so avoid slamming the robot with 16-26 N lateral forces mid-pinch during Stage-1 collection.
+    # Sapling Stage-1 (k < handoff_step) has zero pushes in heldout_eval,
+    # so avoid slamming the robot with lateral forces mid-pinch during Stage-1 collection.
+    offworld_dart = abs(float(gravity_g) - 1.0) > 1e-3
     sapling_s1_only = bool(
         task == "sapling_planting"
         and stop_step is not None
-        and int(stop_step) <= sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
+        and int(stop_step)
+        <= _nobs_dart.default_sapling_planting_handoff_step(gravity_g=gravity_g)
     )
-    if float(dart_push_n) > 1e-6 and rng is not None and not sapling_s1_only:
-        p_lo = int(handoff_step) + 10 if (stage1_compiled is not None and handoff_step is not None) else 45
-        for p_start in range(p_lo, max(p_lo + 1, int(total_steps) - 70), 150):
+    if float(dart_push_n) > 1e-6 and rng is not None and (offworld_dart or not sapling_s1_only):
+        p_lo = int(handoff_step) + 10 if (stage1_compiled is not None and handoff_step is not None) else (35 if offworld_dart else 45)
+        p_stride = 160 if offworld_dart else 150
+        p_end = int(stop_step) - 50 if (sapling_s1_only and stop_step is not None) else (int(total_steps) - 70)
+        for p_start in range(p_lo, max(p_lo + 1, p_end), p_stride):
             s0 = max(20, p_start + int(rng.integers(-18, 19)))
             ang = float(rng.uniform(0.0, 2.0 * math.pi))
             mag = float(rng.uniform(0.55 * float(dart_push_n), float(dart_push_n)))
@@ -207,13 +213,15 @@ def _step_assembly_episode(
     min_pz = init_pz
     min_s2_pz = init_pz
     max_tilt = 0.0
+    from rl import neural_obs
+
     tamp_l = 0
     tamp_r = 0
     peak_rb_n = 0.0
     peak_tamp_n = 0.0
     nan_free = True
     s1_steps_ref = (
-        sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
+        neural_obs.default_sapling_planting_handoff_step(gravity_g=gravity_g)
         if task == "sapling_planting"
         else int(total_steps)
     )
@@ -325,25 +333,45 @@ def _step_assembly_episode(
                     1.0,
                 )
 
-            if collect and u_teacher is not None and c_lo <= k < c_hi:
+            offworld_step = abs(float(gravity_g) - 1.0) > 1e-6
+            in_env_collect = True
+            if offworld_step:
+                tilt_c = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+                teth_c = float(monitor.last_step.get("tether_tension_n", 0.0) or 0.0)
+                in_env_collect = bool(
+                    math.isfinite(pz)
+                    and math.isfinite(tilt_c)
+                    and pz >= 0.78
+                    and tilt_c <= 20.0
+                    and teth_c <= 15.0
+                )
+            if collect and u_teacher is not None and c_lo <= k < c_hi and in_env_collect:
                 obs_list.append(obs)
                 act_list.append(u_teacher.astype(np.float32))
                 step_w = 1.0
                 if task == "modular_plastic_assembly" and float(dock_window_weight) > 1.0:
-                    # Emphasize bimanual pinch-lift (220..460) and precision dock/lower/release (460..860)
+                    # Emphasize bimanual pinch-lift and precision dock/lower/release
                     # on man_branch only via branch-split BPTT while keeping bal_branch = 1.0x!
-                    if 460 <= k < 860:
+                    m_scale = float(total_steps) / 1093.0
+                    k_lo1 = int(round(220.0 * m_scale))
+                    k_mid = int(round(460.0 * m_scale))
+                    k_hi1 = int(round(860.0 * m_scale))
+                    if k_mid <= k < k_hi1:
                         step_w = float(dock_window_weight)
-                    elif 220 <= k < 460:
+                    elif k_lo1 <= k < k_mid:
                         step_w = max(1.0, 0.70 * float(dock_window_weight))
                 elif (
                     task == "sapling_planting"
                     and float(pinch_window_weight) > 1.0
                     and k < s1_steps_ref
                 ):
-                    if 160 <= k < 610:
+                    s1_scale = float(s1_steps_ref) / 1070.0
+                    p_lo = int(round(160.0 * s1_scale))
+                    p_hi = int(round(610.0 * s1_scale))
+                    p_rel = int(round(850.0 * s1_scale))
+                    if p_lo <= k < p_hi:
                         step_w = float(pinch_window_weight)
-                    elif 850 <= k < 1070:
+                    elif p_rel <= k < s1_steps_ref:
                         step_w = max(1.0, 0.75 * float(pinch_window_weight))
                 elif (
                     task == "sapling_planting"
@@ -433,6 +461,8 @@ def _step_assembly_episode(
                     peak_tamp_n = tf
 
         if not nan_free or (collect and min_pz < 0.62):
+            break
+        if collect and abs(float(gravity_g) - 1.0) > 1e-6 and (min_pz < 0.72 or max_tilt > 26.0):
             break
         if collect and in_frozen_s1:
             pz_chk = float(data.body(pelvis_id).xpos[2])
@@ -526,7 +556,9 @@ def _step_assembly_episode(
     return out
 
 
-def _sapling_stage1_clean_seated(res: dict[str, Any]) -> bool:
+def _sapling_stage1_clean_seated(
+    res: dict[str, Any], *, covering: str = "elastomer_rubber"
+) -> bool:
     """Return True iff a Stage-1 sapling_planting rollout cleanly lifted & seated upright."""
     return bool(
         res.get("nan_free", False)
@@ -536,7 +568,10 @@ def _sapling_stage1_clean_seated(res: dict[str, Any]) -> bool:
         and float(res.get("upright_cos", 0.0)) >= 0.96
         and float(res.get("peak_rb_n", 999.0)) <= 85.0
         and float(res.get("peak_tether_tension_n", 999.0)) <= 1.0
-        and int(res.get("non_rubber_floor_contacts", 0)) == 0
+        and (
+            covering != "elastomer_rubber"
+            or int(res.get("non_rubber_floor_contacts", 0)) == 0
+        )
     )
 
 
@@ -583,6 +618,13 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
             )
         )
     )
+    modular_teacher_profile = mpa.resolve_modular_teacher_profile(
+        str(
+            payload.get(
+                "modular_teacher_profile", mpa.DEFAULT_MODULAR_TEACHER_PROFILE
+            )
+        )
+    )
 
     compiled = ra.compile_any_policy_numpy(policy_dict) if policy_dict is not None else None
     stage1_compiled = (
@@ -620,9 +662,10 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
             gravity_g=gravity_g,
             include_pin_stage=False,
             use_initial_pose_feedback=use_pose_fb,
+            teacher_profile=modular_teacher_profile,
         )
         teacher.reset(0.05, 0.0, data=d)
-        steps = min(max_steps, int(teacher.total_steps) + 20)
+        steps = min(max_steps, int(teacher.total_steps) + 40)
         res = _step_assembly_episode(
             task=task,
             model=m,
@@ -760,7 +803,7 @@ def _collect_worker(payload: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, di
         )
         obs = res.pop("obs")
         act = res.pop("act")
-        clean_ok = _sapling_stage1_clean_seated(res)
+        clean_ok = _sapling_stage1_clean_seated(res, covering=covering)
         res["s1_clean_seated"] = bool(clean_ok)
         res["s1_teacher_attempt"] = int(att_idx)
         res["s1_teacher_fb"] = bool(att_fb)
@@ -782,20 +825,43 @@ def evaluate_assembly_policy(
     policy: dict[str, Any],
     *,
     task: str,
+    gravity_g: float | None = None,
+    covering: str | None = None,
 ) -> dict[str, Any]:
-    """Run independent pure zero-QP float64 CPU multi-trial evaluation for an M23/M24 policy."""
+    """Run independent pure zero-QP float64 CPU multi-trial evaluation for an M23/M24/M36 policy."""
+    from rl import heldout_eval as he, neural_obs
+
     compiled = ra.compile_any_policy_numpy(policy)
     trials: dict[str, dict[str, Any]] = {}
     passed_count = 0
+    tm = (policy.get("training_metadata") or {}) if isinstance(policy, dict) else {}
+    g_val = float(gravity_g) if gravity_g is not None else float(tm.get("gravity_g", 1.0))
+    cov_val = (
+        str(covering)
+        if covering is not None
+        else (
+            str(tm["covering"])
+            if isinstance(tm, dict) and tm.get("covering")
+            else he.default_assembly_covering_for_gravity(g_val)
+        )
+    )
+    offworld = abs(g_val - 1.0) > 1e-6
 
     if task == "modular_plastic_assembly":
-        eval_specs = (
-            ("nominal_earth", 1.0, "elastomer_rubber", 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
-            ("perturbed_nudge", 1.0, "elastomer_rubber", 1.0, 0.004, -0.003, (30.0, 0.0, 0.0), 5.10),
-            ("heavy_1p8kg", 1.0, "elastomer_rubber", 1.50, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
-        )
-        bm_steps = dict(mpa.DEFAULT_STAGE1_PHASE_STEPS)
-        bm_steps["settle"] = max(int(bm_steps.get("settle", 90)), 140)
+        if offworld:
+            cp = (12.0, 0.0, 0.0) if g_val < 0.25 else (20.0, 0.0, 0.0)
+            ct = 8.0 if g_val < 0.25 else 7.5
+            eval_specs = (
+                ("nominal_offworld", g_val, cov_val, 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
+                ("heavy_panel", g_val, cov_val, 1.50, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
+                ("perturbed_nudge", g_val, cov_val, 1.0, 0.004, -0.003, cp, ct),
+            )
+        else:
+            eval_specs = (
+                ("nominal_earth", 1.0, cov_val, 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
+                ("perturbed_nudge", 1.0, cov_val, 1.0, 0.004, -0.003, (30.0, 0.0, 0.0), 5.10),
+                ("heavy_1p8kg", 1.0, cov_val, 1.50, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
+            )
         for name, g, cov, ms, dx, dy, pf, pt in eval_specs:
             spec, _ = mpa.build_modular_assembly_scene_spec(
                 gravity_g=g,
@@ -814,7 +880,7 @@ def evaluate_assembly_policy(
             rig_cfg = shr.SafetyHarnessConfig(enable_tether=True, tether_slack_m=0.28, court_protection=True, court_covering=cov, gravity_g=g)
             mon = shr.SafetyRigMonitor(m, rig_cfg)
             mon.reset()
-            steps = sum(int(v) for v in bm_steps.values()) + 40
+            steps = neural_obs.default_modular_assembly_total_steps(gravity_g=g)
             res = _step_assembly_episode(
                 task=task, model=m, data=d, monitor=mon, compiled=compiled, teacher=None,
                 beta=0.0, total_steps=steps, gravity_g=g, covering=cov,
@@ -825,11 +891,18 @@ def evaluate_assembly_policy(
                 passed_count += 1
     else:
         sap_layout = spp.sapling_scene_layout_from_policy(policy)
-        eval_specs = (
-            ("nominal_earth", 1.0, "elastomer_rubber", 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
-            ("perturbed_wet", 1.0, "elastomer_rubber", 1.15, 0.002, -0.002, (0.0, 0.0, 0.0), 0.0),
-            ("mid_tamp_nudge", 1.0, "elastomer_rubber", 1.0, 0.0, 0.0, (30.0, 0.0, 0.0), 11.40),
-        )
+        if offworld:
+            eval_specs = (
+                ("nominal_offworld", g_val, cov_val, 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
+                ("perturbed_wet", g_val, cov_val, 1.15, 0.002, -0.002, (0.0, 0.0, 0.0), 0.0),
+                ("mid_tamp_nudge", g_val, cov_val, 1.0, 0.0, 0.0, (20.0, 0.0, 0.0), 17.4),
+            )
+        else:
+            eval_specs = (
+                ("nominal_earth", 1.0, cov_val, 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0),
+                ("perturbed_wet", 1.0, cov_val, 1.15, 0.002, -0.002, (0.0, 0.0, 0.0), 0.0),
+                ("mid_tamp_nudge", 1.0, cov_val, 1.0, 0.0, 0.0, (30.0, 0.0, 0.0), 11.40),
+            )
         for name, g, cov, ms, dx, dy, pf, pt in eval_specs:
             spec, _ = spp.build_sapling_planting_scene_spec(
                 gravity_g=g,
@@ -848,11 +921,10 @@ def evaluate_assembly_policy(
             rig_cfg = shr.SafetyHarnessConfig(enable_tether=True, tether_slack_m=0.30, court_protection=True, court_covering=cov, gravity_g=g)
             mon = shr.SafetyRigMonitor(m, rig_cfg)
             mon.reset()
-            s1_n = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
-            s2_n = int(round(sum(dur for _, dur in spp.SAPLING_STAGE2_PHASES) / 0.01))
+            steps = neural_obs.default_sapling_planting_total_steps(gravity_g=g)
             res = _step_assembly_episode(
                 task=task, model=m, data=d, monitor=mon, compiled=compiled, teacher=None,
-                beta=0.0, total_steps=s1_n + s2_n + 30, gravity_g=g, covering=cov,
+                beta=0.0, total_steps=steps, gravity_g=g, covering=cov,
                 push_force_n=pf, push_start_s=pt, push_duration_s=0.15 if pt > 0 else 0.0,
             )
             trials[name] = res
@@ -862,6 +934,8 @@ def evaluate_assembly_policy(
     total = len(trials)
     return {
         "task": task,
+        "gravity_g": round(float(g_val), 4),
+        "covering": cov_val,
         "passed_count": int(passed_count),
         "total_trials": int(total),
         "passed": bool(passed_count == total and total > 0),
@@ -928,9 +1002,10 @@ def _eval_sapling_stage1_hybrid_worker(
         teacher_profile=sap_teacher_profile,
     )
     teacher.reset(0.05, 0.0)
+    from rl import neural_obs
+
     s1_comp = ra.compile_any_policy_numpy(stage1_pol)
-    s1_n = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
-    s2_n = int(round(sum(float(dur) for _, dur in spp.SAPLING_STAGE2_PHASES) / 0.01))
+    tot_n = neural_obs.default_sapling_planting_total_steps(gravity_g=g)
     res = _step_assembly_episode(
         task="sapling_planting",
         model=m,
@@ -939,7 +1014,7 @@ def _eval_sapling_stage1_hybrid_worker(
         compiled=None,
         teacher=teacher,
         beta=1.0,
-        total_steps=s1_n + s2_n + 30,
+        total_steps=tot_n,
         gravity_g=g,
         covering=cov,
         push_force_n=pf,
@@ -960,10 +1035,14 @@ def evaluate_sapling_stage1_hybrid(
     stage2_high_clearance: bool = False,
     sapling_scene_layout: str | None = None,
     sapling_teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE,
+    gravity_g: float = 1.0,
+    covering: str | None = None,
     specs: list[dict[str, Any]] | None = None,
     workers: int = 4,
 ) -> dict[str, Any]:
     """Verify sapling Skill-1 GRU handoff contract by continuing Stage 2 with the QP teacher."""
+    from rl import heldout_eval as he
+
     resolved_layout = (
         spp.resolve_sapling_scene_layout(sapling_scene_layout).name
         if sapling_scene_layout is not None
@@ -972,12 +1051,26 @@ def evaluate_sapling_stage1_hybrid(
     resolved_teacher_profile = spp.resolve_sapling_teacher_profile(
         sapling_teacher_profile
     )
+    g_val = float(gravity_g)
+    cov_val = (
+        str(covering)
+        if covering is not None
+        else he.default_assembly_covering_for_gravity(g_val)
+    )
+    offworld = abs(g_val - 1.0) > 1e-6
     if specs is None:
-        canon = (
-            ("nominal_earth", 1.0, "elastomer_rubber", 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0, 0.0),
-            ("perturbed_wet", 1.0, "elastomer_rubber", 1.15, 0.002, -0.002, (0.0, 0.0, 0.0), 0.0, 0.0),
-            ("mid_tamp_nudge", 1.0, "elastomer_rubber", 1.0, 0.0, 0.0, (30.0, 0.0, 0.0), 11.40, 0.15),
-        )
+        if offworld:
+            canon = (
+                ("nominal_offworld", g_val, cov_val, 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0, 0.0),
+                ("perturbed_wet", g_val, cov_val, 1.15, 0.002, -0.002, (0.0, 0.0, 0.0), 0.0, 0.0),
+                ("mid_tamp_nudge", g_val, cov_val, 1.0, 0.0, 0.0, (20.0, 0.0, 0.0), 17.4, 0.15),
+            )
+        else:
+            canon = (
+                ("nominal_earth", 1.0, cov_val, 1.0, 0.0, 0.0, (0.0, 0.0, 0.0), 0.0, 0.0),
+                ("perturbed_wet", 1.0, cov_val, 1.15, 0.002, -0.002, (0.0, 0.0, 0.0), 0.0, 0.0),
+                ("mid_tamp_nudge", 1.0, cov_val, 1.0, 0.0, 0.0, (30.0, 0.0, 0.0), 11.40, 0.15),
+            )
         jobs = [
             {
                 "name": name,
@@ -1167,12 +1260,16 @@ def distill_assembly_policy(
     lr: float = 1.5e-3,
     lr_decay: float = 0.90,
     beta_min: float = 0.05,
+    weight_decay: float = 1e-5,
+    init_policy_path: Path | str | None = None,
     workers: int = 4,
     device: str = "auto",
-    max_steps: int = 2000,
+    max_steps: int = 2600,
     out_path: Path | None = None,
     parity_out_path: Path | None = None,
     seed: int = 23,
+    gravity_g: float = 1.0,
+    covering: str | None = None,
     hierarchical: bool = False,
     stage1_rounds: int | None = None,
     stage2_rounds: int | None = None,
@@ -1192,15 +1289,27 @@ def distill_assembly_policy(
     stage1_reactive_grasp: bool = True,
     sapling_scene_layout: str = spp.DEFAULT_SAPLING_SCENE_LAYOUT,
     sapling_teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE,
+    modular_teacher_profile: str = mpa.DEFAULT_MODULAR_TEACHER_PROFILE,
 ) -> dict[str, Any]:
-    """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23/24 task."""
+    """Run DART + F0-weighted beta-annealed DAgger for a Milestone 23/24/36 task."""
+    from rl import heldout_eval as he
+
     if task not in SUPPORTED_ASSEMBLY_TASKS:
         raise ValueError(f"Unsupported assembly task {task!r}")
     if arch not in ("decoupled", "decoupled_gru", "mlp"):
         raise ValueError(f"Unsupported arch {arch!r}")
+    eff_grav = float(gravity_g)
+    eff_cov = (
+        str(covering)
+        if covering is not None
+        else he.default_assembly_covering_for_gravity(eff_grav)
+    )
     resolved_sapling_layout = spp.resolve_sapling_scene_layout(sapling_scene_layout).name
     resolved_teacher_profile = spp.resolve_sapling_teacher_profile(
         sapling_teacher_profile
+    )
+    resolved_modular_profile = mpa.resolve_modular_teacher_profile(
+        modular_teacher_profile
     )
     if (
         resolved_sapling_layout != spp.DEFAULT_SAPLING_SCENE_LAYOUT
@@ -1215,6 +1324,13 @@ def distill_assembly_policy(
     ):
         raise ValueError(
             "--sapling-teacher-profile is only supported with --task sapling_planting"
+        )
+    if (
+        resolved_modular_profile != mpa.DEFAULT_MODULAR_TEACHER_PROFILE
+        and task != "modular_plastic_assembly"
+    ):
+        raise ValueError(
+            "--modular-teacher-profile is only supported with --task modular_plastic_assembly"
         )
     resume_p = Path(resume_stage1_path) if resume_stage1_path is not None else None
     init_s1_p = Path(init_stage1_path) if init_stage1_path is not None else None
@@ -1304,10 +1420,13 @@ def distill_assembly_policy(
             stage1_reactive_grasp=bool(stage1_reactive_grasp),
             sapling_scene_layout=resolved_sapling_layout,
             sapling_teacher_profile=resolved_teacher_profile,
+            gravity_g=eff_grav,
+            covering=eff_cov,
             epochs=int(epochs),
             lr=float(lr),
             lr_decay=float(lr_decay),
             beta_min=float(beta_min),
+            weight_decay=float(weight_decay),
             workers=int(workers),
             device=str(device),
             max_steps=int(max_steps),
@@ -1342,18 +1461,41 @@ def distill_assembly_policy(
     except ImportError:
         use_torch = False
 
+    init_pol: dict[str, Any] | None = None
+    if init_policy_path is not None:
+        init_p = Path(init_policy_path)
+        init_pol = json.loads(init_p.read_text(encoding="ascii"))
+        ra.validate_recurrent_policy_dict(init_pol)
+        if str(init_pol.get("task", "")) != task:
+            raise ValueError(f"--init-policy task {init_pol.get('task')!r} != {task!r}")
+        if int(init_pol.get("obs_dim", -1)) != ASSEMBLY_OBS_DIM:
+            raise ValueError(f"--init-policy obs_dim {init_pol.get('obs_dim')!r} != {ASSEMBLY_OBS_DIM}")
+
     rng = np.random.default_rng(int(seed))
     trainer: Any
     if arch == "decoupled_gru":
         if not use_torch:
             raise RuntimeError("arch='decoupled_gru' requires PyTorch")
+        eff_bal_dim = (
+            int(init_pol["branches"]["balance"]["hidden_dim"])
+            if init_pol is not None
+            else int(gru_dim)
+        )
+        eff_man_dim = (
+            int(init_pol["branches"]["manip"]["hidden_dim"])
+            if init_pol is not None
+            else int(gru_dim)
+        )
         trainer = ra.DecoupledGRUSequenceTrainer(
             ASSEMBLY_OBS_DIM,
-            bal_dim=int(gru_dim),
-            man_dim=int(gru_dim),
+            bal_dim=eff_bal_dim,
+            man_dim=eff_man_dim,
             seed=seed,
             device=device,
+            weight_decay=float(weight_decay),
         )
+        if init_pol is not None:
+            trainer.load_branches_from_policy(init_pol)
     elif use_torch and arch == "decoupled":
         trainer = _DecoupledTorchTrainer(
             ASSEMBLY_OBS_DIM,
@@ -1374,18 +1516,38 @@ def distill_assembly_policy(
     all_act: list[np.ndarray] = []
     all_weights: list[np.ndarray] = []
     anchor_ep_count = 0
-    cur_policy: dict[str, Any] | None = None
+    cur_policy: dict[str, Any] | None = init_pol
     best_policy: dict[str, Any] | None = None
     best_eval: dict[str, Any] | None = None
     best_score = -1.0
     history: list[dict[str, Any]] = []
-    obs_mean = np.zeros(ASSEMBLY_OBS_DIM, dtype=np.float32)
-    obs_std = np.ones(ASSEMBLY_OBS_DIM, dtype=np.float32)
+    obs_mean = (
+        np.asarray(init_pol["obs_mean"], dtype=np.float32)
+        if init_pol is not None
+        else np.zeros(ASSEMBLY_OBS_DIM, dtype=np.float32)
+    )
+    obs_std = (
+        np.asarray(init_pol["obs_std"], dtype=np.float32)
+        if init_pol is not None
+        else np.ones(ASSEMBLY_OBS_DIM, dtype=np.float32)
+    )
 
+    offworld_main = abs(eff_grav - 1.0) > 1e-6
     for rd in range(int(rounds)):
-        beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.76 ** (rd - 1)))
-        dart_sig = 0.011 if rd == 0 else max(0.003, 0.010 * (0.85**rd))
-        dart_push = 18.0 if rd < 2 else 30.0
+        if init_pol is not None:
+            beta = max(float(beta_min), 0.35 * (0.76 ** rd))
+        else:
+            beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.76 ** (rd - 1)))
+        if offworld_main:
+            # Low-g positive-clipped Gaussian muscle noise topples the Mars teacher,
+            # whereas pure lateral torso pushes (dart_sig=0.0, dart_push=16-22 N) keep
+            # min_pz >= 0.93 while generating rich 2-8 deg tilt-recovery supervision so
+            # the balance GRU learns true closed-loop upright feedback from Round 0.
+            dart_sig = 0.0
+            dart_push = 16.0 if rd < 2 else 22.0
+        else:
+            dart_sig = 0.011 if rd == 0 else max(0.003, 0.010 * (0.85**rd))
+            dart_push = 18.0 if rd < 2 else 30.0
 
         n_eps_rd = (
             max(int(episodes_per_round), 10)
@@ -1397,7 +1559,7 @@ def distill_assembly_policy(
             ep_push_force: tuple[float, float, float] = (0.0, 0.0, 0.0)
             ep_push_start = 0.0
             ep_push_dur = 0.0
-            if rd == 0:
+            if rd == 0 and init_pol is None:
                 ep_beta = 1.0
                 use_dart = ep >= 3
             elif ep < 3:
@@ -1435,24 +1597,41 @@ def distill_assembly_policy(
                         ep_push_start = float(rng.uniform(10.5, 12.2))
                         ep_push_dur = 0.15
             else:
+                offworld = abs(eff_grav - 1.0) > 1e-6
                 if ep == 0:
                     dx, dy, ms = 0.0, 0.0, 1.0
                 elif ep == 1:
                     dx, dy, ms = 0.0, 0.0, 1.50
                 elif ep == 2:
                     dx, dy, ms = 0.004, -0.003, 1.0
-                    ep_push_force = (30.0, 0.0, 0.0)
-                    ep_push_start = 5.10
+                    ep_push_force = (
+                        (12.0, 0.0, 0.0)
+                        if eff_grav < 0.25
+                        else ((20.0, 0.0, 0.0) if offworld else (30.0, 0.0, 0.0))
+                    )
+                    ep_push_start = (
+                        8.0 if eff_grav < 0.25 else (7.5 if offworld else 5.10)
+                    )
                     ep_push_dur = 0.15
                 else:
                     dx = float(rng.uniform(-0.005, 0.005))
                     dy = float(rng.uniform(-0.004, 0.004))
                     ms = float(rng.uniform(0.95, 1.55))
                     if ep % 2 == 1:
-                        pmag = float(rng.uniform(15.0, 30.0))
+                        pmin, pmax = (
+                            (8.0, 16.0)
+                            if eff_grav < 0.25
+                            else ((12.0, 24.0) if offworld else (15.0, 30.0))
+                        )
+                        t0, t1 = (
+                            (7.0, 10.5)
+                            if eff_grav < 0.25
+                            else ((6.5, 9.5) if offworld else (4.2, 6.2))
+                        )
+                        pmag = float(rng.uniform(pmin, pmax))
                         pang = float(rng.uniform(0.0, 2.0 * math.pi))
                         ep_push_force = (pmag * math.cos(pang), pmag * math.sin(pang), 0.0)
-                        ep_push_start = float(rng.uniform(4.2, 6.2))
+                        ep_push_start = float(rng.uniform(t0, t1))
                         ep_push_dur = 0.15
             jobs.append(
                 {
@@ -1460,8 +1639,8 @@ def distill_assembly_policy(
                     "seed": int(seed * 1000 + rd * 100 + ep),
                     "beta": float(ep_beta),
                     "policy_dict": cur_policy,
-                    "gravity_g": 1.0,
-                    "covering": "elastomer_rubber",
+                    "gravity_g": eff_grav,
+                    "covering": eff_cov,
                     "dx_m": dx,
                     "dy_m": dy,
                     "mass_scale": ms,
@@ -1477,6 +1656,7 @@ def distill_assembly_policy(
                     "pinch_window_weight": float(pinch_window_weight),
                     "sapling_scene_layout": resolved_sapling_layout,
                     "sapling_teacher_profile": resolved_teacher_profile,
+                    "modular_teacher_profile": resolved_modular_profile,
                     "max_steps": int(max_steps),
                 }
             )
@@ -1491,9 +1671,18 @@ def distill_assembly_policy(
         for job, (o_ep, a_ep, res_ep) in zip(jobs, batch, strict=True):
             if o_ep.shape[0] <= 0:
                 continue
+            if offworld_main:
+                if float(job["beta"]) >= 0.999 and (
+                    float(res_ep.get("min_pelvis_z_m", 0.0)) < 0.76
+                    or float(res_ep.get("peak_tether_tension_n", 0.0)) > 80.0
+                ):
+                    continue
+                if o_ep.shape[0] < 40:
+                    continue
             if (
                 job["beta"] >= 0.999
                 and job["dart_sigma"] <= 0.0
+                and job["dart_push_n"] <= 0.0
                 and not bool(res_ep.get("passed", False))
             ):
                 continue
@@ -1511,7 +1700,7 @@ def distill_assembly_policy(
 
         x_all = np.concatenate(all_obs, axis=0)
         y_all = np.concatenate(all_act, axis=0)
-        if rd == 0:
+        if rd == 0 and init_pol is None:
             obs_mean = np.mean(x_all, axis=0).astype(np.float32)
             # M22 lesson: 1e-2 std floor prevents clipping pelvis pitch/roll beyond 0.6 deg.
             obs_std = np.maximum(np.std(x_all, axis=0), 1e-2).astype(np.float32)
@@ -1594,6 +1783,13 @@ def distill_assembly_policy(
                     "bal_pinch_weight": float(bal_pinch_weight),
                     "rescue_tilt_deg": float(rescue_tilt_deg),
                     "use_initial_pose_feedback": bool(use_initial_pose_feedback),
+                    "gravity_g": round(eff_grav, 4),
+                    "covering": eff_cov,
+                    **(
+                        {"modular_teacher_profile": resolved_modular_profile}
+                        if task == "modular_plastic_assembly"
+                        else {}
+                    ),
                     **(
                         {
                             "sapling_scene_layout": resolved_sapling_layout,
@@ -1659,6 +1855,8 @@ def distill_assembly_policy(
                     "man_hidden": list(man_hidden),
                     "hand_muscle_weight": float(hand_muscle_weight),
                     "bal_pinch_weight": float(bal_pinch_weight),
+                    "gravity_g": round(eff_grav, 4),
+                    "covering": eff_cov,
                     **(
                         {
                             "sapling_scene_layout": resolved_sapling_layout,
@@ -1670,18 +1868,20 @@ def distill_assembly_policy(
                     **loss_info,
                 },
             )
-        ev = evaluate_assembly_policy(cur_policy, task=task)
+        ev = evaluate_assembly_policy(
+            cur_policy, task=task, gravity_g=eff_grav, covering=eff_cov
+        )
         upright_cnt = sum(1 for r in ev["trials"].values() if float(r["min_pelvis_z_m"]) >= 0.78)
         sel_passed = 0
         sel_total = 0
         if int(select_heldout) > 0 and (ev["passed"] or upright_cnt >= ev["total_trials"]):
-            from rl import heldout_eval as he
-
             sel_ev = he.evaluate_heldout(
                 cur_policy,
                 task,
                 seed=int(seed) + 5000,
                 num_trials=int(select_heldout),
+                gravity_g=eff_grav,
+                covering=eff_cov,
                 workers=min(int(workers), int(select_heldout)),
             )
             sel_passed = int(sel_ev["passed_count"])
@@ -1784,10 +1984,13 @@ def _distill_hierarchical_sapling_planting(
     stage1_reactive_grasp: bool = True,
     sapling_scene_layout: str = spp.DEFAULT_SAPLING_SCENE_LAYOUT,
     sapling_teacher_profile: str = spp.DEFAULT_SAPLING_TEACHER_PROFILE,
+    gravity_g: float = 1.0,
+    covering: str | None = None,
     epochs: int,
     lr: float,
     lr_decay: float,
     beta_min: float,
+    weight_decay: float = 1e-5,
     workers: int,
     device: str,
     max_steps: int,
@@ -1879,10 +2082,18 @@ def _distill_hierarchical_sapling_planting(
                 f"Warm-start Stage-2 policy obs_dim {init_s2_pol.get('obs_dim')!r} != {ASSEMBLY_OBS_DIM}"
             )
 
+    from rl import neural_obs
+
+    eff_grav = float(gravity_g)
+    eff_cov = (
+        str(covering)
+        if covering is not None
+        else he.default_assembly_covering_for_gravity(eff_grav)
+    )
+    offworld = abs(eff_grav - 1.0) > 1e-6
     t_start = time.monotonic()
-    handoff_step = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
-    s2_steps = int(round(sum(float(dur) for _, dur in spp.SAPLING_STAGE2_PHASES) / 0.01))
-    total_steps = handoff_step + s2_steps + 30
+    handoff_step = neural_obs.default_sapling_planting_handoff_step(gravity_g=eff_grav)
+    total_steps = neural_obs.default_sapling_planting_total_steps(gravity_g=eff_grav)
     m0 = mujoco.MjModel.from_xml_path(str(da.DEFAULT_PHYSICS_XML_PATH))
     f0_w_base = np.clip(compute_f0_loss_weights(m0).astype(np.float32), 0.6, 2.5)
     f0_w_base = (f0_w_base / float(np.mean(f0_w_base))).astype(np.float32)
@@ -1900,7 +2111,13 @@ def _distill_hierarchical_sapling_planting(
     rng = np.random.default_rng(int(seed))
     ctx = multiprocessing.get_context("spawn")
     sel_specs = (
-        he.heldout_specs("sapling_planting", seed=int(seed) + 5000, num_trials=int(select_heldout))
+        he.heldout_specs(
+            "sapling_planting",
+            seed=int(seed) + 5000,
+            num_trials=int(select_heldout),
+            gravity_g=eff_grav,
+            covering=eff_cov,
+        )
         if int(select_heldout) > 0
         else []
     )
@@ -1912,19 +2129,23 @@ def _distill_hierarchical_sapling_planting(
         if ep == 1:
             return 0.002, -0.002, 1.15, (0.0, 0.0, 0.0), 0.0, 0.0
         if ep == 2:
+            if offworld:
+                return 0.0, 0.0, 1.0, (20.0, 0.0, 0.0), 17.4, 0.15
             return 0.0, 0.0, 1.0, (30.0, 0.0, 0.0), 11.40, 0.15
         dx = float(rng.uniform(-0.0024, 0.0024))
         dy = float(rng.uniform(-0.0024, 0.0024))
         ms = float(rng.uniform(0.95, 1.18))
         if ep % 2 == 1:
-            pmag = float(rng.uniform(15.0, 30.0))
+            pmin, pmax = (12.0, 24.0) if offworld else (15.0, 30.0)
+            t0, t1 = (16.5, 18.2) if offworld else (10.5, 12.2)
+            pmag = float(rng.uniform(pmin, pmax))
             pang = float(rng.uniform(0.0, 2.0 * math.pi))
             return (
                 dx,
                 dy,
                 ms,
                 (pmag * math.cos(pang), pmag * math.sin(pang), 0.0),
-                float(rng.uniform(10.5, 12.2)),
+                float(rng.uniform(t0, t1)),
                 0.15,
             )
         return dx, dy, ms, (0.0, 0.0, 0.0), 0.0, 0.0
@@ -1956,6 +2177,7 @@ def _distill_hierarchical_sapling_planting(
             man_dim=s1_dim_man,
             seed=int(seed),
             device=device,
+            weight_decay=float(weight_decay),
         )
         if init_s1_pol is not None:
             assert init_s1_p is not None
@@ -1988,6 +2210,8 @@ def _distill_hierarchical_sapling_planting(
             stage2_high_clearance=stage2_high_clearance,
             sapling_scene_layout=resolved_sapling_layout,
             sapling_teacher_profile=resolved_teacher_profile,
+            gravity_g=eff_grav,
+            covering=eff_cov,
             workers=min(int(workers), 3),
         )
         best_s1_canon = int(ev1_res["passed_count"])
@@ -2014,14 +2238,23 @@ def _distill_hierarchical_sapling_planting(
 
     for rd in () if resume_p is not None else range(int(stage1_rounds)):
         beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.78 ** (rd - 1)))
-        dart_sig = 0.0 if rd == 0 else max(0.001, 0.0025 * (0.85**rd))
-        dart_push = 0.0
-        n_eps = max(int(episodes_per_round), 10) if (rd == 0 and int(stage1_rounds) > 1) else int(episodes_per_round)
+        dart_sig = (
+            0.0
+            if (rd == 0 or offworld)
+            else max(0.001, 0.0025 * (0.85**rd))
+        )
+        dart_push = (14.0 if rd < 2 else 18.0) if offworld else 0.0
+        n_eps = (
+            max(int(episodes_per_round), 12 if offworld else 10)
+            if (rd == 0 and int(stage1_rounds) > 1)
+            else int(episodes_per_round)
+        )
         jobs = []
         for ep in range(n_eps):
             dx, dy, ms, pf, pt, pd = _sapling_job_geometry(ep, rd)
             if rd == 0:
-                ep_beta, use_dart = 1.0, False
+                ep_beta = 1.0
+                use_dart = bool(offworld and ep >= (n_eps // 2))
             elif ep % 5 == 0:
                 ep_beta, use_dart = 1.0, False
             elif ep % 5 == 1:
@@ -2036,8 +2269,8 @@ def _distill_hierarchical_sapling_planting(
                     "seed": int(seed * 1000 + rd * 100 + ep),
                     "beta": float(ep_beta),
                     "policy_dict": cur_s1,
-                    "gravity_g": 1.0,
-                    "covering": "elastomer_rubber",
+                    "gravity_g": eff_grav,
+                    "covering": eff_cov,
                     "dx_m": dx,
                     "dy_m": dy,
                     "mass_scale": ms,
@@ -2069,7 +2302,12 @@ def _distill_hierarchical_sapling_planting(
         s1_kept = 0
         s1_man_kept = 0
         for job_cfg, (o_ep, a_ep, res_ep) in zip(jobs, batch, strict=True):
-            if o_ep.shape[0] <= 0:
+            if o_ep.shape[0] <= 0 or (offworld and o_ep.shape[0] < 40):
+                continue
+            if offworld and float(job_cfg["beta"]) >= 0.999 and (
+                float(res_ep.get("min_pelvis_z_m", 0.0)) < 0.76
+                or float(res_ep.get("peak_tether_tension_n", 0.0)) > 80.0
+            ):
                 continue
             sw_ep = np.asarray(res_ep["step_weights"], dtype=np.float32)
             if bool(filter_s1_success):
@@ -2082,11 +2320,17 @@ def _distill_hierarchical_sapling_planting(
                     continue
                 if float(job_cfg["beta"]) >= 0.99:
                     man_ok = bool(
-                        res_ep.get("s1_clean_seated", _sapling_stage1_clean_seated(res_ep))
+                        res_ep.get(
+                            "s1_clean_seated",
+                            _sapling_stage1_clean_seated(res_ep, covering=eff_cov),
+                        )
                     )
                 else:
                     man_ok = bool(
-                        res_ep.get("s1_clean_seated", _sapling_stage1_clean_seated(res_ep))
+                        res_ep.get(
+                            "s1_clean_seated",
+                            _sapling_stage1_clean_seated(res_ep, covering=eff_cov),
+                        )
                         or (
                             not bool(res_ep.get("floor_drop", False))
                             and float(res_ep.get("max_lift_mm", 0.0)) >= 120.0
@@ -2096,13 +2340,17 @@ def _distill_hierarchical_sapling_planting(
                         )
                     )
                 sw_bal = sw_ep
-                sw_man = sw_ep if man_ok else np.zeros_like(sw_ep)
-                if man_ok:
+                sw_man = sw_ep if (man_ok and float(job_cfg["dart_push_n"]) <= 0.0) else np.zeros_like(sw_ep)
+                if man_ok and float(job_cfg["dart_push_n"]) <= 0.0:
                     s1_man_kept += 1
             else:
                 sw_bal = sw_ep
-                sw_man = sw_ep
-                s1_man_kept += 1
+                if offworld and float(job_cfg["dart_push_n"]) > 0.0:
+                    # Train bal_branch on DART lateral pushes while keeping man_branch clean!
+                    sw_man = np.zeros_like(sw_ep)
+                else:
+                    sw_man = sw_ep
+                    s1_man_kept += 1
             s1_obs.append(o_ep)
             s1_act.append(a_ep)
             s1_w_bal.append(sw_bal)
@@ -2155,7 +2403,7 @@ def _distill_hierarchical_sapling_planting(
         )
         ep_man_w = (
             w_sw_man
-            if (float(pinch_window_weight) > 1.0 or bool(filter_s1_success))
+            if (float(pinch_window_weight) > 1.0 or bool(filter_s1_success) or offworld)
             else None
         )
         lb, lm = s1_trainer.train_episodes(
@@ -2191,6 +2439,8 @@ def _distill_hierarchical_sapling_planting(
                 "bal_pinch_weight": float(bal_pinch_weight),
                 "sapling_scene_layout": resolved_sapling_layout,
                 "sapling_teacher_profile": resolved_teacher_profile,
+                "gravity_g": round(eff_grav, 4),
+                "covering": eff_cov,
                 "loss_bal": round(lb, 6),
                 "loss_man": round(lm, 6),
             },
@@ -2202,11 +2452,15 @@ def _distill_hierarchical_sapling_planting(
             stage2_high_clearance=stage2_high_clearance,
             sapling_scene_layout=resolved_sapling_layout,
             sapling_teacher_profile=resolved_teacher_profile,
+            gravity_g=eff_grav,
+            covering=eff_cov,
             workers=min(int(workers), 3),
         )
         up1 = sum(1 for r in ev1["trials"].values() if float(r["min_pelvis_z_m"]) >= 0.78)
         s1_canon_clean = sum(
-            1 for r in ev1["trials"].values() if _sapling_stage1_clean_seated(r)
+            1
+            for r in ev1["trials"].values()
+            if _sapling_stage1_clean_seated(r, covering=eff_cov)
         )
         sel_p, sel_t, s1_sel_clean = 0, 0, 0
         if sel_specs and (ev1["passed"] or up1 >= ev1["total_trials"]):
@@ -2223,7 +2477,9 @@ def _distill_hierarchical_sapling_planting(
             sel_p = int(sev1["passed_count"])
             sel_t = int(sev1["total_trials"])
             s1_sel_clean = sum(
-                1 for r in sev1["trials"].values() if _sapling_stage1_clean_seated(r)
+                1
+                for r in sev1["trials"].values()
+                if _sapling_stage1_clean_seated(r, covering=eff_cov)
             )
         if filter_s1_success:
             score1 = (
@@ -2340,6 +2596,7 @@ def _distill_hierarchical_sapling_planting(
         man_dim=s2_dim_man,
         seed=int(seed) + 202,
         device=device,
+        weight_decay=float(weight_decay),
     )
     s2_obs: list[np.ndarray] = []
     s2_act: list[np.ndarray] = []
@@ -2372,15 +2629,23 @@ def _distill_hierarchical_sapling_planting(
 
     for rd in range(int(stage2_rounds)):
         beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.76 ** (rd - 1)))
-        dart_sig = 0.010 if rd == 0 else max(0.003, 0.009 * (0.85**rd))
-        dart_push = 16.0 if rd < 2 else 26.0
+        if offworld:
+            dart_sig = 0.0
+            dart_push = 14.0 if rd < 2 else 18.0
+        else:
+            dart_sig = 0.010 if rd == 0 else max(0.003, 0.009 * (0.85**rd))
+            dart_push = 16.0 if rd < 2 else 26.0
         n_eps = max(int(episodes_per_round), 10) if (rd == 0 and int(stage2_rounds) > 1) else int(episodes_per_round)
         jobs = []
         for ep in range(n_eps):
             dx, dy, ms, pf, pt, pd = _sapling_job_geometry(ep, rd)
-            s1_jit = 0.004 if (ep >= 3 and ep % 4 == 1) else 0.0
+            s1_jit = (
+                0.0
+                if offworld
+                else (0.004 if (ep >= 3 and ep % 4 == 1) else 0.0)
+            )
             if rd == 0:
-                ep_beta, use_dart = 1.0, (ep >= 3)
+                ep_beta, use_dart = 1.0, (ep >= (4 if offworld else 3))
             elif ep % 5 == 0:
                 ep_beta, use_dart = 1.0, False
             elif ep % 5 == 1:
@@ -2404,8 +2669,8 @@ def _distill_hierarchical_sapling_planting(
                     "stage2_high_clearance": bool(stage2_high_clearance),
                     "sapling_scene_layout": resolved_sapling_layout,
                     "sapling_teacher_profile": resolved_teacher_profile,
-                    "gravity_g": 1.0,
-                    "covering": "elastomer_rubber",
+                    "gravity_g": eff_grav,
+                    "covering": eff_cov,
                     "dx_m": dx,
                     "dy_m": dy,
                     "mass_scale": ms,
@@ -2425,11 +2690,26 @@ def _distill_hierarchical_sapling_planting(
                 batch = list(ex.map(_collect_worker, jobs))
         else:
             batch = [_collect_worker(j) for j in jobs]
-        for o_ep, a_ep, res_ep in batch:
-            if o_ep.shape[0] > 0:
-                s2_obs.append(o_ep)
-                s2_act.append(a_ep)
-                s2_w.append(res_ep["step_weights"])
+        for job_cfg2, (o_ep, a_ep, res_ep) in zip(jobs, batch, strict=True):
+            if o_ep.shape[0] <= 0:
+                continue
+            if offworld:
+                if float(job_cfg2["beta"]) >= 0.999 and (
+                    float(res_ep.get("min_pelvis_z_m", 0.0)) < 0.80
+                    or float(res_ep.get("peak_tether_tension_n", 0.0)) > 25.0
+                ):
+                    continue
+                if o_ep.shape[0] < 30:
+                    continue
+            s2_obs.append(o_ep)
+            s2_act.append(a_ep)
+            s2_w.append(res_ep["step_weights"])
+        if offworld and not s2_obs:
+            for o_ep, a_ep, res_ep in batch:
+                if o_ep.shape[0] > 0:
+                    s2_obs.append(o_ep)
+                    s2_act.append(a_ep)
+                    s2_w.append(res_ep["step_weights"])
         if not s2_obs:
             raise RuntimeError("Stage-2 sapling_planting collected zero valid episodes after Stage-1 handoff")
         if rd == 0:
@@ -2502,6 +2782,8 @@ def _distill_hierarchical_sapling_planting(
                 "stage2_man_ema_alpha": float(stage2_man_ema_alpha),
                 "sapling_scene_layout": resolved_sapling_layout,
                 "sapling_teacher_profile": resolved_teacher_profile,
+                "gravity_g": round(eff_grav, 4),
+                "covering": eff_cov,
                 "loss_bal": round(lb, 6),
                 "loss_man": round(lm, 6),
             },
@@ -2516,6 +2798,8 @@ def _distill_hierarchical_sapling_planting(
             training_metadata={
                 "algorithm": "hierarchical_2skill_handoff_dagger_gru",
                 "handoff_step": int(handoff_step),
+                "gravity_g": round(eff_grav, 4),
+                "covering": eff_cov,
                 "sapling_scene_layout": resolved_sapling_layout,
                 "sapling_teacher_profile": resolved_teacher_profile,
                 "stage1_gru_dim": s1_actual_dim,
@@ -2535,7 +2819,9 @@ def _distill_hierarchical_sapling_planting(
                 "loss_man_s2": round(lm, 6),
             },
         )
-        ev2 = evaluate_assembly_policy(hier_pol, task="sapling_planting")
+        ev2 = evaluate_assembly_policy(
+            hier_pol, task="sapling_planting", gravity_g=eff_grav, covering=eff_cov
+        )
         up2 = sum(1 for r in ev2["trials"].values() if float(r["min_pelvis_z_m"]) >= 0.78)
         sel_p, sel_t = 0, 0
         if int(select_heldout) > 0 and (ev2["passed"] or up2 >= ev2["total_trials"]):
@@ -2544,6 +2830,8 @@ def _distill_hierarchical_sapling_planting(
                 "sapling_planting",
                 seed=int(seed) + 5000,
                 num_trials=int(select_heldout),
+                gravity_g=eff_grav,
+                covering=eff_cov,
                 workers=min(int(workers), int(select_heldout)),
             )
             sel_p = int(sev2["passed_count"])
@@ -2646,6 +2934,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lr", type=float, default=1.5e-3)
     parser.add_argument("--lr-decay", type=float, default=0.90)
     parser.add_argument("--beta-min", type=float, default=0.05)
+    parser.add_argument("--weight-decay", type=float, default=1e-5)
+    parser.add_argument("--init-policy", type=Path, default=None)
     parser.add_argument("--hierarchical", action="store_true")
     parser.add_argument("--stage1-rounds", type=int, default=None)
     parser.add_argument("--stage2-rounds", type=int, default=None)
@@ -2728,9 +3018,18 @@ def main(argv: list[str] | None = None) -> int:
         choices=spp.VALID_SAPLING_TEACHER_PROFILES,
         help="Declared sapling_planting QP teacher profile (default v1)",
     )
+    parser.add_argument(
+        "--modular-teacher-profile",
+        type=str,
+        default=mpa.DEFAULT_MODULAR_TEACHER_PROFILE,
+        choices=mpa.VALID_MODULAR_TEACHER_PROFILES,
+        help="Declared modular_plastic_assembly QP teacher profile (default v1)",
+    )
+    parser.add_argument("--gravity-g", type=float, default=1.0)
+    parser.add_argument("--covering", type=str, default=None)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", type=str, default="auto")
-    parser.add_argument("--max-steps", type=int, default=2000)
+    parser.add_argument("--max-steps", type=int, default=2600)
     parser.add_argument("--seed", type=int, default=23)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--parity-out", type=Path, default=None)
@@ -2763,12 +3062,16 @@ def main(argv: list[str] | None = None) -> int:
         lr=args.lr,
         lr_decay=args.lr_decay,
         beta_min=args.beta_min,
+        weight_decay=args.weight_decay,
+        init_policy_path=args.init_policy,
         workers=args.workers,
         device=args.device,
         max_steps=args.max_steps,
         out_path=args.out,
         parity_out_path=args.parity_out,
         seed=args.seed,
+        gravity_g=float(args.gravity_g),
+        covering=args.covering,
         hierarchical=bool(args.hierarchical),
         stage1_rounds=args.stage1_rounds,
         stage2_rounds=args.stage2_rounds,
@@ -2788,6 +3091,7 @@ def main(argv: list[str] | None = None) -> int:
         stage1_reactive_grasp=not bool(args.no_stage1_reactive_grasp),
         sapling_scene_layout=args.sapling_scene_layout,
         sapling_teacher_profile=args.sapling_teacher_profile,
+        modular_teacher_profile=args.modular_teacher_profile,
     )
     print(json.dumps(report, indent=2))
     return 0 if (report["best_eval"]["passed"] and report["parity"]["passed"]) else 1

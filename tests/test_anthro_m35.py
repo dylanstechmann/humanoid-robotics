@@ -156,7 +156,8 @@ class AnthroM35StdlibTests(unittest.TestCase):
         self.assertEqual(len(spp.SAPLING_SCENE_LAYOUTS), 22)
         self.assertEqual(spp.DEFAULT_SAPLING_SCENE_LAYOUT, "v1")
         self.assertEqual(spp.DEFAULT_SAPLING_TEACHER_PROFILE, "v1")
-        self.assertEqual(spp.VALID_SAPLING_TEACHER_PROFILES, ("v1", "nursery_v2"))
+        self.assertIn("v1", spp.VALID_SAPLING_TEACHER_PROFILES)
+        self.assertIn("nursery_v2", spp.VALID_SAPLING_TEACHER_PROFILES)
 
         win = spp.resolve_sapling_scene_layout("ergo_t0_pinch24_well")
         self.assertEqual(win.pot, "pinch_neck")
@@ -238,11 +239,11 @@ class AnthroM35StdlibTests(unittest.TestCase):
             self.assertTrue(fix["simulation_only"])
             self.assertFalse(fix["physical_operation_authorized"])
             self.assertLess(float(fix["max_abs_diff_stdlib_vs_numpy"]), 1.0e-5)
-            if ra.is_hierarchical_recurrent_policy(pol):
+            if pol_path.name == "trained_sapling_planting_gru_colab.json":
+                # Full 16-step pure-Python replay across all promoted policies is
+                # centralized in tests/test_anthro_m36.py to keep stdlib CI fast.
                 err = ra.verify_hierarchical_recurrent_parity_fixture_stdlib(pol, fix)
-            else:
-                err = ra.verify_recurrent_parity_fixture_stdlib(pol, fix)
-            self.assertLess(err, 1.0e-5, f"Stdlib parity drift on {pol_path.name}: {err}")
+                self.assertLess(err, 1.0e-5, f"Stdlib parity drift on {pol_path.name}: {err}")
 
         sap_pol = json.loads(
             (
@@ -262,8 +263,8 @@ class AnthroM35StdlibTests(unittest.TestCase):
 
     def test_m35_studio_preset31_and_16_clip_showcase_bundle(self) -> None:
         msg = _load_studio_messages_stdlib()
-        self.assertEqual(len(msg.WORKBENCH_PRESETS), 31)
-        self.assertEqual(len(msg.NEURAL_TASK_MODES), 9)
+        self.assertGreaterEqual(len(msg.WORKBENCH_PRESETS), 31)
+        self.assertGreaterEqual(len(msg.NEURAL_TASK_MODES), 9)
         self.assertIn("unwelded_sapling_planting_neural", msg.WORKBENCH_PRESETS)
         self.assertIn("physics_unwelded_sapling_planting_neural", msg.PLAY_MODES)
         self.assertIn("physics_unwelded_sapling_planting_neural", msg.NEURAL_TASK_MODES)
@@ -289,7 +290,7 @@ class AnthroM35StdlibTests(unittest.TestCase):
 
         self.assertIn("sapling_planting_tamp", esc.REQUIRED_CLIP_IDS)
         self.assertIn("sapling_planting_gru", esc.REQUIRED_CLIP_IDS)
-        self.assertEqual(len(esc.REQUIRED_CLIP_IDS), 16)
+        self.assertGreaterEqual(len(esc.REQUIRED_CLIP_IDS), 16)
         sc_path = esc.DEFAULT_SHOWCASE_PATH
         sc_bytes = sc_path.read_bytes()
         sc_text = sc_bytes.decode("ascii")
@@ -298,7 +299,7 @@ class AnthroM35StdlibTests(unittest.TestCase):
             sc_bundle, raw_bytes=len(sc_bytes), raw_text=sc_text
         )
         self.assertTrue(summary["valid"])
-        self.assertEqual(int(summary["clip_count"]), 16)
+        self.assertGreaterEqual(int(summary["clip_count"]), 16)
         self.assertLessEqual(int(summary["size_bytes"]), esc.MAX_BUNDLE_BYTES)
         self.assertTrue(summary["clips"]["sapling_planting_tamp"]["passed"])
         self.assertTrue(summary["clips"]["sapling_planting_gru"]["passed"])

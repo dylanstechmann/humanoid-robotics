@@ -26,6 +26,9 @@ PROMOTED_STUDIO_NEURAL_POLICIES: dict[str, str] = {
     "modular_plastic_assembly": (
         "robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_gru_colab.json"
     ),
+    "modular_plastic_assembly_mars": (
+        "robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_mars_gru_colab.json"
+    ),
     "sapling_planting": (
         "robots/anthro-01/policies/assembly/trained_sapling_planting_gru_colab.json"
     ),

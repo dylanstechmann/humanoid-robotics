@@ -52,24 +52,39 @@ from pathlib import Path
 import sys
 from typing import Any
 
-import mujoco
-import numpy as np
+try:
+    import mujoco
+    import numpy as np
+except ImportError:  # pragma: no cover - pure-stdlib import for profile registry
+    mujoco = None  # type: ignore[assignment]
+    np = None  # type: ignore[assignment]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rl import reference_gait  # noqa: E402
-from tools.anthro import (  # noqa: E402
-    bimanual_tote_qp as bq,
-    bipedal_step_qp as bsq,
-    compose_anthro_scene,
-    env_covering_suite as ecs,
-    safety_harness_rig as shr,
-    stand_balance_qp as sbq,
-    unwelded_manipulation_qp as umq,
-    workbench_reach_qp as wqp,
-)
+if mujoco is not None and np is not None:
+    from rl import reference_gait  # noqa: E402
+    from tools.anthro import (  # noqa: E402
+        bimanual_tote_qp as bq,
+        bipedal_step_qp as bsq,
+        compose_anthro_scene,
+        env_covering_suite as ecs,
+        safety_harness_rig as shr,
+        stand_balance_qp as sbq,
+        unwelded_manipulation_qp as umq,
+        workbench_reach_qp as wqp,
+    )
+else:  # pragma: no cover - pure-stdlib fallback bindings
+    reference_gait = None  # type: ignore[assignment]
+    bq = None  # type: ignore[assignment]
+    bsq = None  # type: ignore[assignment]
+    compose_anthro_scene = None  # type: ignore[assignment]
+    ecs = None  # type: ignore[assignment]
+    shr = None  # type: ignore[assignment]
+    sbq = None  # type: ignore[assignment]
+    umq = None  # type: ignore[assignment]
+    wqp = None  # type: ignore[assignment]
 
 MODULAR_ASSEMBLY_SCHEMA = "humanoid-robotics/unwelded-modular-assembly-trial/1"
 MODULAR_ASSEMBLY_SUITE_SCHEMA = "humanoid-robotics/unwelded-modular-assembly-suite/1"
@@ -80,10 +95,16 @@ PRINTABLE_MATERIALS: tuple[str, ...] = (
     "compliant_elastomer_rubber",
     "printed_cnc_metal",
 )
-DEFERRED_COVERINGS: dict[str, str] = dict(ecs.DEFERRED_COVERINGS)
+DEFERRED_COVERINGS: dict[str, str] = (
+    dict(ecs.DEFERRED_COVERINGS)
+    if ecs is not None
+    else {"bioprinted_skin": "deferred_pending_bioprinting_workbench"}
+)
 
 ASSEMBLY_WORKBENCH_POS: tuple[float, float, float] = (
     compose_anthro_scene.DEFAULT_WORKBENCH_POS
+    if compose_anthro_scene is not None
+    else (-0.025, -0.52, 0.0)
 )
 WALK_APPROACH_DX_M: float = -0.015
 WALK_APPROACH_DY_M: float = -0.403
@@ -136,7 +157,9 @@ JIG_SLOT_SITE = "assembly_jig_slot_site"
 PIN_GRIP_SITE = "metal_pin_grip_site"
 PIN_TOP_SITE = "metal_pin_top_site"
 
-DEFAULT_STAGE1_PHASE_STEPS: dict[str, int] = dict(bq.DEFAULT_BIMANUAL_PHASE_STEPS)
+DEFAULT_STAGE1_PHASE_STEPS: dict[str, int] = (
+    dict(bq.DEFAULT_BIMANUAL_PHASE_STEPS) if bq is not None else {}
+)
 
 DEFAULT_STAGE2_PIN_PHASE_STEPS: dict[str, int] = {
     "hover": 160,
@@ -147,6 +170,19 @@ DEFAULT_STAGE2_PIN_PHASE_STEPS: dict[str, int] = {
     "transport": 190,
     "place": 220,
 }
+
+DEFAULT_MODULAR_TEACHER_PROFILE: str = "v1"
+VALID_MODULAR_TEACHER_PROFILES: tuple[str, ...] = ("v1", "offworld_v2")
+
+
+def resolve_modular_teacher_profile(name: str) -> str:
+    """Resolve and validate a declared modular_plastic_assembly QP teacher profile."""
+    if not isinstance(name, str) or name not in VALID_MODULAR_TEACHER_PROFILES:
+        raise ValueError(
+            f"Unknown modular teacher_profile {name!r}; "
+            f"expected one of {VALID_MODULAR_TEACHER_PROFILES!r}"
+        )
+    return name
 
 
 @dataclass(frozen=True)
@@ -169,6 +205,8 @@ class ModularAssemblyTrialSpec:
     duration_s: float | None = None
     expect_pass: bool = True
     expect_tether_arrest: bool = False
+    teacher_profile: str = DEFAULT_MODULAR_TEACHER_PROFILE
+    use_initial_pose_feedback: bool = False
 
 
 def build_modular_assembly_scene_spec(
@@ -575,7 +613,12 @@ def build_modular_assembly_scene_spec(
     return spec, meta
 
 
-class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
+_UNWELDED_BIMANUAL_BASE: type = (
+    umq.UnweldedBimanualToteStepper if umq is not None else object
+)
+
+
+class _UnweldedPanelBimanualStepper(_UNWELDED_BIMANUAL_BASE):
     """2D-carry multi-gravity floating-base bimanual stepper for printable wall panels."""
 
     def __init__(
@@ -592,16 +635,46 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
         arrival_data: mujoco.MjData | None = None,
         arrival_yaw_rad: float = 0.0,
         phase_steps: dict[str, int] | None = None,
-        tabletop_z: float | None = compose_anthro_scene.WORKBENCH_SURFACE_Z,
-        com_y_offset_m: float = umq.DEFAULT_UNWELDED_BIMANUAL_COM_Y_OFFSET_M,
+        tabletop_z: float | None = (
+            compose_anthro_scene.WORKBENCH_SURFACE_Z
+            if compose_anthro_scene is not None
+            else 0.800
+        ),
+        com_y_offset_m: float = (
+            umq.DEFAULT_UNWELDED_BIMANUAL_COM_Y_OFFSET_M
+            if umq is not None
+            else 0.044
+        ),
         gravity_scale_gains: bool = True,
         friction_coeff: float | None = None,
         use_pose_servoing: bool = False,
+        servo_xy_offset: tuple[float, float] = (-0.046, -0.011),
+        servo_dx_bounds: tuple[float, float] = (-0.225, -0.145),
+        servo_dy_bounds: tuple[float, float] = (-0.060, 0.060),
+        lower_servo_gain: float = 0.55,
+        lower_servo_frac: float = 0.60,
+        lower_servo_clip: float = 0.032,
+        continuous_lift: bool = False,
+        lower_freeze_start_frac: float = 0.58,
+        arm_gain_scale: float | None = None,
+        release_dx_out_m: float = 0.115,
+        release_dz_up_m: float = 0.010,
+        settle_high_clear: bool = False,
     ) -> None:
         self.shift_x_m = float(shift_xy_m[0])
         self.shift_y_m = float(shift_xy_m[1])
         self.lower_z_offset_m = float(lower_z_offset_m)
         self.use_pose_servoing = bool(use_pose_servoing)
+        self._servo_xy_offset = (float(servo_xy_offset[0]), float(servo_xy_offset[1]))
+        self._servo_dx_bounds = (float(servo_dx_bounds[0]), float(servo_dx_bounds[1]))
+        self._servo_dy_bounds = (float(servo_dy_bounds[0]), float(servo_dy_bounds[1]))
+        self._lower_servo_gain = float(lower_servo_gain)
+        self._lower_servo_frac = float(lower_servo_frac)
+        self._lower_servo_clip = float(lower_servo_clip)
+        self._continuous_lift = bool(continuous_lift)
+        self._release_dx_out_m = float(release_dx_out_m)
+        self._release_dz_up_m = float(release_dz_up_m)
+        self._settle_high_clear = bool(settle_high_clear)
         self._panel_bid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, PANEL_BODY_NAME))
         self._slot_sid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, JIG_SLOT_SITE))
         self._servo_xy = np.zeros(2, dtype=np.float64)
@@ -650,6 +723,16 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
             self.controller.kp[:] *= g_arm
             self.controller.kd[:] *= math.sqrt(g_arm)
             self.controller.ki[:] *= g_arm
+            if arm_gain_scale is not None:
+                a_scale = float(arm_gain_scale)
+                arm_ind = [
+                    i
+                    for i, nm in enumerate(self.topology.ind_names)
+                    if nm in wqp.ARM_IND_JOINTS_R or nm in wqp.ARM_IND_JOINTS_L
+                ]
+                self.controller.kp[arm_ind] *= a_scale / g_arm
+                self.controller.kd[arm_ind] *= math.sqrt(a_scale) / math.sqrt(g_arm)
+                self.controller.ki[arm_ind] *= a_scale / g_arm
             tr_ind = [
                 i for i, nm in enumerate(self.topology.ind_names) if nm in wqp.TRUNK_IND_JOINTS
             ]
@@ -660,6 +743,7 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
             self.controller.kd[self._leg_ind] = 0.0
             self.controller.ki[self._leg_ind] = 0.0
 
+        self._lower_freeze_start_frac = float(lower_freeze_start_frac)
         if arrival_data is not None:
             self.stand_balance.bind_arrival_stance(
                 model,
@@ -756,9 +840,9 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
             topology,
             self.left_handle_init,
             self.right_handle_init,
-            dx_out_m=0.115,
+            dx_out_m=self._release_dx_out_m,
             dy_back_m=0.042,
-            dz_up_m=0.010,
+            dz_up_m=self._release_dz_up_m,
             shift_xyz_m=(self.shift_x_m, self.shift_y_m, self.lower_z_offset_m),
             q_init=q_low,
             posture="open",
@@ -768,13 +852,29 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
         # so Stage 1's retraction never sweeps through the staged pin while settling pelvis tilt < 6 deg.
         q_base_s = q_init.copy() if q_init is not None else d_init.qpos[: wqp.ANTHRO_NQ].copy()
         pel_xy = q_base_s[:2].copy()
+        settle_targets = (
+            {
+                "capitate_r": np.array(
+                    [float(pel_xy[0]) - 0.30, float(pel_xy[1]) - 0.24, 1.15], dtype=np.float64
+                ),
+                "capitate_l": np.array(
+                    [float(pel_xy[0]) + 0.24, float(pel_xy[1]) - 0.24, 1.15], dtype=np.float64
+                ),
+            }
+            if self._settle_high_clear
+            else {
+                "capitate_r": np.array(
+                    [float(pel_xy[0]) - 0.24, float(pel_xy[1]) - 0.24, 1.09], dtype=np.float64
+                ),
+                "capitate_l": np.array(
+                    [float(pel_xy[0]) + 0.21, float(pel_xy[1]) - 0.24, 1.11], dtype=np.float64
+                ),
+            }
+        )
         ik_s = wqp.solve_coupling_aware_ik(
             model,
             topology,
-            {
-                "capitate_r": np.array([float(pel_xy[0]) - 0.24, float(pel_xy[1]) - 0.24, 1.09], dtype=np.float64),
-                "capitate_l": np.array([float(pel_xy[0]) + 0.21, float(pel_xy[1]) - 0.24, 1.11], dtype=np.float64),
-            },
+            settle_targets,
             q_init=q_rel,
             active_joint_names=set(wqp.ARM_IND_JOINTS_R | wqp.ARM_IND_JOINTS_L),
             tabletop_z=None,
@@ -808,6 +908,9 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
         self._q_low_open = topology.apply_couplings(self._q_low_open, clamp_limits=True)
 
         self.phase_segments["shift"] = (q_lift, q_shift, False)
+        if self._continuous_lift:
+            q_grsp_end = self.phase_segments["grasp_close"][1].copy()
+            self.phase_segments["lift"] = (q_grsp_end, q_lift.copy(), False)
         self.phase_segments["lower"] = (q_shift, q_low, False)
         self.phase_segments["release"] = (q_low, q_rel, False)
         self.phase_segments["settle"] = (q_rel, q_settle, False)
@@ -862,19 +965,19 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
                     self._shift_resolved = True
                     self._panel_hold_xy = p_now.copy()
                     # Re-target shift/lower/release around live lifted panel XY while
-                    # preserving canonical -46 mm / -11 mm wrist-tracking compensation.
+                    # preserving gravity-calibrated wrist-tracking compensation.
                     req_dx = float(
                         np.clip(
-                            float(slot_xy[0] - p_now[0]) - 0.046,
-                            -0.225,
-                            -0.145,
+                            float(slot_xy[0] - p_now[0]) + self._servo_xy_offset[0],
+                            self._servo_dx_bounds[0],
+                            self._servo_dx_bounds[1],
                         )
                     )
                     req_dy = float(
                         np.clip(
-                            float(slot_xy[1] - p_now[1]) - 0.011,
-                            -0.060,
-                            0.060,
+                            float(slot_xy[1] - p_now[1]) + self._servo_xy_offset[1],
+                            self._servo_dy_bounds[0],
+                            self._servo_dy_bounds[1],
                         )
                     )
                     target_lift_m = float(self.lift_height_m) + 0.006
@@ -910,9 +1013,9 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
                         self.topology,
                         self.left_handle_init,
                         self.right_handle_init,
-                        dx_out_m=0.115,
+                        dx_out_m=self._release_dx_out_m,
                         dy_back_m=0.042,
-                        dz_up_m=0.010,
+                        dz_up_m=self._release_dz_up_m,
                         shift_xyz_m=(req_dx, req_dy, self.lower_z_offset_m),
                         q_init=q_lo_new,
                         posture="open",
@@ -947,9 +1050,13 @@ class _UnweldedPanelBimanualStepper(umq.UnweldedBimanualToteStepper):
             elif phase_name == "lower" and self._lower_freeze_alpha is None:
                 slot_xy = data.site_xpos[self._slot_sid][:2]
                 p_now = data.body(self._panel_bid).xpos[:2]
-                if int(step) < int(0.60 * float(n_steps)):
+                if int(step) < int(self._lower_servo_frac * float(n_steps)):
                     err_xy = slot_xy - p_now
-                    tgt_servo = np.clip(0.55 * err_xy, -0.032, 0.032)
+                    tgt_servo = np.clip(
+                        self._lower_servo_gain * err_xy,
+                        -self._lower_servo_clip,
+                        self._lower_servo_clip,
+                    )
                     self._servo_xy[:] = 0.90 * self._servo_xy + 0.10 * tgt_servo
             elif phase_name in ("release", "settle"):
                 self._servo_xy *= 0.90
@@ -997,6 +1104,7 @@ class UnweldedModularAssemblyController:
         stage1_phase_steps: dict[str, int] | None = None,
         stage2_phase_steps: dict[str, int] | None = None,
         use_initial_pose_feedback: bool = False,
+        teacher_profile: str = DEFAULT_MODULAR_TEACHER_PROFILE,
     ) -> None:
         self.model = model
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
@@ -1005,6 +1113,7 @@ class UnweldedModularAssemblyController:
         self.include_pin_stage = bool(include_pin_stage)
         self.enable_walk_approach = bool(enable_walk_approach)
         self.use_initial_pose_feedback = bool(use_initial_pose_feedback)
+        self.teacher_profile = resolve_modular_teacher_profile(teacher_profile)
 
         d_init = mujoco.MjData(model) if data_ref is None else data_ref
         if data_ref is None:
@@ -1203,6 +1312,33 @@ class UnweldedModularAssemblyController:
         arrival_yaw_rad: float = 0.0,
     ) -> _UnweldedPanelBimanualStepper:
         com_y_s1 = float(umq.DEFAULT_UNWELDED_BIMANUAL_COM_Y_OFFSET_M)
+        servo_off = (-0.046, -0.011)
+        servo_dx_bounds = (-0.225, -0.145)
+        servo_dy_bounds = (-0.060, 0.060)
+        lower_gain = 0.55
+        lower_frac = 0.60
+        lower_clip = 0.032
+        cont_lift = False
+        lower_freeze_frac = 0.58
+        arm_gain_scale: float | None = None
+        rel_dx_out = 0.115
+        rel_dz_up = 0.010
+        settle_hi_clr = False
+        if self.teacher_profile == "offworld_v2" and not self.include_pin_stage:
+            if 0.25 <= self.gravity_g < 0.60:
+                servo_off = (-0.047, -0.012)
+                servo_dx_bounds = (-0.235, -0.130)
+                servo_dy_bounds = (-0.065, 0.065)
+                lower_gain = 0.55
+                lower_frac = 0.82
+                lower_clip = 0.036
+                lower_freeze_frac = 0.82
+                arm_gain_scale = 1.0
+                rel_dx_out = 0.135
+                rel_dz_up = 0.075
+                settle_hi_clr = True
+            elif self.gravity_g < 0.25:
+                cont_lift = True
         stepper = _UnweldedPanelBimanualStepper(
             model,
             self.topology,
@@ -1219,6 +1355,18 @@ class UnweldedModularAssemblyController:
             gravity_scale_gains=True,
             friction_coeff=self._cov_mu,
             use_pose_servoing=self.use_initial_pose_feedback,
+            servo_xy_offset=servo_off,
+            servo_dx_bounds=servo_dx_bounds,
+            servo_dy_bounds=servo_dy_bounds,
+            lower_servo_gain=lower_gain,
+            lower_servo_frac=lower_frac,
+            lower_servo_clip=lower_clip,
+            continuous_lift=cont_lift,
+            lower_freeze_start_frac=lower_freeze_frac,
+            arm_gain_scale=arm_gain_scale,
+            release_dx_out_m=rel_dx_out,
+            release_dz_up_m=rel_dz_up,
+            settle_high_clear=settle_hi_clr,
         )
         if self.gravity_g < 0.25:
             stepper._fixed_com_y_m = 0.0
@@ -1597,6 +1745,8 @@ def run_modular_assembly_trial(
             gravity_g=trial.gravity_g,
             include_pin_stage=trial.include_pin_stage,
             enable_walk_approach=trial.enable_walk_approach,
+            use_initial_pose_feedback=trial.use_initial_pose_feedback,
+            teacher_profile=trial.teacher_profile,
         )
         ctrl_obj.reset(0.05, 0.0, data=data)
 

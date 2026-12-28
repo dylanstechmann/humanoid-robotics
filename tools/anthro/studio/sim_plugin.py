@@ -677,6 +677,11 @@ _NEURAL_TASK_POLICY_SPECS: dict[str, tuple[str, str, str]] = {
         "modular_plastic_assembly",
         "_asm_controller",
     ),
+    "physics_unwelded_modular_assembly_mars_neural": (
+        "modular_plastic_assembly",
+        "modular_plastic_assembly_mars",
+        "_asm_controller",
+    ),
     "physics_unwelded_sapling_planting_neural": (
         "sapling_planting",
         "sapling_planting",
@@ -973,6 +978,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         "physics_unwelded_laundry_handling_neural": "unwelded_laundry_handling_neural",
         "physics_unwelded_modular_assembly_qp": "unwelded_modular_assembly",
         "physics_unwelded_modular_assembly_neural": "unwelded_modular_assembly_neural",
+        "physics_unwelded_modular_assembly_mars_neural": "unwelded_modular_assembly_mars_neural",
         "physics_unwelded_sapling_planting_qp": "unwelded_sapling_planting",
         "physics_unwelded_sapling_planting_neural": "unwelded_sapling_planting_neural",
     }
@@ -3278,6 +3284,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if self.play_mode in (
             "physics_unwelded_modular_assembly_qp",
             "physics_unwelded_modular_assembly_neural",
+            "physics_unwelded_modular_assembly_mars_neural",
         ):
             asm_mod, asm_gen = _get_fresh_modular_assembly()
         else:
@@ -3329,12 +3336,18 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     include_pin_stage=True,
                 )
                 self._asm_controller.reset(self.tonic_level, float(data.time), data=data)
-            elif self.play_mode == "physics_unwelded_modular_assembly_neural":
+            elif self.play_mode in (
+                "physics_unwelded_modular_assembly_neural",
+                "physics_unwelded_modular_assembly_mars_neural",
+            ):
                 from tools.anthro.studio import neural_task_controller as ntc
 
-                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES[
-                    "modular_plastic_assembly"
-                ]
+                pol_key = (
+                    "modular_plastic_assembly_mars"
+                    if self.play_mode == "physics_unwelded_modular_assembly_mars_neural"
+                    else "modular_plastic_assembly"
+                )
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES[pol_key]
                 pol_path = resolve_policy_rel_path(pol_rel, REPO_ROOT)
                 if pol_path is None:
                     raise FileNotFoundError(
@@ -3382,6 +3395,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             self._asm_monitor = safety_mod.SafetyRigMonitor(model, cfg)
             if self.play_mode in (
                 "physics_unwelded_modular_assembly_neural",
+                "physics_unwelded_modular_assembly_mars_neural",
                 "physics_unwelded_sapling_planting_neural",
             ):
                 self._asm_monitor.reset()
@@ -3447,6 +3461,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if self.play_mode in (
             "physics_unwelded_modular_assembly_qp",
             "physics_unwelded_modular_assembly_neural",
+            "physics_unwelded_modular_assembly_mars_neural",
         ):
             pbid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, asm_mod.PANEL_BODY_NAME)
             ssid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, asm_mod.JIG_SLOT_SITE)
@@ -3486,6 +3501,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             in (
                 "physics_unwelded_modular_assembly_qp",
                 "physics_unwelded_modular_assembly_neural",
+                "physics_unwelded_modular_assembly_mars_neural",
             )
             else "potted_sapling"
         )
@@ -3791,6 +3807,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if self.play_mode in (
                 "physics_unwelded_modular_assembly_qp",
                 "physics_unwelded_modular_assembly_neural",
+                "physics_unwelded_modular_assembly_mars_neural",
             ):
                 asm_mod, _ = _get_fresh_modular_assembly()
             else:
@@ -3889,6 +3906,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 "physics_unwelded_pancake_cooking_neural",
                 "physics_unwelded_laundry_handling_neural",
                 "physics_unwelded_modular_assembly_neural",
+                "physics_unwelded_modular_assembly_mars_neural",
                 "physics_unwelded_sapling_planting_neural",
             )
             and model.nkey > 0
@@ -4661,6 +4679,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 req_asm_pin = bool(spec.get("assembly_include_pin_stage", True))
                 req_sap_layout = str(spec.get("sapling_scene_layout", "v1"))
                 req_weld = bool(spec["pelvis_weld_stand"])
+                req_grav = float(spec.get("gravity_g", 1.0))
+                req_pcov = str(spec.get("physical_covering", "none"))
                 if (
                     req_sports != self.sports_scene
                     or req_domestic != self.domestic_scene
@@ -4668,6 +4688,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
                     or req_asm_pin != self.assembly_include_pin_stage
                     or req_sap_layout != self.sapling_scene_layout
                     or req_weld != self.pelvis_weld_stand
+                    or abs(req_grav - float(self.gravity_g)) > 1e-6
+                    or req_pcov != self.physical_covering
                 ):
                     self.on_apply_preset(
                         user_messages.ApplyPresetEvent(preset=target_preset)
@@ -5122,6 +5144,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 self.play_mode
                 in (
                     "physics_unwelded_modular_assembly_neural",
+                    "physics_unwelded_modular_assembly_mars_neural",
                     "physics_unwelded_sapling_planting_neural",
                 )
                 and self._asm_monitor is not None

@@ -104,6 +104,7 @@ def run_promotion_gate(
     heldout_trials: int = he.HELDOUT_TRIALS_DEFAULT,
     heldout_seed: int = he.HELDOUT_SEED_DEFAULT,
     gravity_g: float = 1.0,
+    covering: str | None = None,
     workers: int = 4,
     parity_seed: int = 25,
     dry_run: bool = False,
@@ -177,10 +178,21 @@ def run_promotion_gate(
                 failures.append(f"parity_failed:{parity_max_err:.3e}")
 
         # Gate 3: Independent local float64 CPU canonical evaluation (100% pass)
+        resolved_cov = (
+            str(covering)
+            if covering is not None
+            else (
+                he.default_assembly_covering_for_gravity(gravity_g)
+                if family == "assembly"
+                else "elastomer_rubber"
+            )
+        )
         if family == "assembly":
             from rl.distill_assembly_policy import evaluate_assembly_policy
 
-            canonical_eval = evaluate_assembly_policy(pol, task=task)
+            canonical_eval = evaluate_assembly_policy(
+                pol, task=task, gravity_g=float(gravity_g), covering=resolved_cov
+            )
             if not bool(canonical_eval.get("passed", False)):
                 failures.append(
                     f"canonical_failed:{canonical_eval.get('passed_count')}/{canonical_eval.get('total_trials')}"
@@ -243,6 +255,8 @@ def run_promotion_gate(
                     task,
                     seed=int(heldout_seed),
                     num_trials=int(heldout_trials),
+                    gravity_g=float(gravity_g),
+                    covering=resolved_cov if family == "assembly" else None,
                     workers=int(workers),
                 )
             if int(heldout_eval["passed_count"]) < int(min_heldout):
@@ -280,6 +294,15 @@ def run_promotion_gate(
         "task": str(task),
         "family": str(family),
         "gravity_g": round(float(gravity_g), 4),
+        "covering": (
+            str(covering)
+            if covering is not None
+            else (
+                he.default_assembly_covering_for_gravity(gravity_g)
+                if family == "assembly"
+                else "elastomer_rubber"
+            )
+        ),
         "promoted": bool(promoted and not dry_run),
         "all_gates_passed": bool(promoted),
         "dry_run": bool(dry_run),
@@ -306,6 +329,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--heldout-trials", type=int, default=he.HELDOUT_TRIALS_DEFAULT)
     parser.add_argument("--heldout-seed", type=int, default=he.HELDOUT_SEED_DEFAULT)
     parser.add_argument("--gravity-g", type=float, default=1.0)
+    parser.add_argument("--covering", type=str, default=None)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
@@ -321,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         heldout_trials=int(args.heldout_trials),
         heldout_seed=int(args.heldout_seed),
         gravity_g=float(args.gravity_g),
+        covering=args.covering,
         workers=int(args.workers),
         dry_run=bool(args.dry_run),
     )

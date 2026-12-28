@@ -15,7 +15,7 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, thirty-one one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, thirty-two one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
@@ -27,8 +27,8 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `unwelded_fruit_juicing_neural`, `unwelded_pancake_cooking`,
   `unwelded_pancake_cooking_neural`, `unwelded_laundry_handling`,
   `unwelded_laundry_handling_neural`, `unwelded_modular_assembly`,
-  `unwelded_modular_assembly_neural`, `unwelded_sapling_planting`,
-  `unwelded_sapling_planting_neural`),
+  `unwelded_modular_assembly_neural`, `unwelded_modular_assembly_mars_neural`,
+  `unwelded_sapling_planting`, `unwelded_sapling_planting_neural`),
   `physics_workbench_qp`, `physics_pick_place_qp`, `physics_vial_to_tote_qp`,
   `physics_bimanual_tote_qp`, and `physics_stand_balance_qp` modes (with
   `active_preset`, `pick_place_phase`, `pick_place_grasp_retained`,
@@ -459,3 +459,25 @@ index-0 policy discovery order:
   `Sapling Layout: ergo_t0_pinch24_well`, exact `stage1 -> stage2` skill
   transition at `k=1070`, automatic `scene_changed` reload when switching from
   `v1` QP, and `<= 1e-12` cross-handoff `SimHistory` scrub/resume parity).
+
+## Milestone 36 Preset #32: Off-World Mars `0.378 g` Zero-QP Modular Assembly GRU (`32` Total Presets, `10` Neural Task Modes)
+
+One additional Milestone 36 floating-base (`pelvis_weld_stand=False`) off-world
+zero-QP manipulation preset extends the studio workspace to **`32` one-click
+presets** (`10` promoted neural task modes across Earth/Mars/Moon + `22`
+QP/kinematic presets) while preserving all `31` M14-M35 presets, `OBS_DIM=1515`,
+`SIMULATION ONLY / smoke_untrained` status clarity, and `smoke_untrained.json`
+index-0 policy discovery order:
+
+- `unwelded_modular_assembly_mars_neural` ->
+  `physics_unwelded_modular_assembly_mars_neural`: zero-QP promoted `192+192`
+  Residual-Skip `DecoupledAnthroGRU`
+  (`robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_mars_gru_colab.json`,
+  `gravity_g=0.378`, `physical_covering="printed_polymer"`,
+  `assembly_include_pin_stage=False`, promoted in M36 with `3/3` canonical,
+  `11/12` `91.7%` unseen `seed=9001`, `11/12` `91.7%` anti-lucky-seed
+  `seed=7777`, and `9.54e-6` 16-step stdlib parity) executing floating-base
+  `416`-muscle Stage-1 Martian bimanual polymer panel docking (`17.53 s`
+  rollout, live `NEURAL GRU (zero-QP)` badge, automatic Earth `<->` Mars
+  `gravity_g`/`physical_covering` reload in `on_set_play_mode`, and `<= 1e-12`
+  `SimHistory` scrub/resume parity).

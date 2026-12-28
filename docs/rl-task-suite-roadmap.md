@@ -1,4 +1,4 @@
-# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-35)
+# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-36)
 
 > **Scope & Safety Notice:** This repository is a personal hobby and learning
 > project developed with AI assistance. All simulation benchmarks, neural
@@ -723,6 +723,53 @@ verification:
 >   to `16/16` clips (`<= 250 KiB`, adding `sapling_planting_gru` while keeping
 >   `sapling_planting_tamp` `v1` QP intact), and added `tests/test_anthro_m35.py`
 >   (`38` standalone stdlib modules). All boundaries remain simulation-only
+>   (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`,
+>   `wood_used: false`, `bioprinted_skin_used: false`).
+
+---
+
+## Milestone 36: Cross-Gravity Off-World Zero-QP Manipulation (`modular_plastic_assembly_mars` Policy #10) -- Completed (Simulation Only)
+
+> **Status (2026-12-28, Agent-Run, Simulation Only, `13.63 CU` Colab GPU Spend, `0` M36 Active Sessions):**
+> In this personal hobby and learning repository developed with AI assistance
+> (crediting `MyoHub/myo_sim 0.2.5`, Apache-2.0, and `MuJoCo 4.1.0`, Apache-2.0;
+> distinct from owner-reviewed checks), Milestone 36 extended zero-QP
+> floating-base recurrent manipulation to reduced-gravity off-world environments
+> with strict per-slot fail-closed gating:
+>
+> - **Gate 1 Off-World Sweep (`0.00 CU`, [`experiments/offworld_manip_sweep_m36.json`](../experiments/offworld_manip_sweep_m36.json)):**
+>   Added gravity-aware horizons in `rl/neural_obs.py` (`1093`/`1753`/`1883` for
+>   modular assembly, `1070`/`1652` handoff and `1650`/`2370` total for sapling
+>   planting) and opt-in `offworld_v2` / `nursery_v2_mars` teachers. Across
+>   disjoint seeds `36101` + `36201` (`48` trials/slot, `{9001, 7777}` untouched):
+>   `modular_plastic_assembly_mars` (`0.378 g`, `printed_polymer`) passed
+>   **`46/48` (`95.8%`)** + `3/3` canonical; `sapling_planting_mars` (`0.378 g`,
+>   `printed_polymer`, `ergo_t0_pinch24_well`) passed **`41/48` (`85.4%`)** +
+>   `3/3` canonical; `modular_plastic_assembly_moon` (`0.165 g`,
+>   `elastomer_rubber`) scored **`4/48` (`8.3%`)** and failed closed (`0.00 CU`).
+> - **Gate 2 Promoted Policy #10 (`trained_modular_plastic_assembly_mars_gru_colab.json`, `--workers 1` Float64 CPU):**
+>   Off-world in-envelope DAgger (`--torque-loss-weight 0.0`, `--rescue-tilt-deg
+>   0.0`, `16-22 N` lateral DART pushes) + AdamW `--weight-decay 0.40` parity
+>   polish + SWA soup (`b=0.0, m=0.78`) + 2-gen local 15-core zero-CU
+>   frozen-balance ES cleared **`3/3` canonical**, **`11/12` (`91.7% >= 9/12`)**
+>   on `seed=9001`, **`11/12` (`91.7% >= 8/12`)** on anti-lucky-seed `seed=7777`
+>   (`12/12` upright, `0.0 N` tether across both), and **`9.54e-6`** 16-step
+>   stdlib parity.
+> - **Honest Fail-Closed Hold-Back (`sapling_planting_mars`):** Three Colab runs
+>   (`v1..v3`) stayed `upright=0/3` prior to diagnosing the missing off-world
+>   Stage-1/2 lateral DART push schedule (fixed in `rl/distill_assembly_policy.py`
+>   with balance-only off-world DART pushes, verified safe on `nursery_v2_mars`
+>   up to `12 N` x 10 pushes); because the account's single concurrent Colab GPU
+>   slot was occupied by an unrelated active session (`regen-w1-of3-t4`, left
+>   untouched), Slot 2 fails closed cleanly for M36 and retains its `41/48` QP
+>   reference for future GPU follow-up.
+> - **Studio Preset #32, 17-Clip Showcase & `39`-Module CI:** Wired MuJoCo
+>   Studio Preset #32 (`unwelded_modular_assembly_mars_neural`, `gravity_g=0.378`,
+>   `printed_polymer`, automatic Earth `<->` Mars `on_set_play_mode` reload,
+>   `<= 1e-12` `SimHistory` scrub parity), expanded `robots/anthro-01/showcase/motion-clips.json`
+>   to `17/17` clips (`242,135` bytes / `236.46 KiB <= 250 KiB`, `34` frames/clip,
+>   adding `modular_plastic_assembly_mars_gru`), and added `tests/test_anthro_m36.py`
+>   (`39` standalone stdlib modules). All boundaries remain simulation-only
 >   (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`,
 >   `wood_used: false`, `bioprinted_skin_used: false`).
 

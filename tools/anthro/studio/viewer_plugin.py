@@ -470,6 +470,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "One-click zero-QP promoted Residual-Skip\nDecoupledAnthroGRU polymer panel dock (Stage 1, zero wood).",
             ),
             (
+                "unwelded_modular_assembly_mars_neural",
+                "Modular Assembly Mars 0.378g (Neural GRU)###PresetUnweldedAssemblyMarsNeuralBtn",
+                "One-click Mars 0.378 g printed_polymer zero-QP promoted\nDecoupledAnthroGRU polymer panel dock (11/12 seed=9001, 11/12 seed=7777).",
+            ),
+            (
                 "unwelded_sapling_planting",
                 "Unwelded Sapling Planting###PresetUnweldedSaplingPlantingBtn",
                 "One-click floating-base non-destructive\nsapling pickup, seating, crouch tamp & recovery QP.",

@@ -736,6 +736,7 @@ class BimanualToteStepper:
             "r": wqp.HandTactileFeedback(),
             "l": wqp.HandTactileFeedback(),
         }
+        self._lower_freeze_start_frac: float = 0.58
         self._init_tactile_centering_state()
 
     def _init_tactile_centering_state(self) -> None:
@@ -1107,7 +1108,7 @@ class BimanualToteStepper:
             self._dw_l *= 0.80
             if (
                 self._lower_freeze_alpha is None
-                and int(step) > int(0.58 * float(n_steps))
+                and int(step) > int(self._lower_freeze_start_frac * float(n_steps))
                 and (tnr + tnl) < max(12.0, 0.62 * max(self._peak_load_hold, 30.0))
             ):
                 self._lower_freeze_alpha = alpha

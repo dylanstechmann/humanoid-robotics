@@ -56,11 +56,19 @@ SUPPORTED_HELDOUT_TASKS: tuple[str, ...] = (
 )
 
 
+def default_assembly_covering_for_gravity(gravity_g: float) -> str:
+    """Resolve canonical non-biological covering for Earth/Mars/Moon manipulation."""
+    g = float(gravity_g)
+    return "printed_polymer" if (0.25 <= g < 0.60) else "elastomer_rubber"
+
+
 def heldout_specs(
     task: str,
     *,
     seed: int = HELDOUT_SEED_DEFAULT,
     num_trials: int = HELDOUT_TRIALS_DEFAULT,
+    gravity_g: float = 1.0,
+    covering: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build deterministic unseen held-out perturbation specs (pure stdlib)."""
     if task not in SUPPORTED_HELDOUT_TASKS:
@@ -68,22 +76,42 @@ def heldout_specs(
     if int(num_trials) <= 0:
         raise ValueError(f"num_trials must be > 0, got {num_trials}")
 
-    prng = random.Random(int(seed) * 1009 + SUPPORTED_HELDOUT_TASKS.index(task) * 97)
+    g_val = float(gravity_g)
+    offworld = abs(g_val - 1.0) > 1e-6
+    g_salt = int(round(g_val * 1000)) if offworld else 0
+    prng = random.Random(
+        int(seed) * 1009 + SUPPORTED_HELDOUT_TASKS.index(task) * 97 + g_salt * 31
+    )
     specs: list[dict[str, Any]] = []
 
     for idx in range(int(num_trials)):
-        name = f"heldout_{task}_{idx:02d}"
+        name = (
+            f"heldout_{task}_g{g_salt:04d}_{idx:02d}"
+            if offworld
+            else f"heldout_{task}_{idx:02d}"
+        )
         if task == "modular_plastic_assembly":
+            cov = (
+                str(covering)
+                if covering is not None
+                else default_assembly_covering_for_gravity(g_val)
+            )
             has_push = idx % 2 == 1
-            push_mag = prng.uniform(15.0, 30.0) if has_push else 0.0
+            if offworld:
+                pmin, pmax = (8.0, 16.0) if g_val < 0.25 else (12.0, 24.0)
+                t0, t1 = (7.0, 10.5) if g_val < 0.25 else (6.5, 9.5)
+            else:
+                pmin, pmax = (15.0, 30.0)
+                t0, t1 = (4.2, 6.2)
+            push_mag = prng.uniform(pmin, pmax) if has_push else 0.0
             push_ang = prng.uniform(0.0, 2.0 * math.pi) if has_push else 0.0
             specs.append(
                 {
                     "name": name,
                     "task": task,
                     "trial_seed": int(seed * 100 + idx),
-                    "gravity_g": 1.0,
-                    "covering": "elastomer_rubber",
+                    "gravity_g": g_val,
+                    "covering": cov,
                     "dx_m": round(prng.uniform(-0.005, 0.005), 6),
                     "dy_m": round(prng.uniform(-0.004, 0.004), 6),
                     "mass_scale": round(prng.uniform(0.95, 1.55), 4),
@@ -92,21 +120,32 @@ def heldout_specs(
                         round(push_mag * math.sin(push_ang), 3),
                         0.0,
                     ],
-                    "push_start_s": round(prng.uniform(4.2, 6.2), 3) if has_push else 0.0,
+                    "push_start_s": round(prng.uniform(t0, t1), 3) if has_push else 0.0,
                     "push_duration_s": 0.15 if has_push else 0.0,
                 }
             )
         elif task == "sapling_planting":
+            cov = (
+                str(covering)
+                if covering is not None
+                else default_assembly_covering_for_gravity(g_val)
+            )
             has_push = idx % 2 == 1
-            push_mag = prng.uniform(15.0, 30.0) if has_push else 0.0
+            if offworld:
+                pmin, pmax = (12.0, 24.0)
+                t0, t1 = (16.5, 18.2)
+            else:
+                pmin, pmax = (15.0, 30.0)
+                t0, t1 = (10.5, 12.2)
+            push_mag = prng.uniform(pmin, pmax) if has_push else 0.0
             push_ang = prng.uniform(0.0, 2.0 * math.pi) if has_push else 0.0
             specs.append(
                 {
                     "name": name,
                     "task": task,
                     "trial_seed": int(seed * 100 + idx),
-                    "gravity_g": 1.0,
-                    "covering": "elastomer_rubber",
+                    "gravity_g": g_val,
+                    "covering": cov,
                     "dx_m": round(prng.uniform(-0.0024, 0.0024), 6),
                     "dy_m": round(prng.uniform(-0.0024, 0.0024), 6),
                     "mass_scale": round(prng.uniform(0.95, 1.18), 4),
@@ -115,7 +154,7 @@ def heldout_specs(
                         round(push_mag * math.sin(push_ang), 3),
                         0.0,
                     ],
-                    "push_start_s": round(prng.uniform(10.5, 12.2), 3) if has_push else 0.0,
+                    "push_start_s": round(prng.uniform(t0, t1), 3) if has_push else 0.0,
                     "push_duration_s": 0.15 if has_push else 0.0,
                 }
             )
@@ -219,6 +258,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
     compiled = ra.compile_any_policy_numpy(policy)
 
     if task in ("modular_plastic_assembly", "sapling_planting"):
+        from rl import neural_obs
         from rl.distill_assembly_policy import _step_assembly_episode
         from tools.anthro import modular_plastic_assembly_qp as mpa, sapling_planting_qp as spp
 
@@ -241,9 +281,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
                 include_pin_stage=False,
                 lod="lod0",
             )
-            bm_steps = dict(mpa.DEFAULT_STAGE1_PHASE_STEPS)
-            bm_steps["settle"] = max(int(bm_steps.get("settle", 90)), 140)
-            steps = sum(int(v) for v in bm_steps.values()) + 40
+            steps = neural_obs.default_modular_assembly_total_steps(gravity_g=g)
             slack = 0.28
         else:
             spec, _ = spp.build_sapling_planting_scene_spec(
@@ -255,8 +293,7 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
                 scene_layout=spp.sapling_scene_layout_from_policy(policy),
                 lod="lod0",
             )
-            s2_steps = int(round(sum(float(d) for _, d in spp.SAPLING_STAGE2_PHASES) / 0.01))
-            steps = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values()) + s2_steps + 30
+            steps = neural_obs.default_sapling_planting_total_steps(gravity_g=g)
             slack = 0.30
 
         m = _compile_retry(spec)
@@ -679,10 +716,18 @@ def evaluate_heldout(
     *,
     seed: int = HELDOUT_SEED_DEFAULT,
     num_trials: int = HELDOUT_TRIALS_DEFAULT,
+    gravity_g: float = 1.0,
+    covering: str | None = None,
     workers: int = 4,
 ) -> dict[str, Any]:
     """Run unseen held-out perturbation trials on float64 CPU MuJoCo 4.1.0."""
-    specs = heldout_specs(task, seed=seed, num_trials=num_trials)
+    specs = heldout_specs(
+        task,
+        seed=seed,
+        num_trials=num_trials,
+        gravity_g=gravity_g,
+        covering=covering,
+    )
     payloads = [{"policy": policy, "spec": sp} for sp in specs]
     if int(workers) > 1 and len(payloads) > 1:
         ctx = multiprocessing.get_context("spawn")
@@ -703,6 +748,14 @@ def evaluate_heldout(
         "manufacturing_release": False,
         "protective_functions_qualified": False,
         "task": str(task),
+        "gravity_g": round(float(gravity_g), 4),
+        "covering": (
+            str(covering)
+            if covering is not None
+            else default_assembly_covering_for_gravity(gravity_g)
+            if task in ("modular_plastic_assembly", "sapling_planting")
+            else "elastomer_rubber"
+        ),
         "seed": int(seed),
         "passed_count": int(passed_count),
         "total_trials": int(total),
@@ -718,7 +771,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--policy", type=Path, required=True)
     parser.add_argument("--task", choices=SUPPORTED_HELDOUT_TASKS, required=True)
     parser.add_argument("--seed", type=int, default=HELDOUT_SEED_DEFAULT)
-    parser.add_argument("--num-trials", type=int, default=HELDOUT_TRIALS_DEFAULT)
+    parser.add_argument("--num-trials", "--trials", dest="num_trials", type=int, default=HELDOUT_TRIALS_DEFAULT)
+    parser.add_argument("--gravity-g", type=float, default=1.0)
+    parser.add_argument("--covering", type=str, default=None)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--min-pass", type=int, default=0)
     args = parser.parse_args(argv)
@@ -729,6 +784,8 @@ def main(argv: list[str] | None = None) -> int:
         args.task,
         seed=int(args.seed),
         num_trials=int(args.num_trials),
+        gravity_g=float(args.gravity_g),
+        covering=args.covering,
         workers=int(args.workers),
     )
     print(json.dumps(rep, indent=2, sort_keys=True))

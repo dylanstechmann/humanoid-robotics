@@ -675,9 +675,18 @@ def _build_training_scenarios(
     train_seed: int,
     num_rand: int,
     include_canonical: bool = True,
+    gravity_g: float = 1.0,
+    covering: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build deterministic training scenarios strictly disjoint from seed=9001/7777."""
     scenarios: list[dict[str, Any]] = []
+    g_val = float(gravity_g)
+    offworld = abs(g_val - 1.0) > 1e-6
+    cov = (
+        str(covering)
+        if covering is not None
+        else he.default_assembly_covering_for_gravity(g_val)
+    )
     if include_canonical:
         if task == "pancake_cooking":
             from tools.anthro import pancake_cooking_qp as pcq
@@ -701,8 +710,16 @@ def _build_training_scenarios(
         elif task == "modular_plastic_assembly":
             from tools.anthro import modular_plastic_assembly_qp as mpa
 
-            for idx, (nm, dx, dy, ms, pf, pt, pd) in enumerate(
-                (
+            if offworld:
+                cp = [12.0, 0.0, 0.0] if g_val < 0.25 else [20.0, 0.0, 0.0]
+                ct = 8.0 if g_val < 0.25 else 7.5
+                c_specs = (
+                    ("nominal_offworld", 0.0, 0.0, 1.0, [0.0, 0.0, 0.0], 0.0, 0.0),
+                    ("heavy_panel", 0.0, 0.0, 1.50, [0.0, 0.0, 0.0], 0.0, 0.0),
+                    ("perturbed_nudge", 0.004, -0.003, 1.0, cp, ct, 0.15),
+                )
+            else:
+                c_specs = (
                     ("nominal_earth", 0.0, 0.0, 1.0, [0.0, 0.0, 0.0], 0.0, 0.0),
                     ("perturbed_nudge", 0.004, -0.003, 1.0, [30.0, 0.0, 0.0], 5.10, 0.15),
                     (
@@ -715,14 +732,14 @@ def _build_training_scenarios(
                         0.0,
                     ),
                 )
-            ):
+            for idx, (nm, dx, dy, ms, pf, pt, pd) in enumerate(c_specs):
                 scenarios.append(
                     {
                         "name": f"canon_{idx}_{nm}",
                         "task": task,
                         "full_horizon": (idx < 2),
-                        "gravity_g": 1.0,
-                        "covering": "elastomer_rubber",
+                        "gravity_g": g_val,
+                        "covering": cov,
                         "dx_m": float(dx),
                         "dy_m": float(dy),
                         "mass_scale": float(ms),
@@ -749,20 +766,28 @@ def _build_training_scenarios(
                     }
                 )
         elif task == "sapling_planting":
-            for idx, (nm, dx, dy, ms, pf, pt, pd) in enumerate(
-                (
+            if offworld:
+                cp = [20.0, 0.0, 0.0]
+                ct = 17.4
+                s_specs = (
+                    ("nominal_offworld", 0.0, 0.0, 1.0, [0.0, 0.0, 0.0], 0.0, 0.0),
+                    ("perturbed_wet", 0.002, -0.002, 1.15, [0.0, 0.0, 0.0], 0.0, 0.0),
+                    ("mid_tamp_nudge", 0.0, 0.0, 1.0, cp, ct, 0.15),
+                )
+            else:
+                s_specs = (
                     ("nominal_earth", 0.0, 0.0, 1.0, [0.0, 0.0, 0.0], 0.0, 0.0),
                     ("perturbed_wet", 0.002, -0.002, 1.15, [0.0, 0.0, 0.0], 0.0, 0.0),
                     ("mid_tamp_nudge", 0.0, 0.0, 1.0, [30.0, 0.0, 0.0], 11.40, 0.15),
                 )
-            ):
+            for idx, (nm, dx, dy, ms, pf, pt, pd) in enumerate(s_specs):
                 scenarios.append(
                     {
                         "name": f"canon_{idx}_{nm}",
                         "task": task,
                         "full_horizon": (idx < 2),
-                        "gravity_g": 1.0,
-                        "covering": "elastomer_rubber",
+                        "gravity_g": g_val,
+                        "covering": cov,
                         "dx_m": float(dx),
                         "dy_m": float(dy),
                         "mass_scale": float(ms),
@@ -772,7 +797,13 @@ def _build_training_scenarios(
                     }
                 )
     if int(num_rand) > 0:
-        for sp in he.heldout_specs(task, seed=int(train_seed), num_trials=int(num_rand)):
+        for sp in he.heldout_specs(
+            task,
+            seed=int(train_seed),
+            num_trials=int(num_rand),
+            gravity_g=g_val,
+            covering=cov if task in ("modular_plastic_assembly", "sapling_planting") else None,
+        ):
             rec = dict(sp)
             rec["full_horizon"] = False
             scenarios.append(rec)
@@ -878,12 +909,12 @@ def _build_scene_bundle(
             court_covering=cov,
             gravity_g=grav,
         )
+        from rl import neural_obs
+
         d = mujoco.MjData(m)
         mujoco.mj_resetDataKeyframe(m, d, 0)
         mujoco.mj_forward(m, d)
-        bm_steps = dict(mpa.DEFAULT_STAGE1_PHASE_STEPS)
-        bm_steps["settle"] = max(int(bm_steps.get("settle", 90)), 140)
-        total_steps = sum(int(v) for v in bm_steps.values()) + 40
+        total_steps = neural_obs.default_modular_assembly_total_steps(gravity_g=grav)
         slot_sid = int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, mpa.JIG_SLOT_SITE))
         return {
             "task": task,
@@ -896,7 +927,8 @@ def _build_scene_bundle(
             "torso_id": int(m.body("torso").id),
             "primary_bid": int(m.body(mpa.PANEL_BODY_NAME).id),
             "target_xyz": d.site_xpos[slot_sid].copy(),
-            "gravity_g": float(spec_item.get("gravity_g", 1.0)),
+            "gravity_g": float(grav),
+            "covering": cov,
         }
 
     if task == "fruit_juicing":
@@ -984,12 +1016,13 @@ def _build_scene_bundle(
             court_covering=cov,
             gravity_g=grav,
         )
+        from rl import neural_obs
+
         d = mujoco.MjData(m)
         mujoco.mj_resetDataKeyframe(m, d, 0)
         mujoco.mj_forward(m, d)
-        s1_steps = sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values())
-        s2_steps = int(round(sum(float(dur) for _, dur in spp.SAPLING_STAGE2_PHASES) / 0.01))
-        total_steps = int(s1_steps + s2_steps + 30)
+        s1_steps = neural_obs.default_sapling_planting_handoff_step(gravity_g=grav)
+        total_steps = neural_obs.default_sapling_planting_total_steps(gravity_g=grav)
         cav_sid = int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, spp.PLANTER_CAVITY_SITE))
         all_hand_bids = frozenset(
             int(m.body(nm).id)
@@ -1089,6 +1122,7 @@ def _rollout_scene(
             aux = {
                 "z0": float(d.body(bundle["primary_bid"]).xpos[2]),
                 "max_lift_m": 0.0,
+                "upright_steps": 0,
             }
         elif task == "sapling_planting":
             aux = {
@@ -1373,7 +1407,13 @@ def _rollout_scene(
         if aborted:
             break
 
-        if task in ("fruit_juicing", "sapling_planting"):
+        if task == "modular_plastic_assembly":
+            if (
+                float(d.body(pelvis_id).xpos[2]) >= 0.80
+                and float(sbq.compute_pelvis_tilt_deg(d, pelvis_id)) <= 16.0
+            ):
+                aux["upright_steps"] = int(aux.get("upright_steps", 0)) + 1
+        elif task in ("fruit_juicing", "sapling_planting"):
             if step_k >= int(bundle["handoff_step"]):
                 t_now = float(sbq.compute_pelvis_tilt_deg(d, pelvis_id))
                 if t_now > float(aux["max_tilt_s2"]):
@@ -1456,6 +1496,7 @@ def _rollout_scene(
             "tether_peak_n": round(tether_peak, 2),
         }
     elif task == "modular_plastic_assembly":
+        cov = str(bundle.get("covering", "elastomer_rubber"))
         p_pos = d.body(primary_bid).xpos
         tgt = bundle["target_xyz"]
         xy_err_mm = math.hypot(float(p_pos[0] - tgt[0]), float(p_pos[1] - tgt[1])) * 1000.0
@@ -1465,13 +1506,21 @@ def _rollout_scene(
         passed = bool(
             nan_free
             and xy_err_mm <= 8.0
-            and z_err_mm <= 5.0
-            and up_cos >= 0.96
-            and max_lift_mm >= 85.0
-            and tether_peak <= 1e-6
-            and non_rubber == 0
-            and min_pz >= 0.80
-            and end_tilt <= 22.0
+            and z_err_mm <= 15.0
+            and up_cos >= 0.97
+            and max_lift_mm >= 50.0
+            and tether_peak <= 1.0
+            and (cov != "elastomer_rubber" or non_rubber == 0)
+            and min_pz >= 0.78
+            and end_tilt <= 8.5
+        )
+        upright_frac = float(aux.get("upright_steps", 0)) / float(
+            max(1, stop_step - int(start_step))
+        )
+        r_bal = (
+            4.0 * upright_frac
+            + 2.0 * min(1.0, max(0.0, (min_pz - 0.55) / 0.35))
+            + 1.5 * math.exp(-end_tilt / 10.0)
         )
         r_lift = 1.0 * min(1.0, max_lift_mm / 100.0)
         r_xy = 3.0 * math.exp(-xy_err_mm / 25.0) - (xy_err_mm / 60.0)
@@ -1479,15 +1528,15 @@ def _rollout_scene(
         r_up = 1.5 * max(0.0, up_cos)
         r_pass = 4.0 if passed else 0.0
         r_pen = 0.0
-        if tether_peak > 1e-6:
+        if tether_peak > 1.0:
             r_pen -= 6.0 + min(4.0, tether_peak / 200.0)
-        if non_rubber > 0:
+        if cov == "elastomer_rubber" and non_rubber > 0:
             r_pen -= 4.0
-        if min_pz < 0.80 or end_tilt > 22.0:
+        if min_pz < 0.78 or end_tilt > 8.5:
             r_pen -= 6.0
         if not nan_free:
             r_pen -= 10.0
-        reward = r_lift + r_xy + r_z + r_up + r_pass + r_pen
+        reward = r_bal + r_lift + r_xy + r_z + r_up + r_pass + r_pen
         metrics = {
             "reward": float(reward),
             "passed": passed,
@@ -1495,6 +1544,8 @@ def _rollout_scene(
             "z_err_mm": round(z_err_mm, 3),
             "upright_cos": round(up_cos, 5),
             "max_lift_mm": round(max_lift_mm, 2),
+            "min_pelvis_z_m": round(min_pz, 5),
+            "end_pelvis_tilt_deg": round(end_tilt, 3),
             "tether_peak_n": round(tether_peak, 2),
         }
     elif task == "sapling_planting":
@@ -1968,6 +2019,8 @@ def _evaluate_full_horizon(
     select_seed: int,
     select_trials: int,
     workers: int,
+    gravity_g: float = 1.0,
+    covering: str | None = None,
 ) -> dict[str, Any]:
     """Run full un-checkpointed k=0->T_end canonical + disjoint selection evaluation."""
     if task == "pancake_cooking" or (task == "fruit_juicing" and str(stage) == "stage2"):
@@ -1997,13 +2050,22 @@ def _evaluate_full_horizon(
     if task == "modular_plastic_assembly" or (task == "sapling_planting" and str(stage) == "stage2"):
         from rl.distill_assembly_policy import evaluate_assembly_policy
 
-        canon = evaluate_assembly_policy(policy, task=task)
+        resolved_cov = (
+            str(covering)
+            if covering is not None
+            else he.default_assembly_covering_for_gravity(gravity_g)
+        )
+        canon = evaluate_assembly_policy(
+            policy, task=task, gravity_g=float(gravity_g), covering=resolved_cov
+        )
         sel = (
             he.evaluate_heldout(
                 policy,
                 task,
                 seed=int(select_seed),
                 num_trials=int(select_trials),
+                gravity_g=float(gravity_g),
+                covering=resolved_cov,
                 workers=min(int(workers), int(select_trials)),
             )
             if int(select_trials) > 0
@@ -2020,7 +2082,12 @@ def _evaluate_full_horizon(
 
     # Stage-1 full-horizon check (0..handoff_step on canonical 3 + disjoint select trials).
     c_sc = _build_training_scenarios(
-        task, train_seed=select_seed, num_rand=0, include_canonical=True
+        task,
+        train_seed=select_seed,
+        num_rand=0,
+        include_canonical=True,
+        gravity_g=float(gravity_g),
+        covering=covering,
     )
     s_sc = (
         _build_training_scenarios(
@@ -2028,6 +2095,8 @@ def _evaluate_full_horizon(
             train_seed=select_seed,
             num_rand=int(select_trials),
             include_canonical=False,
+            gravity_g=float(gravity_g),
+            covering=covering,
         )
         if int(select_trials) > 0
         else []
@@ -2096,6 +2165,8 @@ def finetune_recurrent_es(
     eval_every: int = 3,
     early_stop_sel: int = 11,
     recenter_on_best: bool = False,
+    gravity_g: float | None = None,
+    covering: str | None = None,
     workers: int = 8,
     seed: int = 30,
 ) -> dict[str, Any]:
@@ -2132,9 +2203,30 @@ def finetune_recurrent_es(
     tr_seed = int(DEFAULT_TRAIN_SEEDS[task]) if train_seed is None else int(train_seed)
     sel_seed = int(DEFAULT_SELECT_SEEDS[task]) if select_seed is None else int(select_seed)
 
+    base_tm = base_policy.get("training_metadata") or {}
+    eff_grav = (
+        float(gravity_g)
+        if gravity_g is not None
+        else float(base_tm.get("gravity_g", 1.0))
+    )
+    eff_cov = (
+        str(covering)
+        if covering is not None
+        else (
+            str(base_tm["covering"])
+            if isinstance(base_tm, dict) and base_tm.get("covering")
+            else he.default_assembly_covering_for_gravity(eff_grav)
+        )
+    )
+
     # Extract orthonormal torque-synergy bases from MuJoCo moment-arm Jacobian.
     sc_list = _build_training_scenarios(
-        task, train_seed=tr_seed, num_rand=int(num_train_rand), include_canonical=True
+        task,
+        train_seed=tr_seed,
+        num_rand=int(num_train_rand),
+        include_canonical=True,
+        gravity_g=eff_grav,
+        covering=eff_cov,
     )
     sap_layout: str | None = None
     if task == "sapling_planting":
@@ -2265,6 +2357,8 @@ def finetune_recurrent_es(
         select_seed=sel_seed,
         select_trials=int(select_trials),
         workers=int(workers),
+        gravity_g=eff_grav,
+        covering=eff_cov,
     )
     best_theta = theta.copy()
     best_rank = (
@@ -2501,6 +2595,8 @@ def finetune_recurrent_es(
                         select_seed=sel_seed,
                         select_trials=int(select_trials),
                         workers=int(workers),
+                        gravity_g=eff_grav,
+                        covering=eff_cov,
                     )
                     if best_gen_ev is None or (
                         int(ev["canon_ok"]),
@@ -2725,6 +2821,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eval-every", type=int, default=3)
     parser.add_argument("--early-stop-sel", type=int, default=11)
     parser.add_argument("--recenter-on-best", action="store_true")
+    parser.add_argument("--gravity-g", type=float, default=None)
+    parser.add_argument("--covering", type=str, default=None)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=30)
     parser.add_argument("--smoke-test", action="store_true")
@@ -2782,6 +2880,8 @@ def main(argv: list[str] | None = None) -> int:
         eval_every=args.eval_every,
         early_stop_sel=args.early_stop_sel,
         recenter_on_best=bool(args.recenter_on_best),
+        gravity_g=args.gravity_g,
+        covering=args.covering,
         workers=args.workers,
         seed=args.seed,
     )

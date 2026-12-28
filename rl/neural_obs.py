@@ -16,21 +16,68 @@ import math
 from typing import Any
 
 
-def default_modular_assembly_total_steps() -> int:
-    """Return the canonical Stage-1 modular assembly horizon in control steps."""
-    from tools.anthro import modular_plastic_assembly_qp as mpa
+# Pure-stdlib mirrors of bimanual_tote_qp.DEFAULT_BIMANUAL_PHASE_STEPS and
+# sapling_planting_qp.SAPLING_STAGE1_PHASE_STEPS / SAPLING_STAGE2_PHASES so
+# horizon math works in zero-MuJoCo stdlib CI (cross-checked in MuJoCo tests).
+_MODULAR_STAGE1_PHASE_STEPS: dict[str, int] = {
+    "approach": 140,
+    "pre_grasp": 80,
+    "grasp_close": 118,
+    "lift": 140,
+    "hold": 60,
+    "shift": 140,
+    "lower": 130,
+    "release": 85,
+    "settle": 160,
+}
+_SAPLING_STAGE1_PHASE_STEPS: dict[str, int] = {
+    "hover": 160,
+    "pre_grasp": 140,
+    "pinch_close": 160,
+    "lift": 150,
+    "hold": 50,
+    "transport": 190,
+    "place": 220,
+}
+_SAPLING_STAGE2_PHASE_DURATIONS_S: tuple[float, ...] = (0.85, 1.05, 1.45, 0.90, 1.25)
 
-    bm_steps = dict(mpa.DEFAULT_STAGE1_PHASE_STEPS)
+
+def default_modular_assembly_total_steps(*, gravity_g: float = 1.0) -> int:
+    """Return the canonical Stage-1 modular assembly horizon in control steps."""
+    g = float(gravity_g)
+    use_grav_scale = abs(g - 1.0) > 1e-3
+    cadence_bm = (
+        min(1.75, 1.0 / math.sqrt(max(0.25, g))) if use_grav_scale else 1.0
+    )
+    bm_steps = {
+        k: int(round(int(v) * cadence_bm))
+        for k, v in _MODULAR_STAGE1_PHASE_STEPS.items()
+    }
     bm_steps["settle"] = max(int(bm_steps.get("settle", 90)), 140)
     return sum(int(v) for v in bm_steps.values()) + 40
 
 
-def default_sapling_planting_total_steps() -> int:
-    """Return the canonical sapling planting horizon in control steps."""
-    from tools.anthro import sapling_planting_qp as spp
+def default_sapling_planting_handoff_step(*, gravity_g: float = 1.0) -> int:
+    """Return the canonical sapling planting Stage-1->Stage-2 handoff step."""
+    use_grav_scale = abs(float(gravity_g) - 1.0) > 1e-3
+    cadence = 1.60 if use_grav_scale else 1.0
+    s1_steps = {
+        k: int(round(int(v) * cadence))
+        for k, v in _SAPLING_STAGE1_PHASE_STEPS.items()
+    }
+    if use_grav_scale:
+        s1_steps["hold"] = 20
+    return sum(int(v) for v in s1_steps.values())
 
-    s2_steps = int(round(sum(float(d) for _, d in spp.SAPLING_STAGE2_PHASES) / 0.01))
-    return sum(int(v) for v in spp.SAPLING_STAGE1_PHASE_STEPS.values()) + s2_steps + 30
+
+def default_sapling_planting_total_steps(*, gravity_g: float = 1.0) -> int:
+    """Return the canonical sapling planting horizon in control steps."""
+    use_grav_scale = abs(float(gravity_g) - 1.0) > 1e-3
+    s2_scale = 1.25 if use_grav_scale else 1.0
+    s2_steps = int(
+        round(sum(float(d) * s2_scale for d in _SAPLING_STAGE2_PHASE_DURATIONS_S) / 0.01)
+    )
+    return default_sapling_planting_handoff_step(gravity_g=gravity_g) + s2_steps + 30
 
 
 class AssemblyObsBuilder:
@@ -62,7 +109,7 @@ class AssemblyObsBuilder:
             self.total_steps = (
                 int(total_steps)
                 if total_steps is not None
-                else default_modular_assembly_total_steps()
+                else default_modular_assembly_total_steps(gravity_g=self.gravity_g)
             )
         else:
             self.primary_bid = int(model.body(spp.SAPLING_BODY_NAME).id)
@@ -72,7 +119,7 @@ class AssemblyObsBuilder:
             self.total_steps = (
                 int(total_steps)
                 if total_steps is not None
-                else default_sapling_planting_total_steps()
+                else default_sapling_planting_total_steps(gravity_g=self.gravity_g)
             )
         self.target_xyz = data_ref.site_xpos[self.target_sid].copy()
 

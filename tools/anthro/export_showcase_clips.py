@@ -7,15 +7,16 @@
 #   "numpy>=2.0,<3",
 # ]
 # ///
-"""Compact M21-M35 floating-base showcase motion-clip exporter & pure-stdlib validator.
+"""Compact M21-M36 floating-base showcase motion-clip exporter & pure-stdlib validator.
 
 Records deterministic 416-muscle floating-base (``pelvis_weld_stand=False``)
-rollouts across the seven Milestone 21-35 tasks (locomotion, sports, domestic,
-printable modular assembly, and non-destructive sapling planting; 16 clips:
-10 promoted zero-QP neural + 6 QP references, 9/9 recurrent slots promoted) and
-packs them into a self-contained pure-ASCII ``<= 250 KiB`` (``256,000`` bytes)
-JSON bundle at ``robots/anthro-01/showcase/motion-clips.json`` for offline
-inspection and future ``living-settlement-sim`` Integration Pulse previews.
+rollouts across the Milestone 21-36 tasks (Earth/Mars/Moon locomotion, sports,
+domestic, Earth + Mars printable modular assembly, and non-destructive sapling
+planting; 17 clips: 10 promoted zero-QP recurrent neural + 7 QP/reference clips,
+10/10 promoted recurrent slots across Earth/Mars/Moon) and packs them into a
+self-contained pure-ASCII ``<= 250 KiB`` (``256,000`` bytes) JSON bundle at
+``robots/anthro-01/showcase/motion-clips.json`` for offline inspection and
+future ``living-settlement-sim`` Integration Pulse previews.
 
 All encoding/decoding/validation helpers are pure Python stdlib (zero
 third-party imports at module load time) so CI can validate the checked-in
@@ -47,7 +48,7 @@ if str(REPO_ROOT) not in sys.path:
 SHOWCASE_CLIPS_SCHEMA = "humanoid-robotics/anthro-showcase-clips/1"
 MAX_BUNDLE_BYTES = 256_000  # Strict <= 250 KiB budget
 ANTHRO_NQ = 129
-DEFAULT_FRAMES_PER_CLIP = 36
+DEFAULT_FRAMES_PER_CLIP = 34
 QUAT_SCALE = 1.0 / 32760.0
 MAX_QPOS_QUANT_ERR = 2.0e-4
 
@@ -70,6 +71,7 @@ REQUIRED_CLIP_IDS: tuple[str, ...] = (
     "laundry_handling_gru",
     "modular_plastic_assembly",
     "modular_plastic_assembly_gru",
+    "modular_plastic_assembly_mars_gru",
     "sapling_planting_tamp",
     "sapling_planting_gru",
 )
@@ -1747,6 +1749,138 @@ def _record_modular_plastic_assembly_gru(num_frames: int) -> dict[str, Any]:
     )
 
 
+def _record_modular_plastic_assembly_mars_gru(num_frames: int) -> dict[str, Any]:
+    import mujoco
+    import numpy as np
+
+    from rl import neural_obs, recurrent_actor as ra
+    from tools.anthro import (
+        env_covering_suite as ecs,
+        modular_plastic_assembly_qp as mpa,
+        safety_harness_rig as shr,
+        stand_balance_qp as sbq,
+        workbench_reach_qp as wqp,
+    )
+
+    pol_rel = (
+        "robots/anthro-01/policies/assembly/"
+        "trained_modular_plastic_assembly_mars_gru_colab.json"
+    )
+    pol = json.loads((REPO_ROOT / pol_rel).read_text(encoding="ascii"))
+    compiled = ra.compile_any_policy_numpy(pol)
+    ra.reset_any_policy_numpy(compiled)
+
+    spec, meta = mpa.build_modular_assembly_scene_spec(
+        gravity_g=0.378,
+        covering="printed_polymer",
+        panel_mass_kg=mpa.PANEL_DEFAULT_MASS_KG,
+        include_pin_stage=False,
+        lod="lod0",
+    )
+    model = spec.compile()
+    ecs.apply_non_bio_covering_and_gravity(
+        model, covering="printed_polymer", gravity_g=0.378
+    )
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    mujoco.mj_forward(model, data)
+
+    rig_cfg = shr.SafetyHarnessConfig(
+        enable_tether=True,
+        tether_slack_m=0.28,
+        enable_racket_anchor=False,
+        court_protection=True,
+        court_covering="printed_polymer",
+        gravity_g=0.378,
+    )
+    monitor = shr.SafetyRigMonitor(model, rig_cfg)
+    monitor.reset()
+
+    prop_names = ["polymer_wall_panel"]
+    prop_bids = [int(model.body(n).id) for n in prop_names]
+    pelvis_id = int(model.body("pelvis").id)
+    panel_bid = int(model.body(mpa.PANEL_BODY_NAME).id)
+    slot_sid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, mpa.JIG_SLOT_SITE))
+    slot_xyz = data.site_xpos[slot_sid].copy()
+    init_panel_z = float(data.body(panel_bid).xpos[2])
+
+    obs_builder = neural_obs.AssemblyObsBuilder(
+        model, data, task="modular_plastic_assembly", gravity_g=0.378
+    )
+    frame_skip = 5
+    step_dt = float(model.opt.timestep) * frame_skip
+    total_steps = int(obs_builder.total_steps)
+    sample_set = set(_select_sample_indices(total_steps, num_frames))
+
+    qpos_seq: list[list[float]] = []
+    prop_pos_seq: list[list[list[float]]] = []
+    prop_quat_seq: list[list[list[float]]] = []
+    max_lift_mm = 0.0
+
+    for k in range(total_steps):
+        obs = obs_builder.build(model, data, monitor, k)
+        u = np.clip(
+            np.asarray(ra.step_any_policy_numpy(compiled, obs), dtype=np.float64),
+            0.0,
+            1.0,
+        )
+        data.ctrl[: wqp.ANTHRO_NU] = u[: wqp.ANTHRO_NU]
+        for _ in range(frame_skip):
+            mujoco.mj_step(model, data)
+            monitor.sample_substep(model, data)
+            lift_mm = (float(data.body(panel_bid).xpos[2]) - init_panel_z) * 1000.0
+            if lift_mm > max_lift_mm:
+                max_lift_mm = lift_mm
+        if k in sample_set:
+            _capture_sample(model, data, prop_bids, qpos_seq, prop_pos_seq, prop_quat_seq)
+
+    rig_sum = monitor.summary()
+    end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+    ppos = data.body(panel_bid).xpos
+    xy_err_mm = 1000.0 * math.hypot(
+        float(ppos[0]) - float(slot_xyz[0]), float(ppos[1]) - float(slot_xyz[1])
+    )
+    z_err_mm = 1000.0 * abs(float(ppos[2]) - float(slot_xyz[2]))
+    upright_cos = float(data.body(panel_bid).xmat.reshape(3, 3)[2, 2])
+    passed = bool(
+        rig_sum["nan_free"]
+        and max_lift_mm >= 50.0
+        and xy_err_mm <= 8.0
+        and z_err_mm <= 15.0
+        and upright_cos >= 0.97
+        and rig_sum["tether_peak_tension_n"] <= 1.0
+        and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.78
+        and end_tilt <= 8.5
+    )
+    return _pack_clip_record(
+        clip_id="modular_plastic_assembly_mars_gru",
+        title="Martian 0.378 g Modular Polymer Panel Assembly (Promoted Zero-QP Recurrent GRU)",
+        milestone="M36",
+        task_family="assembly",
+        venue_tag="martian_fab_bay",
+        controller_type="neural_decoupled_gru",
+        policy_relpath=pol_rel,
+        covering="printed_polymer",
+        gravity_g=0.378,
+        duration_s=total_steps * step_dt,
+        qpos_seq=qpos_seq,
+        prop_names=prop_names,
+        prop_pos_seq=prop_pos_seq,
+        prop_quat_seq=prop_quat_seq,
+        metrics={
+            "passed": passed,
+            "panel_xy_err_mm": round(xy_err_mm, 3),
+            "panel_z_err_mm": round(z_err_mm, 3),
+            "panel_upright_cos": round(upright_cos, 5),
+            "max_lift_mm": round(max_lift_mm, 2),
+            "wood_used": False,
+            "tether_peak_tension_n": round(float(rig_sum["tether_peak_tension_n"]), 3),
+            "min_pelvis_z_m": round(float(rig_sum["min_pelvis_z_m"] or 0.0), 4),
+            "end_pelvis_tilt_deg": round(float(end_tilt), 2),
+        },
+    )
+
+
 def _record_fruit_juicing_gru(num_frames: int) -> dict[str, Any]:
     import mujoco
     import numpy as np
@@ -2493,7 +2627,7 @@ def export_showcase_clips_bundle(
     frames_per_clip: int = DEFAULT_FRAMES_PER_CLIP,
     prefer_promoted_neural: bool = True,
 ) -> dict[str, Any]:
-    """Record all 16 M21-M35 floating-base showcase clips and write validated ASCII JSON."""
+    """Record all 17 M21-M36 floating-base showcase clips and write validated ASCII JSON."""
     _ = prefer_promoted_neural
     clips = [
         _record_bipedal_step_gru(frames_per_clip),
@@ -2510,6 +2644,7 @@ def export_showcase_clips_bundle(
         _record_laundry_handling_gru(frames_per_clip),
         _record_modular_plastic_assembly(frames_per_clip, neural_policy_relpath=None),
         _record_modular_plastic_assembly_gru(frames_per_clip),
+        _record_modular_plastic_assembly_mars_gru(frames_per_clip),
         _record_sapling_planting_tamp(frames_per_clip, neural_policy_relpath=None),
         _record_sapling_planting_gru(frames_per_clip),
     ]
@@ -2547,17 +2682,17 @@ def export_showcase_clips_bundle(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Export or validate compact <= 250 KiB M21-M35 showcase motion clips."
+        description="Export or validate compact <= 250 KiB M21-M36 showcase motion clips."
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_exp = sub.add_parser("export", help="Record and export all 16 showcase clips.")
+    p_exp = sub.add_parser("export", help="Record and export all 17 showcase clips.")
     p_exp.add_argument("--out", type=Path, default=DEFAULT_SHOWCASE_PATH)
     p_exp.add_argument("--frames-per-clip", type=int, default=DEFAULT_FRAMES_PER_CLIP)
     p_exp.add_argument(
         "--qp-only",
         action="store_true",
-        help="Legacy compatibility flag (no-op: exports all 16 promoted neural and QP reference clips).",
+        help="Legacy compatibility flag (no-op: exports all 17 promoted neural and QP reference clips).",
     )
 
     p_val = sub.add_parser("validate", help="Pure-stdlib validate a showcase motion-clips JSON.")
