@@ -268,7 +268,7 @@ def _eval_worker(job: dict[str, Any]) -> dict[str, Any]:
     task = str(cfg["task"])
     g = float(cfg["gravity_g"])
     cov = str(cfg["covering"])
-    prof = str(cfg["teacher_profile"])
+    prof = str(job.get("teacher_profile") or cfg["teacher_profile"])
     kind = str(job.get("kind", "normal"))
 
     if kind == "fail_closed_blocked":
@@ -473,27 +473,54 @@ def run_offworld_sweep(
     seeds: tuple[int, ...] = DEFAULT_SEEDS,
     trials_per_seed: int = 24,
     workers: int = 15,
+    moon_teacher_profile: str | None = None,
 ) -> dict[str, Any]:
     """Run pre-registered Gate 1 float64 sweeps across off-world slots."""
     valid_seeds = validate_sweep_seeds(tuple(int(s) for s in seeds))
     t0 = time.monotonic()
 
-    jobs: list[dict[str, Any]] = []
+    slot_profiles: dict[str, str] = {}
     for slot_name in slots:
         if slot_name not in OFFWORLD_SLOTS:
             raise ValueError(f"Unknown off-world slot {slot_name!r}")
+        prof = str(OFFWORLD_SLOTS[slot_name]["teacher_profile"])
+        if slot_name == "modular_plastic_assembly_moon" and moon_teacher_profile is not None:
+            from tools.anthro import modular_plastic_assembly_qp as mpa
+
+            prof = mpa.resolve_modular_teacher_profile(str(moon_teacher_profile))
+        slot_profiles[slot_name] = prof
+
+    jobs: list[dict[str, Any]] = []
+    for slot_name in slots:
+        prof = slot_profiles[slot_name]
         for sp in build_slot_canonical_specs(slot_name):
             j = dict(sp)
             j["kind"] = "canonical"
             j["seed_group"] = "canonical"
+            j["teacher_profile"] = prof
             jobs.append(j)
-        jobs.append({"name": f"{slot_name}_blocked_reject", "slot": slot_name, "kind": "fail_closed_blocked"})
-        jobs.append({"name": f"{slot_name}_limp_arrest", "slot": slot_name, "kind": "fail_closed_limp"})
+        jobs.append(
+            {
+                "name": f"{slot_name}_blocked_reject",
+                "slot": slot_name,
+                "kind": "fail_closed_blocked",
+                "teacher_profile": prof,
+            }
+        )
+        jobs.append(
+            {
+                "name": f"{slot_name}_limp_arrest",
+                "slot": slot_name,
+                "kind": "fail_closed_limp",
+                "teacher_profile": prof,
+            }
+        )
         for s in valid_seeds:
             for sp in build_slot_perturbation_specs(slot_name, seed=s, trials=int(trials_per_seed)):
                 j = dict(sp)
                 j["kind"] = "sweep"
                 j["seed_group"] = str(s)
+                j["teacher_profile"] = prof
                 jobs.append(j)
 
     if int(workers) > 1 and len(jobs) > 1:
@@ -533,7 +560,7 @@ def run_offworld_sweep(
             "task": str(cfg["task"]),
             "gravity_g": float(cfg["gravity_g"]),
             "covering": str(cfg["covering"]),
-            "teacher_profile": str(cfg["teacher_profile"]),
+            "teacher_profile": str(slot_profiles[slot_name]),
             "scene_layout": cfg["scene_layout"],
             "canonical_passed": canon_passed,
             "canonical_total": len(canon),
@@ -589,6 +616,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seeds", type=str, default="36101,36201")
     parser.add_argument("--trials-per-seed", type=int, default=24)
     parser.add_argument("--workers", type=int, default=15)
+    parser.add_argument(
+        "--moon-teacher-profile",
+        type=str,
+        default="offworld_v2",
+        help="Optional teacher_profile override for modular_plastic_assembly_moon (default: offworld_v2).",
+    )
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
 
@@ -603,6 +636,7 @@ def main(argv: list[str] | None = None) -> int:
         seeds=seed_list,
         trials_per_seed=int(args.trials_per_seed),
         workers=int(args.workers),
+        moon_teacher_profile=str(args.moon_teacher_profile),
     )
     payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.out is not None:

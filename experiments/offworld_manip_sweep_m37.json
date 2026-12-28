@@ -1,0 +1,101 @@
+{
+  "bioprinted_skin_used": false,
+  "elapsed_s": 800.03,
+  "gate1_failed_slots": [
+    "modular_plastic_assembly_moon"
+  ],
+  "gate1_passing_slots": [],
+  "manufacturing_release": false,
+  "physical_operation_authorized": false,
+  "protective_functions_qualified": false,
+  "schema": "humanoid-robotics/anthro-offworld-manip-sweep/1",
+  "seeds": [
+    36101,
+    36201
+  ],
+  "simulation_only": true,
+  "slots": {
+    "modular_plastic_assembly_moon": {
+      "blocked_rejected": true,
+      "by_seed": {
+        "36101": {
+          "passed": 12,
+          "total": 24
+        },
+        "36201": {
+          "passed": 7,
+          "total": 24
+        }
+      },
+      "canonical_passed": 3,
+      "canonical_total": 3,
+      "canonical_trials": [
+        {
+          "end_pelvis_tilt_deg": 0.659,
+          "kind": "canonical",
+          "max_lift_mm": 185.4,
+          "min_pelvis_z_m": 0.94118,
+          "name": "modular_plastic_assembly_moon_canon_nominal",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_moon",
+          "steps_executed": 1883,
+          "upright_cos": 0.99997,
+          "xy_err_mm": 5.483,
+          "z_err_mm": 1.037
+        },
+        {
+          "end_pelvis_tilt_deg": 0.596,
+          "kind": "canonical",
+          "max_lift_mm": 156.56,
+          "min_pelvis_z_m": 0.94124,
+          "name": "modular_plastic_assembly_moon_canon_heavy_panel",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_moon",
+          "steps_executed": 1883,
+          "upright_cos": 0.99997,
+          "xy_err_mm": 6.804,
+          "z_err_mm": 1.01
+        },
+        {
+          "end_pelvis_tilt_deg": 0.589,
+          "kind": "canonical",
+          "max_lift_mm": 179.42,
+          "min_pelvis_z_m": 0.94123,
+          "name": "modular_plastic_assembly_moon_canon_perturbed_nudge",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_moon",
+          "steps_executed": 1883,
+          "upright_cos": 0.99997,
+          "xy_err_mm": 3.172,
+          "z_err_mm": 0.998
+        }
+      ],
+      "covering": "elastomer_rubber",
+      "gate1_passed": false,
+      "gravity_g": 0.165,
+      "limp_arrested": true,
+      "median_xy_err_mm": 10.165,
+      "scene_layout": null,
+      "sweep_min_required": 40,
+      "sweep_pass_rate": 0.3958,
+      "sweep_passed": 19,
+      "sweep_total": 48,
+      "task": "modular_plastic_assembly",
+      "teacher_profile": "lunar_v3"
+    }
+  },
+  "trials_per_seed": 24,
+  "wood_used": false
+}

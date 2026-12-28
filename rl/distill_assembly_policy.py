@@ -1583,18 +1583,20 @@ def distill_assembly_policy(
                     dx, dy, ms = 0.002, -0.002, 1.15
                 elif ep == 2:
                     dx, dy, ms = 0.0, 0.0, 1.0
-                    ep_push_force = (30.0, 0.0, 0.0)
-                    ep_push_start = 11.40
+                    ep_push_force = (20.0, 0.0, 0.0) if offworld_main else (30.0, 0.0, 0.0)
+                    ep_push_start = 17.40 if offworld_main else 11.40
                     ep_push_dur = 0.15
                 else:
                     dx = float(rng.uniform(-0.0024, 0.0024))
                     dy = float(rng.uniform(-0.0024, 0.0024))
                     ms = float(rng.uniform(0.95, 1.18))
                     if ep % 2 == 1:
-                        pmag = float(rng.uniform(15.0, 30.0))
+                        pmin, pmax = (12.0, 24.0) if offworld_main else (15.0, 30.0)
+                        t0, t1 = (16.5, 18.2) if offworld_main else (10.5, 12.2)
+                        pmag = float(rng.uniform(pmin, pmax))
                         pang = float(rng.uniform(0.0, 2.0 * math.pi))
                         ep_push_force = (pmag * math.cos(pang), pmag * math.sin(pang), 0.0)
-                        ep_push_start = float(rng.uniform(10.5, 12.2))
+                        ep_push_start = float(rng.uniform(t0, t1))
                         ep_push_dur = 0.15
             else:
                 offworld = abs(eff_grav - 1.0) > 1e-6
@@ -2243,7 +2245,7 @@ def _distill_hierarchical_sapling_planting(
             if (rd == 0 or offworld)
             else max(0.001, 0.0025 * (0.85**rd))
         )
-        dart_push = (14.0 if rd < 2 else 18.0) if offworld else 0.0
+        dart_push = (10.0 if rd < 2 else 12.0) if offworld else 0.0
         n_eps = (
             max(int(episodes_per_round), 12 if offworld else 10)
             if (rd == 0 and int(stage1_rounds) > 1)
@@ -2471,6 +2473,8 @@ def _distill_hierarchical_sapling_planting(
                 stage2_high_clearance=stage2_high_clearance,
                 sapling_scene_layout=resolved_sapling_layout,
                 sapling_teacher_profile=resolved_teacher_profile,
+                gravity_g=eff_grav,
+                covering=eff_cov,
                 specs=sel_specs,
                 workers=min(int(workers), len(sel_specs)),
             )
@@ -2631,7 +2635,7 @@ def _distill_hierarchical_sapling_planting(
         beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.76 ** (rd - 1)))
         if offworld:
             dart_sig = 0.0
-            dart_push = 14.0 if rd < 2 else 18.0
+            dart_push = 10.0 if rd < 2 else 12.0
         else:
             dart_sig = 0.010 if rd == 0 else max(0.003, 0.009 * (0.85**rd))
             dart_push = 16.0 if rd < 2 else 26.0

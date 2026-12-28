@@ -15,14 +15,14 @@ operation (`physical_operation_authorized: false`, `manufacturing_release: false
   `RefreshPoliciesEvent`, `ResetPoseEvent`, `ApplyPresetEvent`,
   `ReplayPickPlaceEvent`), the five covering modes
   (`none`, `legacy_printed_shell`, `printed_polymer`, `printed_metal`,
-  `bioprinted_skin`), hair/iris pigment tables, thirty-two one-click `WORKBENCH_PRESETS`
+  `bioprinted_skin`), hair/iris pigment tables, thirty-three one-click `WORKBENCH_PRESETS`
   (`kinematic_stand`, `workbench_reach_qp`, `pick_place_tabletop`,
   `pick_place_vial_to_tote`, `bimanual_tote_lift`, `unwelded_stand_balance`,
   `tactile_bimanual_tote`, `unwelded_pick_place`, `unwelded_vial_to_tote`,
   `unwelded_bimanual_tote`, `unwelded_chained_workflow`, `unwelded_bipedal_step`,
   `unwelded_bipedal_step_neural`, `unwelded_yaw_turn`, `unwelded_walk_and_pick`,
   `unwelded_martian_step_neural`, `unwelded_lunar_step`, `unwelded_lunar_step_neural`,
-  `unwelded_soccer_goalie`, `unwelded_tennis_rally`,
+  `unwelded_soccer_goalie`, `unwelded_soccer_goalie_neural`, `unwelded_tennis_rally`,
   `unwelded_tennis_rally_neural`, `unwelded_fruit_juicing`,
   `unwelded_fruit_juicing_neural`, `unwelded_pancake_cooking`,
   `unwelded_pancake_cooking_neural`, `unwelded_laundry_handling`,
@@ -481,3 +481,24 @@ index-0 policy discovery order:
   rollout, live `NEURAL GRU (zero-QP)` badge, automatic Earth `<->` Mars
   `gravity_g`/`physical_covering` reload in `on_set_play_mode`, and `<= 1e-12`
   `SimHistory` scrub/resume parity).
+
+## Milestone 37 Preset #33: Zero-QP Soccer Goalie Neural MLP (`33` Total Presets, `11/11` Neural Task Modes)
+
+One additional Milestone 37 floating-base (`pelvis_weld_stand=False`) zero-QP
+sports preset extends the studio workspace to **`33` one-click presets** (`11/11`
+promoted zero-QP policies across Earth, Mars, and Moon live in Studio + `22`
+QP/kinematic presets) while preserving all `32` M14-M36 presets, `OBS_DIM=1515`,
+`SIMULATION ONLY / smoke_untrained` status clarity, and `smoke_untrained.json`
+index-0 policy discovery order:
+
+- `unwelded_soccer_goalie_neural` -> `physics_unwelded_soccer_goalie_neural`:
+  zero-QP promoted M21 `128x128` tanh MLP
+  (`robots/anthro-01/policies/sports/trained_soccer_goalie_colab.json`,
+  `SoccerGoalieObsBuilder` in `rl/neural_obs.py`, verified in M37 at `11/12`
+  `91.7%` unseen `seed=9001` and `9/12` `75.0%` unseen `seed=7777`, `0.0 N`
+  tether and `0` non-rubber floor contacts across all `24` shots) executing
+  floating-base `416`-muscle goalkeeper lateral shuffle and bimanual parry/block
+  in front of the `2.4 m x 1.8 m` goal frame (`3.20 s` rollout, live
+  `NEURAL MLP (zero-QP)` badge, `saved_contact` telemetry, `0.0 N` tether, and
+  `0.000e+00 <= 1e-12` pre-launch/launch/post-launch/mid-hold `SimHistory`
+  scrub/resume parity).

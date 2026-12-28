@@ -737,6 +737,8 @@ class BimanualToteStepper:
             "l": wqp.HandTactileFeedback(),
         }
         self._lower_freeze_start_frac: float = 0.58
+        self._lower_freeze_load_scale: float = 1.0
+        self._hand_gain_scale: float = 1.0
         self._init_tactile_centering_state()
 
     def _init_tactile_centering_state(self) -> None:
@@ -1025,9 +1027,16 @@ class BimanualToteStepper:
             hand_ki = 1.5 + 4.5 * rw
         else:
             hand_kp, hand_kd, hand_ki = 32.0, 5.0, 6.0
-        self.controller.kp[self._ind_hand_cqp] = hand_kp
-        self.controller.kd[self._ind_hand_cqp] = hand_kd
-        self.controller.ki[self._ind_hand_cqp] = hand_ki
+        if self._hand_gain_scale != 1.0:
+            self.controller.kp[self._ind_hand_cqp] = hand_kp * self._hand_gain_scale
+            self.controller.kd[self._ind_hand_cqp] = hand_kd * math.sqrt(
+                self._hand_gain_scale
+            )
+            self.controller.ki[self._ind_hand_cqp] = hand_ki * self._hand_gain_scale
+        else:
+            self.controller.kp[self._ind_hand_cqp] = hand_kp
+            self.controller.kd[self._ind_hand_cqp] = hand_kd
+            self.controller.ki[self._ind_hand_cqp] = hand_ki
 
         qa, qb, use_lifted = self.phase_segments[phase_name]
         if phase_name == "release" and self._q_rel_start is not None:
@@ -1106,10 +1115,20 @@ class BimanualToteStepper:
         elif phase_name == "lower":
             self._dw_r *= 0.80
             self._dw_l *= 0.80
+            load_thresh = max(12.0, 0.62 * max(self._peak_load_hold, 30.0))
+            if self._lower_freeze_load_scale != 1.0:
+                load_thresh = max(
+                    12.0 * self._lower_freeze_load_scale,
+                    0.62
+                    * max(
+                        self._peak_load_hold,
+                        30.0 * self._lower_freeze_load_scale,
+                    ),
+                )
             if (
                 self._lower_freeze_alpha is None
                 and int(step) > int(self._lower_freeze_start_frac * float(n_steps))
-                and (tnr + tnl) < max(12.0, 0.62 * max(self._peak_load_hold, 30.0))
+                and (tnr + tnl) < load_thresh
             ):
                 self._lower_freeze_alpha = alpha
                 self._lower_freeze_step = int(step)

@@ -652,6 +652,11 @@ _NEURAL_TASK_POLICY_SPECS: dict[str, tuple[str, str, str]] = {
         "bipedal_step_mars",
         "_st_controller",
     ),
+    "physics_unwelded_soccer_goalie_neural": (
+        "soccer_goalie",
+        "soccer_goalie",
+        "_sp_controller",
+    ),
     "physics_unwelded_tennis_rally_neural": (
         "tennis_rally",
         "tennis_rally",
@@ -968,6 +973,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         "physics_unwelded_lunar_step_neural": "unwelded_lunar_step_neural",
         "physics_unwelded_martian_step_neural": "unwelded_martian_step_neural",
         "physics_unwelded_soccer_goalie_qp": "unwelded_soccer_goalie",
+        "physics_unwelded_soccer_goalie_neural": "unwelded_soccer_goalie_neural",
         "physics_unwelded_tennis_rally_qp": "unwelded_tennis_rally",
         "physics_unwelded_tennis_rally_neural": "unwelded_tennis_rally_neural",
         "physics_unwelded_fruit_juicing_qp": "unwelded_fruit_juicing",
@@ -1001,6 +1007,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 "physics_unwelded_sapling_planting_neural",
             ):
                 return "neural_hierarchical_gru"
+            if self.play_mode == "physics_unwelded_soccer_goalie_neural":
+                return "neural_mlp"
             return "neural_gru"
         if self._is_kinematic_mode(self.play_mode):
             return "kinematic"
@@ -2764,7 +2772,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
     ) -> tuple[Any, Any, Any]:
         qp_mod, qp_gen = _get_fresh_qp()
         safety_mod, _ = _get_fresh_safety_rig()
-        if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+        if self.play_mode in (
+            "physics_unwelded_soccer_goalie_qp",
+            "physics_unwelded_soccer_goalie_neural",
+        ):
             sp_mod, sp_gen = _get_fresh_soccer()
         else:
             sp_mod, sp_gen = _get_fresh_tennis()
@@ -2803,6 +2814,22 @@ class AnthroSimPlugin(plugin.SimPlugin):
             if self.play_mode == "physics_unwelded_soccer_goalie_qp":
                 self._sp_controller = sp_mod.UnweldedSoccerGoalieController(
                     model, self._qp_topology, data_ref=d_ref
+                )
+            elif self.play_mode == "physics_unwelded_soccer_goalie_neural":
+                from tools.anthro.studio import neural_task_controller as ntc
+
+                pol_rel = ntc.PROMOTED_STUDIO_NEURAL_POLICIES["soccer_goalie"]
+                self._sp_controller = ntc.NeuralTaskController(
+                    model,
+                    d_ref,
+                    task="soccer_goalie",
+                    policy_path=REPO_ROOT / pol_rel,
+                    gravity_g=1.0,
+                    total_steps=320,
+                )
+                shot0 = sp_mod.build_default_soccer_shots()[0]
+                self._sp_controller.obs_builder.launch_time_s = float(
+                    shot0.launch_time_s
                 )
             elif self.play_mode == "physics_unwelded_tennis_rally_neural":
                 from tools.anthro.studio import neural_task_controller as ntc
@@ -2851,12 +2878,16 @@ class AnthroSimPlugin(plugin.SimPlugin):
                 if sim_t <= grid_t + 1e-9 and (not lb):
                     # On-grid scrub at or before ball launch: replay the exact
                     # tee-hold or ball-launch kinematics before reusing ctrl_h.
+                    is_soccer = self.play_mode in (
+                        "physics_unwelded_soccer_goalie_qp",
+                        "physics_unwelded_soccer_goalie_neural",
+                    )
                     sp_mod = (
                         _get_fresh_soccer()[0]
-                        if self.play_mode == "physics_unwelded_soccer_goalie_qp"
+                        if is_soccer
                         else _get_fresh_tennis()[0]
                     )
-                    if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+                    if is_soccer:
                         shot0 = sp_mod.build_default_soccer_shots()[0]
                         bjid = int(
                             mujoco.mj_name2id(
@@ -2922,7 +2953,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         r_clr = rig_snap.get("racket_floor_clearance_mm")
         self._sp_racket_clearance_mm = None if r_clr is None else float(r_clr)
         self._sp_racket_released = bool(rig_snap.get("racket_released", False))
-        if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+        if self.play_mode in (
+            "physics_unwelded_soccer_goalie_qp",
+            "physics_unwelded_soccer_goalie_neural",
+        ):
             self._sp_ball_contacted = bool(info.get("ball_contacted", False))
             self._sp_shot_outcome = (
                 "saved_contact" if self._sp_ball_contacted else ("tracking" if info.get("ball_tracking") else "ready")
@@ -2951,7 +2985,10 @@ class AnthroSimPlugin(plugin.SimPlugin):
         # Launch canonical soccer shot / tennis feed at exact harness step while
         # holding the ball on the tee beforehand.
         launched_before = bool(self._sp_launched)
-        if self.play_mode == "physics_unwelded_soccer_goalie_qp":
+        if self.play_mode in (
+            "physics_unwelded_soccer_goalie_qp",
+            "physics_unwelded_soccer_goalie_neural",
+        ):
             shot0 = sp_mod.build_default_soccer_shots()[0]
             launch_step = int(round(float(shot0.launch_time_s) / dt_ctrl))
             bjid = int(
@@ -2991,7 +3028,8 @@ class AnthroSimPlugin(plugin.SimPlugin):
             ctrl, info = controller.compute_ctrl(
                 model, data, monitor=monitor, ctrl_step=ctrl_step, dt_ctrl=dt_ctrl
             )
-            info["stroke_side"] = "forehand"
+            if self.play_mode == "physics_unwelded_tennis_rally_neural":
+                info["stroke_side"] = "forehand"
         else:
             ctrl, info = controller.compute_ctrl(model, data)
         state_after = controller.capture_state()
@@ -3901,6 +3939,7 @@ class AnthroSimPlugin(plugin.SimPlugin):
         if (
             self.play_mode
             in (
+                "physics_unwelded_soccer_goalie_neural",
                 "physics_unwelded_tennis_rally_neural",
                 "physics_unwelded_fruit_juicing_neural",
                 "physics_unwelded_pancake_cooking_neural",
@@ -5126,7 +5165,11 @@ class AnthroSimPlugin(plugin.SimPlugin):
         )
         if self._stepped_this_tick:
             if (
-                self.play_mode == "physics_unwelded_tennis_rally_neural"
+                self.play_mode
+                in (
+                    "physics_unwelded_soccer_goalie_neural",
+                    "physics_unwelded_tennis_rally_neural",
+                )
                 and self._sp_monitor is not None
             ):
                 self._sp_monitor.sample_substep(event.model, event.data)

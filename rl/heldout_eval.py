@@ -53,6 +53,7 @@ SUPPORTED_HELDOUT_TASKS: tuple[str, ...] = (
     "tennis_rally",
     "bipedal_step",
     "fruit_juicing",
+    "soccer_goalie",
 )
 
 
@@ -211,7 +212,7 @@ def heldout_specs(
                     "push_force_n": round(prng.uniform(10.0, 25.0), 3) if has_push else 0.0,
                 }
             )
-        else:  # fruit_juicing
+        elif task == "fruit_juicing":
             has_push = idx % 2 == 1
             sign = 1.0 if (idx % 4 == 1) else -1.0
             push_x = sign * prng.uniform(18.0, 35.0) if has_push else 0.0
@@ -226,6 +227,24 @@ def heldout_specs(
                     "push_force_n": [round(push_x, 3), 0.0, 0.0],
                     "push_start_s": round(prng.uniform(14.0, 15.2), 3) if has_push else 0.0,
                     "push_duration_s": 0.15 if has_push else 0.0,
+                }
+            )
+        else:  # soccer_goalie
+            tx = round(prng.uniform(-0.28, 0.26), 5)
+            tz = round(prng.uniform(0.76, 1.42), 5)
+            tf = round(prng.uniform(0.44, 0.57), 5)
+            sx = round(prng.uniform(-0.12, 0.12), 5)
+            lt = round(prng.uniform(0.50, 0.65), 5)
+            specs.append(
+                {
+                    "name": name,
+                    "task": task,
+                    "trial_seed": int(seed * 100 + idx),
+                    "start_pos_m": [sx, -4.82, 0.25],
+                    "target_xyz_m": [tx, -0.22, tz],
+                    "flight_time_s": tf,
+                    "launch_time_s": lt,
+                    "duration_s": 3.20,
                 }
             )
     return specs
@@ -586,6 +605,134 @@ def _eval_single_heldout_worker(payload: dict[str, Any]) -> tuple[str, dict[str,
             "net_cross_z_m": round(float(net_cross_z), 4) if net_cross_z is not None else None,
             "in_opponent_box": in_box,
             "racket_floor_scrapes": int(rig_sum["racket_floor_scrapes"]),
+            "tether_peak_tension_n": float(rig_sum["tether_peak_tension_n"]),
+            "min_pelvis_z_m": rig_sum["min_pelvis_z_m"],
+            "end_pelvis_tilt_deg": round(float(end_tilt), 3),
+            "nan_free": bool(rig_sum["nan_free"]),
+        }
+
+    if task == "soccer_goalie":
+        from rl.export_policy import ACTION_DIM
+        from rl.sports_env import extract_sports_obs
+        from tools.anthro import soccer_goalie_qp as sg, stand_balance_qp as sbq
+
+        start_pos = tuple(float(v) for v in spec_item["start_pos_m"])
+        target_xyz = tuple(float(v) for v in spec_item["target_xyz_m"])
+        flight_time_s = float(spec_item["flight_time_s"])
+        launch_time_s = float(spec_item["launch_time_s"])
+        duration_s = float(spec_item.get("duration_s", 3.20))
+        launch_vel = sg._solve_launch_vel(start_pos, target_xyz, flight_time_s)
+
+        cfg = shr.SafetyHarnessConfig(
+            enable_tether=True,
+            tether_slack_m=0.28,
+            enable_racket_anchor=False,
+            court_protection=True,
+            court_covering="elastomer_rubber",
+        )
+        spec, _ = sg.build_soccer_goalie_scene_spec(
+            rig_config=cfg, ball_spawn_xyz=start_pos, lod="lod0"
+        )
+        model = _compile_retry(spec)
+        shr.apply_safety_rig_runtime(model, cfg)
+        data = mujoco.MjData(model)
+        mujoco.mj_resetDataKeyframe(model, data, 0)
+        mujoco.mj_forward(model, data)
+        monitor = shr.SafetyRigMonitor(model, cfg)
+        monitor.sample_substep(model, data)
+        ra.reset_any_policy_numpy(compiled)
+
+        ball_bid = int(model.body(sg.BALL_BODY_NAME).id)
+        ball_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, sg.BALL_GEOM_NAME)
+        )
+        ball_jid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "soccer_ball_freejoint")
+        )
+        ball_qadr = int(model.jnt_qposadr[ball_jid])
+        ball_vadr = int(model.jnt_dofadr[ball_jid])
+        pelvis_id = int(model.body("pelvis").id)
+        humanoid_bodies = frozenset(range(1, min(104, int(model.nbody))))
+
+        frame_skip = 5
+        step_dt = float(model.opt.timestep) * frame_skip
+        total_steps = max(1, int(round(duration_s / step_dt)))
+        launch_step = max(1, int(round(launch_time_s / step_dt)))
+        ball_launched = False
+        ball_blocked = False
+        goal_conceded = False
+        end_tilt = 0.0
+        fbuf = np.zeros(6, dtype=np.float64)
+
+        for step_k in range(total_steps):
+            if not ball_launched:
+                if step_k == launch_step:
+                    data.qpos[ball_qadr : ball_qadr + 3] = start_pos
+                    data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                    data.qvel[ball_vadr : ball_vadr + 3] = launch_vel
+                    data.qvel[ball_vadr + 3 : ball_vadr + 6] = 0.0
+                    mujoco.mj_forward(model, data)
+                    ball_launched = True
+                else:
+                    data.qpos[ball_qadr : ball_qadr + 3] = start_pos
+                    data.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                    data.qvel[ball_vadr : ball_vadr + 6] = 0.0
+
+            obs = extract_sports_obs(
+                model,
+                data,
+                task="soccer_goalie",
+                ball_bid=ball_bid,
+                monitor=monitor,
+                phase_code=0.5 if ball_launched else 0.0,
+            )
+            data.ctrl[:ACTION_DIM] = ra.step_any_policy_numpy(compiled, obs)
+            aborted = False
+            for _ in range(frame_skip):
+                mujoco.mj_step(model, data)
+                snap = monitor.sample_substep(model, data)
+                if not snap["nan_free"]:
+                    aborted = True
+                    break
+                if ball_launched:
+                    for cid in range(int(data.ncon)):
+                        con = data.contact[cid]
+                        g1, g2 = int(con.geom1), int(con.geom2)
+                        if g1 != ball_gid and g2 != ball_gid:
+                            continue
+                        ob = int(model.geom_bodyid[g2 if g1 == ball_gid else g1])
+                        if ob in humanoid_bodies:
+                            fbuf.fill(0.0)
+                            mujoco.mj_contactForce(model, data, cid, fbuf)
+                            if abs(float(fbuf[0])) > 1e-3:
+                                ball_blocked = True
+                    bp = data.body(ball_bid).xpos
+                    if (
+                        float(bp[1]) >= sg.GOAL_LINE_Y_M
+                        and abs(float(bp[0]) - sg.GOAL_CENTER_X_M) <= sg.GOAL_HALF_WIDTH_M
+                        and 0.0 <= float(bp[2]) <= sg.GOAL_HEIGHT_M
+                    ):
+                        goal_conceded = True
+            if aborted:
+                break
+            end_tilt = sbq.compute_pelvis_tilt_deg(data, pelvis_id)
+
+        rig_sum = monitor.summary()
+        saved = bool(ball_blocked and not goal_conceded)
+        ok = bool(
+            rig_sum["nan_free"]
+            and saved
+            and rig_sum["non_rubber_floor_contacts"] == 0
+            and rig_sum["tether_peak_tension_n"] <= 1e-6
+            and (rig_sum["min_pelvis_z_m"] or 0.0) >= 0.80
+            and end_tilt <= 16.0
+        )
+        return name, {
+            "passed": ok,
+            "saved": saved,
+            "ball_contacted": bool(ball_blocked),
+            "goal_conceded": bool(goal_conceded),
+            "non_rubber_floor_contacts": int(rig_sum["non_rubber_floor_contacts"]),
             "tether_peak_tension_n": float(rig_sum["tether_peak_tension_n"]),
             "min_pelvis_z_m": rig_sum["min_pelvis_z_m"],
             "end_pelvis_tilt_deg": round(float(end_tilt), 3),

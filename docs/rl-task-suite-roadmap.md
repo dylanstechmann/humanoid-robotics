@@ -1,4 +1,4 @@
-# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-36)
+# Anthro-01 Multi-Task RL & Embodied Skills Roadmap (Milestones 21-37)
 
 > **Scope & Safety Notice:** This repository is a personal hobby and learning
 > project developed with AI assistance. All simulation benchmarks, neural
@@ -772,6 +772,54 @@ verification:
 >   (`39` standalone stdlib modules). All boundaries remain simulation-only
 >   (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`,
 >   `wood_used: false`, `bioprinted_skin_used: false`).
+
+---
+
+## Milestone 37: Lunar `0.165 g` `lunar_v3` Teacher, `soccer_goalie` Studio Preset #33 & Held-Out Evaluator, and Fail-Closed Mars Sapling Probe -- Completed (Simulation Only)
+
+> **Status (2026-12-28, Agent-Run, Simulation Only, `1.27 CU` Colab T4 High-RAM Spend, `0` Active Sessions):**
+> In this personal hobby and learning repository developed with AI assistance
+> (crediting `MyoHub/myo_sim 0.2.5`, Apache-2.0, and `MuJoCo 4.1.0`, Apache-2.0;
+> distinct from owner-reviewed checks), Milestone 37 delivered three tracks
+> under strict fail-closed gating without weakening any promotion threshold:
+>
+> - **Track A -- Lunar `0.165 g` `lunar_v3` Teacher & Gate 1 Receipt (`0.00 CU`, [`experiments/offworld_manip_sweep_m37.json`](../experiments/offworld_manip_sweep_m37.json)):**
+>   Added opt-in `lunar_v3` (`VALID_MODULAR_TEACHER_PROFILES = ("v1", "offworld_v2", "lunar_v3")`,
+>   leaving Earth `v1` and Mars `offworld_v2` bit-exact) with gravity-scaled
+>   `lower_freeze_load_scale=0.165`, `cont_lift=False`, `approach+=120 / settle-=120`
+>   (exact `1883`-step Moon horizon), `hand_gain_scale=0.85`, `lunar_com_y=0.015`,
+>   and 3D Z-servo lowering. Across disjoint seeds `36101` + `36201` (`48` trials,
+>   `{9001, 7777}` untouched): **`3/3` canonical pass** (`5.483 / 6.804 / 3.172 mm`,
+>   `up=0.99997`, `0.0 N` tether, `0` non-rubber contacts), `blocked_rejected=True`,
+>   `limp_arrested=True`, and **`19/48` (`39.58%`, `4.75x` over M36 `offworld_v2`'s
+>   `4/48`; `median_xy_err_mm = 10.165 mm`)** -> honest **Gate 1 fail-closed**
+>   (`< 40/48`, `0.00 CU` spent on Lunar neural training).
+> - **Track B -- `SoccerGoalieObsBuilder`, `"soccer_goalie"` Held-Out Evaluator & Studio Preset #33 (`0.00 CU`):**
+>   Added `SoccerGoalieObsBuilder` (`rl/neural_obs.py`), appended `"soccer_goalie"`
+>   at index `7` of `SUPPORTED_HELDOUT_TASKS` (preserving exact PRNG salts for tasks
+>   `0..6`), and verified the existing M21 promoted MLP
+>   (`robots/anthro-01/policies/sports/trained_soccer_goalie_colab.json`, `--workers 1`
+>   float64 CPU) at **`11/12` (`91.7%`) on `seed=9001`** and **`9/12` (`75.0%`) on
+>   `seed=7777`** (`20/24 = 83.3%`, `0.0 N` tether and `0` non-rubber floor contacts
+>   across all `24` shots). Wired Studio Preset #33 (`unwelded_soccer_goalie_neural`,
+>   `33` total presets, `11/11` promoted zero-QP policies live in Studio,
+>   `0.000e+00 <= 1e-12` `SimHistory` scrub parity).
+> - **Track C -- Bounded Fail-Closed Mars `sapling_planting` Stage-1 Probe (`1.27 CU`):**
+>   Fixed off-world `evaluate_sapling_stage1_hybrid` `gravity_g`/`covering` pass-through,
+>   Mars push envelope, and `10-12 N` Stage-1/2 off-world DART push caps in
+>   `rl/distill_assembly_policy.py`. Diagnosed that `--filter-s1-success` rejected
+>   `12/12` Mars demos at step `1652` due to `0.378 g` mid-settle (`z_err=21.4 mm,
+>   up=0.947`). The fixed 8-round `224+224` Stage-1 probe (`105,993` samples,
+>   `loss_bal=0.000384`, `loss_man=0.001195`, `s1_man_kept=10/12`, `1.073e-6` stdlib
+>   parity) remained `upright=0/3, hybrid_canon=0/3` (`max_lift_mm=0.0 mm`,
+>   harness-arrested fall to `min_pz=0.601 m`) and **failed closed** under the
+>   pre-registered gate, leaving `sapling_planting_mars` on its verified `41/48`
+>   `nursery_v2_mars` QP reference.
+> - **Track D -- `40`-Module CI (`tests/test_anthro_m37.py`):** Registered
+>   `tests.test_anthro_m37` (`40` standalone stdlib modules; `shard-3-m24-m25-m26-m32-m37`),
+>   keeping the `17`-clip `<= 250 KiB` showcase bundle and all simulation-only
+>   guardrails (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`,
+>   `wood_used: false`, `bioprinted_skin_used: false`) intact.
 
 ---
 

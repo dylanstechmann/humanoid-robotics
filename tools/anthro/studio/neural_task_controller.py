@@ -53,6 +53,9 @@ PROMOTED_STUDIO_NEURAL_POLICIES: dict[str, str] = {
     "tennis_rally": (
         "robots/anthro-01/policies/sports/trained_tennis_rally_gru_colab.json"
     ),
+    "soccer_goalie": (
+        "robots/anthro-01/policies/sports/trained_soccer_goalie_colab.json"
+    ),
 }
 
 
@@ -174,6 +177,13 @@ class NeuralTaskController:
             info["stroke_side"] = "forehand"
             info["ball_contacted"] = bool(
                 getattr(self.obs_builder, "ball_contacted", False)
+            )
+        if self.task == "soccer_goalie":
+            info["ball_contacted"] = bool(
+                getattr(self.obs_builder, "ball_contacted", False)
+            )
+            info["ball_tracking"] = bool(
+                getattr(self.obs_builder, "ball_tracking", False)
             )
         if self.task == "bipedal_step":
             pel_y = float(data.body(self.obs_builder.pelvis_id).xpos[1])

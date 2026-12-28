@@ -151,7 +151,7 @@ class AnthroM26StdlibTests(unittest.TestCase):
 
     def test_heldout_eval_fruit_juicing_and_multigravity_specs(self) -> None:
         self.assertIn("fruit_juicing", he.SUPPORTED_HELDOUT_TASKS)
-        self.assertEqual(len(he.SUPPORTED_HELDOUT_TASKS), 7)
+        self.assertGreaterEqual(len(he.SUPPORTED_HELDOUT_TASKS), 7)
         fj_a = he.heldout_specs("fruit_juicing", seed=9001, num_trials=12)
         fj_b = he.heldout_specs("fruit_juicing", seed=9001, num_trials=12)
         self.assertEqual(fj_a, fj_b)

@@ -292,6 +292,8 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
             )
         elif ctrl_kind == "neural_gru":
             imgui.TextUnformatted("Status: SIMULATION ONLY / NEURAL GRU (zero-QP)")
+        elif ctrl_kind == "neural_mlp" and quality != "smoke_untrained":
+            imgui.TextUnformatted("Status: SIMULATION ONLY / NEURAL MLP (zero-QP)")
         elif quality == "smoke_untrained":
             imgui.TextUnformatted("Status: SIMULATION ONLY / smoke_untrained")
         else:
@@ -418,6 +420,11 @@ class AnthroViewerPlugin(plugin.ViewerPlugin):
                 "unwelded_soccer_goalie",
                 "Unwelded Soccer Goalie###PresetUnweldedSoccerGoalieBtn",
                 "One-click floating-base soccer goalie\nwith SafetyHarnessRig & elastomer soles.",
+            ),
+            (
+                "unwelded_soccer_goalie_neural",
+                "Soccer Goalie (Neural)###PresetUnweldedSoccerGoalieNeuralBtn",
+                "One-click zero-QP promoted neural soccer goalie\nwith SafetyHarnessRig & elastomer soles (0.0 N tether).",
             ),
             (
                 "unwelded_tennis_rally",

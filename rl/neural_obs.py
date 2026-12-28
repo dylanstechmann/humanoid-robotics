@@ -511,6 +511,97 @@ class TennisObsBuilder:
         self.total_steps = int(state["total_steps"])
 
 
+class SoccerGoalieObsBuilder:
+    """Builds 1531-dim soccer goalie observations with scrub-safe launch tracking."""
+
+    def __init__(
+        self,
+        model: Any,
+        data_ref: Any,
+        *,
+        launch_time_s: float = 0.55,
+        total_steps: int = 320,
+    ) -> None:
+        import mujoco
+        from tools.anthro import soccer_goalie_qp as sg
+
+        del data_ref
+        self.task = "soccer_goalie"
+        self.launch_time_s = float(launch_time_s)
+        self.total_steps = int(total_steps)
+        self.ball_bid = int(model.body(sg.BALL_BODY_NAME).id)
+        self.ball_gid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, sg.BALL_GEOM_NAME)
+        )
+        bjid = int(
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "soccer_ball_freejoint")
+        )
+        self.ball_vadr = int(model.jnt_dofadr[bjid]) if bjid >= 0 else -1
+        self._humanoid_bodies = frozenset(range(1, min(104, int(model.nbody))))
+        self._launched = False
+        self.ball_contacted = False
+        self.ball_tracking = False
+
+    def reset(self, model: Any, data: Any) -> None:
+        del model, data
+        self._launched = False
+        self.ball_contacted = False
+        self.ball_tracking = False
+
+    def build(self, model: Any, data: Any, monitor: Any, ctrl_step: int) -> Any:
+        del ctrl_step
+        import mujoco
+        import numpy as np
+        from rl import sports_env as senv
+
+        if float(data.time) >= self.launch_time_s - 1e-6:
+            self._launched = True
+        if self._launched:
+            if not self.ball_contacted and self.ball_gid >= 0:
+                fbuf = np.zeros(6, dtype=np.float64)
+                for cid in range(int(data.ncon)):
+                    con = data.contact[cid]
+                    g1, g2 = int(con.geom1), int(con.geom2)
+                    if g1 != self.ball_gid and g2 != self.ball_gid:
+                        continue
+                    ob = int(model.geom_bodyid[g2 if g1 == self.ball_gid else g1])
+                    if ob in self._humanoid_bodies:
+                        fbuf.fill(0.0)
+                        mujoco.mj_contactForce(model, data, cid, fbuf)
+                        if abs(float(fbuf[0])) > 1e-3:
+                            self.ball_contacted = True
+                            break
+            vy = float(data.qvel[self.ball_vadr + 1]) if self.ball_vadr >= 0 else 0.0
+            by = float(data.body(self.ball_bid).xpos[1])
+            if not self.ball_contacted and by > -1.2 and vy < 0.5:
+                self.ball_contacted = True
+            self.ball_tracking = bool((not self.ball_contacted) and vy > 0.6)
+        return senv.extract_sports_obs(
+            model,
+            data,
+            task="soccer_goalie",
+            ball_bid=self.ball_bid,
+            monitor=monitor,
+            phase_code=0.5 if self._launched else 0.0,
+        )
+
+    def capture_state(self) -> dict[str, Any]:
+        return {
+            "launch_time_s": float(self.launch_time_s),
+            "launched": bool(self._launched),
+            "ball_contacted": bool(self.ball_contacted),
+            "ball_tracking": bool(self.ball_tracking),
+            "total_steps": int(self.total_steps),
+        }
+
+    def restore_state(self, state: dict[str, Any]) -> None:
+        self.launch_time_s = float(state["launch_time_s"])
+        self._launched = bool(state["launched"])
+        self.ball_contacted = bool(state.get("ball_contacted", False))
+        self.ball_tracking = bool(state.get("ball_tracking", False))
+        self.total_steps = int(state["total_steps"])
+
+
 class BipedalObsBuilder:
     """Builds canonical 1515-dim bipedal gait observations with scrub-safe state."""
 
@@ -610,6 +701,13 @@ def make_task_obs_builder(
             data_ref,
             launch_time_s=0.80,
             total_steps=350 if total_steps is None else int(total_steps),
+        )
+    if task == "soccer_goalie":
+        return SoccerGoalieObsBuilder(
+            model,
+            data_ref,
+            launch_time_s=0.55,
+            total_steps=320 if total_steps is None else int(total_steps),
         )
     if task == "bipedal_step":
         return BipedalObsBuilder(

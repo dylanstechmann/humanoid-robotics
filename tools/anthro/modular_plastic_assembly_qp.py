@@ -172,7 +172,7 @@ DEFAULT_STAGE2_PIN_PHASE_STEPS: dict[str, int] = {
 }
 
 DEFAULT_MODULAR_TEACHER_PROFILE: str = "v1"
-VALID_MODULAR_TEACHER_PROFILES: tuple[str, ...] = ("v1", "offworld_v2")
+VALID_MODULAR_TEACHER_PROFILES: tuple[str, ...] = ("v1", "offworld_v2", "lunar_v3")
 
 
 def resolve_modular_teacher_profile(name: str) -> str:
@@ -660,6 +660,10 @@ class _UnweldedPanelBimanualStepper(_UNWELDED_BIMANUAL_BASE):
         release_dx_out_m: float = 0.115,
         release_dz_up_m: float = 0.010,
         settle_high_clear: bool = False,
+        lower_freeze_load_scale: float = 1.0,
+        hand_gain_scale: float = 1.0,
+        use_z_lower_servo: bool = False,
+        servo_xy_alpha: float = 0.10,
     ) -> None:
         self.shift_x_m = float(shift_xy_m[0])
         self.shift_y_m = float(shift_xy_m[1])
@@ -675,9 +679,12 @@ class _UnweldedPanelBimanualStepper(_UNWELDED_BIMANUAL_BASE):
         self._release_dx_out_m = float(release_dx_out_m)
         self._release_dz_up_m = float(release_dz_up_m)
         self._settle_high_clear = bool(settle_high_clear)
+        self._use_z_lower_servo = bool(use_z_lower_servo)
+        self._servo_xy_alpha = float(servo_xy_alpha)
         self._panel_bid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, PANEL_BODY_NAME))
         self._slot_sid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, JIG_SLOT_SITE))
         self._servo_xy = np.zeros(2, dtype=np.float64)
+        self._servo_z: float = 0.0
         self._panel_hold_xy: np.ndarray | None = None
         self._shift_resolved: bool = False
         self._tabletop_z = tabletop_z
@@ -744,6 +751,8 @@ class _UnweldedPanelBimanualStepper(_UNWELDED_BIMANUAL_BASE):
             self.controller.ki[self._leg_ind] = 0.0
 
         self._lower_freeze_start_frac = float(lower_freeze_start_frac)
+        self._lower_freeze_load_scale = float(lower_freeze_load_scale)
+        self._hand_gain_scale = float(hand_gain_scale)
         if arrival_data is not None:
             self.stand_balance.bind_arrival_stance(
                 model,
@@ -931,10 +940,13 @@ class _UnweldedPanelBimanualStepper(_UNWELDED_BIMANUAL_BASE):
         dwl: np.ndarray,
     ) -> np.ndarray:
         if self.use_pose_servoing and (
-            abs(float(self._servo_xy[0])) > 1e-6 or abs(float(self._servo_xy[1])) > 1e-6
+            abs(float(self._servo_xy[0])) > 1e-6
+            or abs(float(self._servo_xy[1])) > 1e-6
+            or abs(float(self._servo_z)) > 1e-6
         ):
             s_vec = np.array(
-                [float(self._servo_xy[0]), float(self._servo_xy[1]), 0.0], dtype=np.float64
+                [float(self._servo_xy[0]), float(self._servo_xy[1]), float(self._servo_z)],
+                dtype=np.float64,
             )
             return super()._apply_wrist_ik_delta(model, q_base, dwr + s_vec, dwl + s_vec)
         return super()._apply_wrist_ik_delta(model, q_base, dwr, dwl)
@@ -951,6 +963,7 @@ class _UnweldedPanelBimanualStepper(_UNWELDED_BIMANUAL_BASE):
         if self.use_pose_servoing and self._panel_bid >= 0 and self._slot_sid >= 0:
             if phase_name == "approach" and int(step) == 0:
                 self._servo_xy[:] = 0.0
+                self._servo_z = 0.0
                 self._panel_hold_xy = None
                 self._shift_resolved = False
             elif phase_name == "hold":
@@ -1048,8 +1061,10 @@ class _UnweldedPanelBimanualStepper(_UNWELDED_BIMANUAL_BASE):
                     self.ik_by_phase["lower"] = ik_lo_new
                     self.ik_by_phase["release"] = ik_re_new
             elif phase_name == "lower" and self._lower_freeze_alpha is None:
-                slot_xy = data.site_xpos[self._slot_sid][:2]
-                p_now = data.body(self._panel_bid).xpos[:2]
+                slot_pos = data.site_xpos[self._slot_sid]
+                slot_xy = slot_pos[:2]
+                p_pos = data.body(self._panel_bid).xpos
+                p_now = p_pos[:2]
                 if int(step) < int(self._lower_servo_frac * float(n_steps)):
                     err_xy = slot_xy - p_now
                     tgt_servo = np.clip(
@@ -1057,9 +1072,17 @@ class _UnweldedPanelBimanualStepper(_UNWELDED_BIMANUAL_BASE):
                         -self._lower_servo_clip,
                         self._lower_servo_clip,
                     )
-                    self._servo_xy[:] = 0.90 * self._servo_xy + 0.10 * tgt_servo
+                    sa = self._servo_xy_alpha
+                    self._servo_xy[:] = (1.0 - sa) * self._servo_xy + sa * tgt_servo
+                    if self._use_z_lower_servo and int(step) >= int(0.45 * float(n_steps)):
+                        # Guide lightweight micro-gravity panel cleanly down to elastomer
+                        # gasket contact before release so it never drops from midair.
+                        err_z = (float(slot_pos[2]) + 0.001) - float(p_pos[2])
+                        tgt_z = float(np.clip(0.85 * err_z, -0.070, 0.015))
+                        self._servo_z = (1.0 - sa) * self._servo_z + sa * tgt_z
             elif phase_name in ("release", "settle"):
                 self._servo_xy *= 0.90
+                self._servo_z *= 0.90
         if self._fixed_com_y_m is not None:
             # Low-g (Moon 0.165 g) fixed-COM override: prevents the +0.044 m approach ramp
             # from creating a backward-skating feedback loop under reduced foot normal force.
@@ -1201,6 +1224,15 @@ class UnweldedModularAssemblyController:
             for k, v in DEFAULT_STAGE1_PHASE_STEPS.items()
         }
         self._bm_phase_steps["settle"] = max(self._bm_phase_steps.get("settle", 90), 140)
+        if (
+            self.teacher_profile == "lunar_v3"
+            and not self.include_pin_stage
+            and self.gravity_g < 0.25
+        ):
+            # Reallocate 120 idle settle steps to approach (preserving exact 1843-step
+            # Moon horizon) so 0.165 g pelvis recoil damps out before pre_grasp entry.
+            self._bm_phase_steps["approach"] += 120
+            self._bm_phase_steps["settle"] -= 120
         if self.include_pin_stage:
             self._bm_phase_steps["approach"] = 170
             self._bm_phase_steps["pre_grasp"] = 95
@@ -1324,6 +1356,12 @@ class UnweldedModularAssemblyController:
         rel_dx_out = 0.115
         rel_dz_up = 0.010
         settle_hi_clr = False
+        lower_z_off = 0.012
+        lower_freeze_load_scale = 1.0
+        hand_gain_scale = 1.0
+        use_z_lower_servo = False
+        servo_xy_alpha = 0.10
+        lunar_com_y = 0.0
         if self.teacher_profile == "offworld_v2" and not self.include_pin_stage:
             if 0.25 <= self.gravity_g < 0.60:
                 servo_off = (-0.047, -0.012)
@@ -1339,6 +1377,28 @@ class UnweldedModularAssemblyController:
                 settle_hi_clr = True
             elif self.gravity_g < 0.25:
                 cont_lift = True
+        elif self.teacher_profile == "lunar_v3" and not self.include_pin_stage:
+            if self.gravity_g < 0.25:
+                # Moon 0.165 g precision profile (C3_mars100_z1): calm-pelvis approach+120
+                # (1843-step horizon preserved), gravity-scaled lower_freeze threshold,
+                # 3D Z-lower servoing to eliminate mid-air release drops, and high-clear settle.
+                servo_off = (-0.047, -0.012)
+                servo_dx_bounds = (-0.235, 0.040)
+                servo_dy_bounds = (-0.035, 0.035)
+                lower_gain = 0.90
+                lower_frac = 0.88
+                lower_clip = 0.060
+                lower_freeze_frac = 0.88
+                lower_freeze_load_scale = 0.165
+                lower_z_off = 0.012
+                arm_gain_scale = 1.0
+                hand_gain_scale = 0.85
+                rel_dx_out = 0.145
+                rel_dz_up = 0.085
+                settle_hi_clr = True
+                use_z_lower_servo = True
+                servo_xy_alpha = 0.15
+                lunar_com_y = 0.015
         stepper = _UnweldedPanelBimanualStepper(
             model,
             self.topology,
@@ -1346,7 +1406,7 @@ class UnweldedModularAssemblyController:
             right_handle_pos=self._rh_t0,
             shift_xy_m=self._shift_xy,
             lift_height_m=0.145,
-            lower_z_offset_m=0.012,
+            lower_z_offset_m=lower_z_off,
             arrival_data=arrival_data,
             arrival_yaw_rad=arrival_yaw_rad,
             phase_steps=self._bm_phase_steps,
@@ -1367,9 +1427,13 @@ class UnweldedModularAssemblyController:
             release_dx_out_m=rel_dx_out,
             release_dz_up_m=rel_dz_up,
             settle_high_clear=settle_hi_clr,
+            lower_freeze_load_scale=lower_freeze_load_scale,
+            hand_gain_scale=hand_gain_scale,
+            use_z_lower_servo=use_z_lower_servo,
+            servo_xy_alpha=servo_xy_alpha,
         )
         if self.gravity_g < 0.25:
-            stepper._fixed_com_y_m = 0.0
+            stepper._fixed_com_y_m = lunar_com_y
         return stepper
 
     def reset(
