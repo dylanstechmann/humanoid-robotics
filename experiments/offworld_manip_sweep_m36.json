@@ -1,0 +1,278 @@
+{
+  "bioprinted_skin_used": false,
+  "elapsed_s": 650.58,
+  "gate1_failed_slots": [
+    "modular_plastic_assembly_moon"
+  ],
+  "gate1_passing_slots": [
+    "modular_plastic_assembly_mars",
+    "sapling_planting_mars"
+  ],
+  "manufacturing_release": false,
+  "physical_operation_authorized": false,
+  "protective_functions_qualified": false,
+  "schema": "humanoid-robotics/anthro-offworld-manip-sweep/1",
+  "seeds": [
+    36101,
+    36201
+  ],
+  "simulation_only": true,
+  "slots": {
+    "modular_plastic_assembly_mars": {
+      "blocked_rejected": true,
+      "by_seed": {
+        "36101": {
+          "passed": 23,
+          "total": 24
+        },
+        "36201": {
+          "passed": 23,
+          "total": 24
+        }
+      },
+      "canonical_passed": 3,
+      "canonical_total": 3,
+      "canonical_trials": [
+        {
+          "end_pelvis_tilt_deg": 0.815,
+          "kind": "canonical",
+          "max_lift_mm": 155.21,
+          "min_pelvis_z_m": 0.94303,
+          "name": "modular_plastic_assembly_mars_canon_nominal",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_mars",
+          "steps_executed": 1753,
+          "upright_cos": 0.99998,
+          "xy_err_mm": 3.072,
+          "z_err_mm": 0.795
+        },
+        {
+          "end_pelvis_tilt_deg": 0.853,
+          "kind": "canonical",
+          "max_lift_mm": 112.52,
+          "min_pelvis_z_m": 0.94304,
+          "name": "modular_plastic_assembly_mars_canon_heavy_panel",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_mars",
+          "steps_executed": 1753,
+          "upright_cos": 0.99998,
+          "xy_err_mm": 6.516,
+          "z_err_mm": 0.871
+        },
+        {
+          "end_pelvis_tilt_deg": 0.461,
+          "kind": "canonical",
+          "max_lift_mm": 152.74,
+          "min_pelvis_z_m": 0.94286,
+          "name": "modular_plastic_assembly_mars_canon_perturbed_nudge",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_mars",
+          "steps_executed": 1753,
+          "upright_cos": 0.99998,
+          "xy_err_mm": 6.059,
+          "z_err_mm": 0.872
+        }
+      ],
+      "covering": "printed_polymer",
+      "gate1_passed": true,
+      "gravity_g": 0.378,
+      "limp_arrested": true,
+      "median_xy_err_mm": 4.481,
+      "scene_layout": null,
+      "sweep_min_required": 40,
+      "sweep_pass_rate": 0.9583,
+      "sweep_passed": 46,
+      "sweep_total": 48,
+      "task": "modular_plastic_assembly",
+      "teacher_profile": "offworld_v2"
+    },
+    "modular_plastic_assembly_moon": {
+      "blocked_rejected": true,
+      "by_seed": {
+        "36101": {
+          "passed": 1,
+          "total": 24
+        },
+        "36201": {
+          "passed": 3,
+          "total": 24
+        }
+      },
+      "canonical_passed": 1,
+      "canonical_total": 3,
+      "canonical_trials": [
+        {
+          "end_pelvis_tilt_deg": 0.926,
+          "kind": "canonical",
+          "max_lift_mm": 168.91,
+          "min_pelvis_z_m": 0.94049,
+          "name": "modular_plastic_assembly_moon_canon_nominal",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_moon",
+          "steps_executed": 1883,
+          "upright_cos": 0.99997,
+          "xy_err_mm": 4.973,
+          "z_err_mm": 0.964
+        },
+        {
+          "end_pelvis_tilt_deg": 0.742,
+          "kind": "canonical",
+          "max_lift_mm": 152.87,
+          "min_pelvis_z_m": 0.9402,
+          "name": "modular_plastic_assembly_moon_canon_heavy_panel",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": false,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_moon",
+          "steps_executed": 1883,
+          "upright_cos": 0.99997,
+          "xy_err_mm": 12.551,
+          "z_err_mm": 0.937
+        },
+        {
+          "end_pelvis_tilt_deg": 0.737,
+          "kind": "canonical",
+          "max_lift_mm": 69.66,
+          "min_pelvis_z_m": 0.94033,
+          "name": "modular_plastic_assembly_moon_canon_perturbed_nudge",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": false,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "modular_plastic_assembly_moon",
+          "steps_executed": 1883,
+          "upright_cos": 1.0,
+          "xy_err_mm": 103.474,
+          "z_err_mm": 0.0
+        }
+      ],
+      "covering": "elastomer_rubber",
+      "gate1_passed": false,
+      "gravity_g": 0.165,
+      "limp_arrested": true,
+      "median_xy_err_mm": 126.796,
+      "scene_layout": null,
+      "sweep_min_required": 40,
+      "sweep_pass_rate": 0.0833,
+      "sweep_passed": 4,
+      "sweep_total": 48,
+      "task": "modular_plastic_assembly",
+      "teacher_profile": "offworld_v2"
+    },
+    "sapling_planting_mars": {
+      "blocked_rejected": true,
+      "by_seed": {
+        "36101": {
+          "passed": 23,
+          "total": 24
+        },
+        "36201": {
+          "passed": 18,
+          "total": 24
+        }
+      },
+      "canonical_passed": 3,
+      "canonical_total": 3,
+      "canonical_trials": [
+        {
+          "crouch_mm": 15.59,
+          "end_pelvis_tilt_deg": 2.125,
+          "kind": "canonical",
+          "max_lift_mm": 175.52,
+          "min_pelvis_z_m": 0.92992,
+          "name": "sapling_planting_mars_canon_nominal",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_rb_n": 68.15,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "sapling_planting_mars",
+          "steps_executed": 2370,
+          "tamp_l": 1206,
+          "tamp_r": 1329,
+          "upright_cos": 1.0,
+          "xy_err_mm": 2.583,
+          "z_err_mm": 0.033
+        },
+        {
+          "crouch_mm": 15.8,
+          "end_pelvis_tilt_deg": 2.139,
+          "kind": "canonical",
+          "max_lift_mm": 174.95,
+          "min_pelvis_z_m": 0.9297,
+          "name": "sapling_planting_mars_canon_perturbed_wet",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_rb_n": 64.19,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "sapling_planting_mars",
+          "steps_executed": 2370,
+          "tamp_l": 873,
+          "tamp_r": 1036,
+          "upright_cos": 1.0,
+          "xy_err_mm": 2.557,
+          "z_err_mm": 0.032
+        },
+        {
+          "crouch_mm": 15.37,
+          "end_pelvis_tilt_deg": 2.454,
+          "kind": "canonical",
+          "max_lift_mm": 175.52,
+          "min_pelvis_z_m": 0.93013,
+          "name": "sapling_planting_mars_canon_mid_tamp_nudge",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_rb_n": 68.15,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "sapling_planting_mars",
+          "steps_executed": 2370,
+          "tamp_l": 891,
+          "tamp_r": 1045,
+          "upright_cos": 1.0,
+          "xy_err_mm": 2.583,
+          "z_err_mm": 0.033
+        }
+      ],
+      "covering": "printed_polymer",
+      "frac_passing_rb_le_80": 1.0,
+      "gate1_passed": true,
+      "gravity_g": 0.378,
+      "limp_arrested": true,
+      "median_peak_rb_n": 68.36,
+      "median_xy_err_mm": 2.602,
+      "scene_layout": "ergo_t0_pinch24_well",
+      "sweep_min_required": 40,
+      "sweep_pass_rate": 0.8542,
+      "sweep_passed": 41,
+      "sweep_total": 48,
+      "task": "sapling_planting",
+      "teacher_profile": "nursery_v2_mars"
+    }
+  },
+  "trials_per_seed": 24,
+  "wood_used": false
+}

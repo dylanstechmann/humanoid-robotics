@@ -2700,9 +2700,12 @@ class WorkbenchPickPlaceStepper:
         place_extra_xy: tuple[float, float] | None = None,
         retract_offset_m: tuple[float, float, float] = (0.015, 0.015, 0.115),
         reactive_grasp: bool = True,
+        q_stance_base: np.ndarray | None = None,
+        arrival_yaw_rad: float = 0.0,
     ) -> None:
         self.topology = topology
         self.reactive_grasp = bool(reactive_grasp)
+        self.arrival_yaw_rad = float(arrival_yaw_rad)
         self.wrist_body = "lunate_l"
         self.wrist_id = int(model.body(self.wrist_body).id)
         self.th_gid = int(
@@ -2760,6 +2763,31 @@ class WorkbenchPickPlaceStepper:
         )
 
         q_sol_base = q_stand.copy()
+        if q_stance_base is not None:
+            q_arr = np.asarray(q_stance_base, dtype=np.float64)[:ANTHRO_NQ]
+            # Preserve arrived XY position while keeping upright pelvis Z/orientation
+            # (rotated by arrival_yaw_rad) to match bind_arrival_stance().
+            q_sol_base[0:2] = q_arr[0:2]
+            q_sol_base[2] = max(float(q_arr[2]), float(q_stand[2]))
+            if abs(self.arrival_yaw_rad) > 1e-12:
+                half = 0.5 * self.arrival_yaw_rad
+                q_yaw = np.array([math.cos(half), 0.0, 0.0, math.sin(half)], dtype=np.float64)
+                q_out = np.zeros(4, dtype=np.float64)
+                mujoco.mju_mulQuat(q_out, q_yaw, q_stand[3:7])
+                q_sol_base[3:7] = q_out
+            else:
+                q_sol_base[3:7] = q_stand[3:7]
+            for jn in (
+                "hip_adduction_r",
+                "hip_adduction_l",
+                "hip_rotation_r",
+                "hip_rotation_l",
+                "subtalar_angle_r",
+                "subtalar_angle_l",
+            ):
+                ind_i = topology.name_to_ind[jn]
+                qadr = int(topology.ind_qposadr[ind_i])
+                q_sol_base[qadr] = float(q_arr[qadr])
         for jn, val in self.ARM_Q_BASE.items():
             qadr = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, jn)])
             q_sol_base[qadr] = val
@@ -2841,26 +2869,68 @@ class WorkbenchPickPlaceStepper:
         place_obj = _required_vector3(place_object, "place_object")
         dz_l = 0.072 * (float(lift_height_m) / 0.08)
         delta_place_xy = place_obj[:2] - vial_init[:2]
+        if abs(self.arrival_yaw_rad) > 1e-12:
+            c_y = math.cos(self.arrival_yaw_rad)
+            s_y = math.sin(self.arrival_yaw_rad)
+            rz = np.array(
+                [[c_y, -s_y, 0.0], [s_y, c_y, 0.0], [0.0, 0.0, 1.0]],
+                dtype=np.float64,
+            )
+            self.R_T = _det_matmat(rz, type(self).R_T)
+            d2_vec = _det_matvec(rz, self.D2)
+            d3_vec = _det_matvec(rz, self.D3)
+            d_mid_open = _det_matvec(rz, self.D_MID_OPEN_TRUE)
+            d_mid_close = _det_matvec(rz, self.D_MID_CLOSE_TRUE)
+            trim_3 = _det_matvec(
+                rz, np.array([self.TRIM_XY[0], self.TRIM_XY[1], 0.0], dtype=np.float64)
+            )
+            trim_xy = trim_3[:2]
+            pl_raw = (
+                self.PLACE_EXTRA_XY
+                if place_extra_xy is None
+                else np.asarray(place_extra_xy, dtype=np.float64).reshape(2)
+            )
+            pl_extra = _det_matvec(
+                rz, np.array([pl_raw[0], pl_raw[1], 0.0], dtype=np.float64)
+            )[:2]
+            ho_off = _det_matvec(
+                rz, np.array([-0.018, -0.011, 0.1220], dtype=np.float64)
+            )
+            tgt_off = _det_matvec(
+                rz, np.array([-0.016, -0.010, 0.112], dtype=np.float64)
+            )
+            straddle_vec = _det_matvec(
+                rz, np.array([0.0, self.OPEN_STRADDLE_DY_M, 0.0], dtype=np.float64)
+            )
+            ret_off = _det_matvec(rz, _required_vector3(retract_offset_m, "retract_offset_m"))
+        else:
+            d2_vec = self.D2
+            d3_vec = self.D3
+            d_mid_open = self.D_MID_OPEN_TRUE
+            d_mid_close = self.D_MID_CLOSE_TRUE
+            trim_xy = self.TRIM_XY
+            pl_extra = (
+                self.PLACE_EXTRA_XY
+                if place_extra_xy is None
+                else np.asarray(place_extra_xy, dtype=np.float64).reshape(2)
+            )
+            ho_off = np.array([-0.018, -0.011, 0.1220], dtype=np.float64)
+            tgt_off = np.array([-0.016, -0.010, 0.112], dtype=np.float64)
+            straddle_vec = np.array([0.0, self.OPEN_STRADDLE_DY_M, 0.0], dtype=np.float64)
+            ret_off = _required_vector3(retract_offset_m, "retract_offset_m")
+
         sh_xy = np.array(
-            [delta_place_xy[0] - self.TRIM_XY[0], delta_place_xy[1] - self.TRIM_XY[1]],
+            [delta_place_xy[0] - trim_xy[0], delta_place_xy[1] - trim_xy[1]],
             dtype=np.float64,
         )
-        pl_extra = (
-            self.PLACE_EXTRA_XY
-            if place_extra_xy is None
-            else np.asarray(place_extra_xy, dtype=np.float64).reshape(2)
-        )
-        ret_off = _required_vector3(retract_offset_m, "retract_offset_m")
 
         self.w_ho_ref = (
-            vial_init + np.array([-0.018, -0.011, 0.1220], dtype=np.float64) - self.D_MID_OPEN_TRUE
+            vial_init + ho_off - d_mid_open
         ) + np.array([0.0, 0.0, 0.108], dtype=np.float64)
-        tgt_pt = vial_init + np.array([-0.016, -0.010, 0.112], dtype=np.float64)
-        w_open_base = tgt_pt - self.D_MID_OPEN_TRUE
-        self.w_pi = 0.22 * w_open_base + 0.78 * (tgt_pt - self.D_MID_CLOSE_TRUE)
-        self.w_open = w_open_base + np.array(
-            [0.0, self.OPEN_STRADDLE_DY_M, 0.0], dtype=np.float64
-        )
+        tgt_pt = vial_init + tgt_off
+        w_open_base = tgt_pt - d_mid_open
+        self.w_pi = 0.22 * w_open_base + 0.78 * (tgt_pt - d_mid_close)
+        self.w_open = w_open_base + straddle_vec
         self.w_pr = self.w_open + np.array([0.0, 0.0, 0.072], dtype=np.float64)
         self.w_li = self.w_pi + np.array([0.0, 0.0, dz_l], dtype=np.float64)
         self.w_tr = self.w_li + np.array([sh_xy[0], sh_xy[1], 0.0], dtype=np.float64)
@@ -2881,8 +2951,8 @@ class WorkbenchPickPlaceStepper:
                 topology,
                 {
                     self.wrist_body: wt,
-                    "secondmc_l": wt + self.D2,
-                    "thirdmc_l": wt + self.D3,
+                    "secondmc_l": wt + d2_vec,
+                    "thirdmc_l": wt + d3_vec,
                 },
                 q_init=qs,
                 active_joint_names=active_arm,
@@ -2998,6 +3068,8 @@ class WorkbenchPickPlaceStepper:
         phase_steps: dict[str, int] | None = None,
         tabletop_z: float | None = compose_anthro_scene.WORKBENCH_SURFACE_Z,
         reactive_grasp: bool = True,
+        q_stance_base: np.ndarray | None = None,
+        arrival_yaw_rad: float = 0.0,
     ) -> WorkbenchPickPlaceStepper:
         """Construct a calibrated stepper targeting the interior cavity of ``calibration_tote``."""
         if initial_vial is None:
@@ -3043,6 +3115,8 @@ class WorkbenchPickPlaceStepper:
             place_extra_xy=cls.VIAL_TO_TOTE_PLACE_EXTRA_XY,
             retract_offset_m=cls.VIAL_TO_TOTE_RETRACT_OFFSET_M,
             reactive_grasp=reactive_grasp,
+            q_stance_base=q_stance_base,
+            arrival_yaw_rad=arrival_yaw_rad,
         )
 
     @staticmethod
@@ -5957,6 +6031,14 @@ def main(argv: list[str] | None = None) -> int:
             "unwelded_chained_suite",
             "unwelded_bipedal_step",
             "unwelded_bipedal_step_suite",
+            "unwelded_locomotion_v2_suite",
+            "unwelded_loco_manip",
+            "unwelded_loco_manip_suite",
+            "unwelded_env_covering_suite",
+            "unwelded_modular_assembly",
+            "unwelded_modular_assembly_suite",
+            "unwelded_sapling_planting",
+            "unwelded_sapling_planting_suite",
             "both",
         ),
         default="both",
@@ -6030,6 +6112,42 @@ def main(argv: list[str] | None = None) -> int:
         from tools.anthro import bipedal_step_qp
 
         payload = bipedal_step_qp.run_bipedal_step_suite()
+    elif args.mode == "unwelded_locomotion_v2_suite":
+        from tools.anthro import bipedal_step_qp
+
+        payload = bipedal_step_qp.run_locomotion_v2_suite()
+    elif args.mode == "unwelded_loco_manip":
+        from tools.anthro import loco_manipulation_qp
+
+        payload = loco_manipulation_qp.run_unwelded_loco_manip_harness()
+    elif args.mode == "unwelded_loco_manip_suite":
+        from tools.anthro import loco_manipulation_qp
+
+        payload = loco_manipulation_qp.run_unwelded_loco_manip_suite()
+    elif args.mode == "unwelded_env_covering_suite":
+        from tools.anthro import env_covering_suite
+
+        payload = env_covering_suite.run_env_covering_suite()
+    elif args.mode == "unwelded_modular_assembly":
+        from tools.anthro import modular_plastic_assembly_qp
+
+        payload = modular_plastic_assembly_qp.run_modular_assembly_trial(
+            modular_plastic_assembly_qp.default_modular_assembly_suite_trials()[0]
+        )
+    elif args.mode == "unwelded_modular_assembly_suite":
+        from tools.anthro import modular_plastic_assembly_qp
+
+        payload = modular_plastic_assembly_qp.run_modular_assembly_suite()
+    elif args.mode == "unwelded_sapling_planting":
+        from tools.anthro import sapling_planting_qp
+
+        payload = sapling_planting_qp.run_sapling_planting_trial(
+            sapling_planting_qp.default_sapling_planting_suite_trials()[0]
+        )
+    elif args.mode == "unwelded_sapling_planting_suite":
+        from tools.anthro import sapling_planting_qp
+
+        payload = sapling_planting_qp.run_sapling_planting_suite()
     else:
         payload = {
             "reach_benchmark": run_workbench_reach_benchmark(steps=args.steps),
