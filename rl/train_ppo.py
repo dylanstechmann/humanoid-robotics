@@ -29,6 +29,8 @@ Example 2,000-step CPU smoke run::
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import math
 from pathlib import Path
 import random
@@ -61,6 +63,7 @@ from rl.export_policy import (  # noqa: E402
     export_sb3_ppo_policy,
     infer_policy_numpy,
     infer_policy_stdlib,
+    validate_policy_dict,
     write_json_ascii,
 )
 
@@ -155,6 +158,103 @@ def find_paired_vecnorm(resume_model: Path) -> Path | None:
     return None
 
 
+def _infer_policy_arch_and_activation(
+    policy_dict: dict[str, Any],
+) -> tuple[list[int], type[torch.nn.Module]]:
+    """Infer hidden layer widths and PyTorch activation class from a policy JSON."""
+    layers = policy_dict["layers"]
+    if len(layers) < 2:
+        raise ValueError("Warm-start policy must have at least one hidden layer and action_out")
+    if str(layers[-1]["activation"]) != "linear":
+        raise ValueError(
+            f"Warm-start policy final layer must use linear activation, got {layers[-1]['activation']!r}"
+        )
+    hidden_layers = layers[:-1]
+    widths: list[int] = []
+    act_names: set[str] = set()
+    for layer in hidden_layers:
+        widths.append(int(layer["out_dim"]))
+        act_names.add(str(layer["activation"]))
+    if len(act_names) != 1:
+        raise ValueError(
+            f"SB3 MlpPolicy requires a uniform hidden activation, got {sorted(act_names)!r}"
+        )
+    act_name = next(iter(act_names))
+    if act_name == "tanh":
+        act_cls: type[torch.nn.Module] = torch.nn.Tanh
+    elif act_name == "relu":
+        act_cls = torch.nn.ReLU
+    else:
+        raise ValueError(
+            f"Unsupported hidden activation {act_name!r} for SB3 warm-start"
+        )
+    return widths, act_cls
+
+
+def _load_policy_weights_into_sb3(
+    sb3_model: PPO,
+    vec_env: VecNormalize,
+    policy_dict: dict[str, Any],
+    *,
+    init_log_std: float,
+) -> None:
+    """Warm-start SB3 PPO actor weights, VecNormalize obs_rms, and log_std from JSON."""
+    obs_mean = np.asarray(policy_dict["obs_mean"], dtype=np.float64)
+    obs_std = np.maximum(
+        np.asarray(policy_dict["obs_std"], dtype=np.float64),
+        float(OBS_STD_FLOOR),
+    )
+    vec_env.obs_rms.mean[:] = obs_mean
+    vec_env.obs_rms.var[:] = np.maximum(obs_std * obs_std - float(vec_env.epsilon), 1e-12)
+    vec_env.obs_rms.count = 1e4
+    vec_env.clip_obs = float(policy_dict["obs_clip"])
+
+    layers = policy_dict["layers"]
+    hidden_linears = [
+        mod
+        for mod in sb3_model.policy.mlp_extractor.policy_net
+        if isinstance(mod, torch.nn.Linear)
+    ]
+    if len(hidden_linears) != len(layers) - 1:
+        raise ValueError(
+            f"Policy hidden layer count mismatch: SB3 has {len(hidden_linears)}, "
+            f"JSON has {len(layers) - 1}"
+        )
+
+    device = sb3_model.device
+    with torch.no_grad():
+        for lin_mod, layer_spec in zip(hidden_linears, layers[:-1], strict=True):
+            in_dim = int(layer_spec["in_dim"])
+            out_dim = int(layer_spec["out_dim"])
+            w_raw = base64.b64decode(layer_spec["weight_f32_b64"].encode("ascii"), validate=True)
+            b_raw = base64.b64decode(layer_spec["bias_f32_b64"].encode("ascii"), validate=True)
+            w_arr = np.frombuffer(w_raw, dtype="<f4").reshape(out_dim, in_dim).copy()
+            b_arr = np.frombuffer(b_raw, dtype="<f4").reshape(out_dim).copy()
+            if tuple(lin_mod.weight.shape) != (out_dim, in_dim):
+                raise ValueError(
+                    f"Weight shape mismatch on {layer_spec['name']}: "
+                    f"expected {tuple(lin_mod.weight.shape)}, got {(out_dim, in_dim)}"
+                )
+            lin_mod.weight.copy_(torch.from_numpy(w_arr).to(device=device, dtype=lin_mod.weight.dtype))
+            lin_mod.bias.copy_(torch.from_numpy(b_arr).to(device=device, dtype=lin_mod.bias.dtype))
+
+        out_spec = layers[-1]
+        a_in = int(out_spec["in_dim"])
+        a_out = int(out_spec["out_dim"])
+        aw_raw = base64.b64decode(out_spec["weight_f32_b64"].encode("ascii"), validate=True)
+        ab_raw = base64.b64decode(out_spec["bias_f32_b64"].encode("ascii"), validate=True)
+        aw_arr = np.frombuffer(aw_raw, dtype="<f4").reshape(a_out, a_in).copy()
+        ab_arr = np.frombuffer(ab_raw, dtype="<f4").reshape(a_out).copy()
+        action_net = sb3_model.policy.action_net
+        if not isinstance(action_net, torch.nn.Linear) or tuple(action_net.weight.shape) != (a_out, a_in):
+            raise ValueError("SB3 action_net shape mismatch with warm-start JSON policy")
+        action_net.weight.copy_(torch.from_numpy(aw_arr).to(device=device, dtype=action_net.weight.dtype))
+        action_net.bias.copy_(torch.from_numpy(ab_arr).to(device=device, dtype=action_net.bias.dtype))
+
+        if hasattr(sb3_model.policy, "log_std") and sb3_model.policy.log_std is not None:
+            sb3_model.policy.log_std.data.fill_(float(init_log_std))
+
+
 def _choose_n_steps(timesteps: int, n_envs: int, explicit_n_steps: int | None) -> int:
     if explicit_n_steps is not None:
         return max(1, int(explicit_n_steps))
@@ -203,8 +303,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--net-arch",
         type=_parse_net_arch,
-        default=[64, 64],
-        help="Comma-separated MLP hidden layer widths (default: 64,64).",
+        default=None,
+        help="Comma-separated MLP hidden layer widths (default: 64,64; inferred when --init-from-policy is set).",
     )
     parser.add_argument(
         "--n-steps",
@@ -264,6 +364,24 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Optional saved VecNormalize .pkl path paired with --resume-model "
             "(defaults to sibling <resume-model>.vecnorm.pkl when present)."
+        ),
+    )
+    parser.add_argument(
+        "--init-from-policy",
+        type=Path,
+        default=None,
+        help=(
+            "Optional humanoid-robotics/anthro-policy/1 JSON path to warm-start actor weights "
+            "and VecNormalize obs_rms (mutually exclusive with --resume-model)."
+        ),
+    )
+    parser.add_argument(
+        "--init-log-std",
+        type=float,
+        default=-2.5,
+        help=(
+            "Initial action log_std when warm-starting via --init-from-policy "
+            "(default: -2.5 -> std ~= 0.082 so [0, 1] standing behavior is preserved)."
         ),
     )
     parser.add_argument(
@@ -335,10 +453,31 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--export-parity-fixture requires --export-policy")
     if args.resume_vecnorm is not None and args.resume_model is None:
         raise ValueError("--resume-vecnorm requires --resume-model")
+    if args.init_from_policy is not None and args.resume_model is not None:
+        raise ValueError("--init-from-policy and --resume-model are mutually exclusive")
+    if not math.isfinite(args.init_log_std):
+        raise ValueError("--init-log-std must be finite")
     if args.resume_model is not None and not args.resume_model.is_file():
         raise FileNotFoundError(f"Resume model checkpoint not found: {args.resume_model}")
     if args.resume_vecnorm is not None and not args.resume_vecnorm.is_file():
         raise FileNotFoundError(f"Resume VecNormalize stats not found: {args.resume_vecnorm}")
+    if args.init_from_policy is not None and not args.init_from_policy.is_file():
+        raise FileNotFoundError(
+            f"Warm-start policy JSON not found: {args.init_from_policy}"
+        )
+
+    init_policy_dict: dict[str, Any] | None = None
+    inferred_arch: list[int] | None = None
+    inferred_act_cls: type[torch.nn.Module] = torch.nn.Tanh
+    if args.init_from_policy is not None:
+        init_policy_dict = json.loads(args.init_from_policy.read_text(encoding="utf-8"))
+        validate_policy_dict(init_policy_dict)
+        inferred_arch, inferred_act_cls = _infer_policy_arch_and_activation(init_policy_dict)
+        if args.net_arch is not None and list(args.net_arch) != inferred_arch:
+            raise ValueError(
+                f"--net-arch {args.net_arch} does not match --init-from-policy "
+                f"hidden layer widths {inferred_arch}"
+            )
 
     imitation_weights = parse_imitation_weights_spec(args.imitation_weights)
 
@@ -438,9 +577,14 @@ def main(argv: list[str] | None = None) -> int:
             rollout_buffer_size = n_steps * args.n_envs
             batch_size = _choose_batch_size(rollout_buffer_size, effective_batch_req)
 
+            effective_net_arch = (
+                inferred_arch
+                if inferred_arch is not None
+                else (list(args.net_arch) if args.net_arch is not None else [64, 64])
+            )
             policy_kwargs: dict[str, Any] = {
-                "net_arch": {"pi": list(args.net_arch), "vf": list(args.net_arch)},
-                "activation_fn": torch.nn.Tanh,
+                "net_arch": {"pi": list(effective_net_arch), "vf": list(effective_net_arch)},
+                "activation_fn": inferred_act_cls,
             }
 
             model = PPO(
@@ -458,6 +602,18 @@ def main(argv: list[str] | None = None) -> int:
                 device=args.device,
                 verbose=1,
             )
+            if init_policy_dict is not None:
+                _load_policy_weights_into_sb3(
+                    model,
+                    vec_env,
+                    init_policy_dict,
+                    init_log_std=float(args.init_log_std),
+                )
+                print(
+                    f"Warm-started SB3 PPO policy from {args.init_from_policy} "
+                    f"(net_arch={effective_net_arch}, init_log_std={float(args.init_log_std):.3f}, "
+                    f"obs_rms.count={vec_env.obs_rms.count:.0f})"
+                )
 
         callbacks = []
         if args.checkpoint_dir is not None:
