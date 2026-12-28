@@ -803,6 +803,30 @@ In this personal hobby and learning repository, agent-run local float64 CPU swee
   - **16-Step Sequential Stdlib Parity:** **`9.54e-6`** (`< 1e-5`).
 - **Honest Fail-Closed Hold-Back (`sapling_planting_mars`):** Three Colab GPU attempts (`v1..v3`) stayed `upright=0/3` before diagnosing missing off-world Stage-1/2 lateral DART pushes (now fixed in `rl/distill_assembly_policy.py` with balance-only DART pushes, verified safe on `nursery_v2_mars` up to `12 N` x 10 pushes); because the account's single concurrent Colab GPU slot was occupied by an unrelated active session (`regen-w1-of3-t4`, left untouched), `sapling_planting_mars` fails closed cleanly and retains its `41/48` QP reference.
 
+### Recheck an off-world assembly policy without writing
+
+```sh
+uv run --no-project tools/anthro/promote_recurrent_policy.py \
+  --policy robots/anthro-01/policies/assembly/trained_modular_plastic_assembly_mars_gru_colab.json \
+  --task modular_plastic_assembly --family assembly --gravity-g 0.378 \
+  --workers 1 --dry-run
+```
+
+The neural promotion report now requires `3/3` canonical trials and reports
+both `heldout_eval` (`9001`, at least `9/12`) and `secondary_heldout_eval`
+(`7777`, at least `8/12`). Neither seed nor the 12 trials per seed can be
+replaced or skipped for off-world assembly promotion. Use `rl/heldout_eval.py`
+for exploratory runs; this check does not replace the separate Gate 1 teacher
+sweep.
+
+Candidate metadata must match the registered gravity and covering, plus the
+registered planting layout for Mars sapling. The off-world destination uses the
+slot-qualified name, such as `trained_sapling_planting_mars_gru_colab.json`,
+instead of the Earth filename. For a future Mars sapling candidate, pass its
+path and `--task sapling_planting` to the same dry-run command. This is a
+simulation-only gate; it does not promote either held-back slot or change the
+Earth promotion defaults.
+
 ## Upstream software and attribution
 
 - `MyoHub/myo_sim` (`myo-sim==0.2.5`, Apache-2.0): anatomical model (`myofullbody`); see `NOTICE` and `LICENSES/Apache-2.0-myosim.txt`.

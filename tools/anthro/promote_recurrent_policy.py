@@ -15,7 +15,9 @@ byte into ``robots/anthro-01/policies/{,assembly,domestic,sports}/``:
 2. Float32 16-step sequential (recurrent) or 3-case (MLP) stdlib-vs-NumPy parity ``< 1e-5``.
 3. 100% independent local float64 CPU canonical trial pass.
 4. Held-out unseen perturbation robustness ``>= --min-heldout`` (default ``9/12``,
-   ``seed = 9001``; set ``0`` for report-only).
+   ``seed = 9001``). Registered off-world assembly slots additionally require
+   ``>= 8/12`` on ``seed = 7777``; both runs are mandatory. Use ``--dry-run``
+   to evaluate without writing.
 
 Exits non-zero with ZERO destination files written if any gate fails.
 Strictly simulation-only (``simulation_only: true``,
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -37,8 +40,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rl import export_policy as ep, heldout_eval as he, recurrent_actor as ra  # noqa: E402
+from tools.anthro.offworld_manip_sweep import OFFWORLD_SLOTS  # noqa: E402
 
 PROMOTION_REPORT_SCHEMA = "humanoid-robotics/anthro-policy-promotion/1"
+ASSEMBLY_TASKS = frozenset(cfg["task"] for cfg in OFFWORLD_SLOTS.values())
+OFFWORLD_SECONDARY_SEED = 7777
+OFFWORLD_SECONDARY_MIN_PASS = 8
 
 FORBIDDEN_PATH_RE = re.compile(
     "|".join(
@@ -119,6 +126,63 @@ def run_promotion_gate(
     pol = json.loads(raw_text)
     failures.extend(validate_policy_hygiene_stdlib(raw_text, pol))
 
+    g = float(gravity_g)
+    resolved_cov = (
+        str(covering)
+        if covering is not None
+        else he.default_assembly_covering_for_gravity(g)
+        if family == "assembly"
+        else "elastomer_rubber"
+    )
+    if not math.isfinite(g) or g <= 0.0:
+        raise ValueError("gravity_g must be finite and positive")
+    offworld_assembly = family == "assembly" and abs(g - 1.0) > 1e-6
+    offworld_slot: str | None = None
+    filename = dest_name or f"trained_{task}_gru_colab.json"
+    if (family == "assembly") != (task in ASSEMBLY_TASKS):
+        failures.append("assembly_task_family_mismatch")
+    if family == "assembly":
+        metadata = pol.get("training_metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        trained_g = metadata.get("gravity_g")
+        if (offworld_assembly or trained_g is not None) and (
+            type(trained_g) not in (int, float)
+            or not math.isclose(trained_g, g, abs_tol=1e-6, rel_tol=0.0)
+        ):
+            failures.append("assembly_policy_gravity_mismatch")
+
+        if offworld_assembly:
+            offworld_slot = next(
+                (
+                    name
+                    for name, cfg in OFFWORLD_SLOTS.items()
+                    if cfg["task"] == task
+                    and abs(cfg["gravity_g"] - g) <= 1e-6
+                    and cfg["covering"] == resolved_cov
+                ),
+                None,
+            )
+            if offworld_slot is None:
+                failures.append("unregistered_offworld_assembly_slot")
+            else:
+                registered_filename = f"trained_{offworld_slot}_gru_colab.json"
+                if dest_name is not None and dest_name != registered_filename:
+                    failures.append(f"offworld_destination_must_be:{registered_filename}")
+                filename = registered_filename
+                layout = OFFWORLD_SLOTS[offworld_slot]["scene_layout"]
+                if layout is not None and metadata.get("sapling_scene_layout") != layout:
+                    failures.append(f"offworld_policy_scene_layout_must_be:{layout}")
+            if metadata.get("covering") != resolved_cov:
+                failures.append("offworld_policy_covering_mismatch")
+            if (
+                heldout_seed != he.HELDOUT_SEED_DEFAULT
+                or heldout_trials != he.HELDOUT_TRIALS_DEFAULT
+                or not he.HELDOUT_MIN_PASS_DEFAULT <= min_heldout <= heldout_trials
+            ):
+                failures.append("offworld_requires_seed_9001_and_at_least_9_of_12")
+        elif any(filename == f"trained_{slot}_gru_colab.json" for slot in OFFWORLD_SLOTS):
+            failures.append("offworld_destination_requires_offworld_slot")
+
     if quality_label:
         if ra.is_recurrent_policy(pol):
             pol["policy_quality"] = str(quality_label)
@@ -129,13 +193,14 @@ def run_promotion_gate(
     allowed_tasks = {str(task)}
     if str(task) == "bipedal_step":
         allowed_tasks.add("track_reference_gait")
-    if pol_task and pol_task not in allowed_tasks:
+    if (pol_task or offworld_assembly) and pol_task not in allowed_tasks:
         failures.append(f"task_mismatch:{pol_task}!={task}")
 
     parity_fixture: dict[str, Any] | None = None
     parity_max_err: float | None = None
     canonical_eval: dict[str, Any] | None = None
     heldout_eval: dict[str, Any] | None = None
+    secondary_heldout_eval: dict[str, Any] | None = None
 
     if not failures and not skip_physics_for_hygiene_test:
         # Gate 2: Float32 stdlib-vs-NumPy parity (< 1e-5)
@@ -178,22 +243,16 @@ def run_promotion_gate(
                 failures.append(f"parity_failed:{parity_max_err:.3e}")
 
         # Gate 3: Independent local float64 CPU canonical evaluation (100% pass)
-        resolved_cov = (
-            str(covering)
-            if covering is not None
-            else (
-                he.default_assembly_covering_for_gravity(gravity_g)
-                if family == "assembly"
-                else "elastomer_rubber"
-            )
-        )
         if family == "assembly":
             from rl.distill_assembly_policy import evaluate_assembly_policy
 
             canonical_eval = evaluate_assembly_policy(
-                pol, task=task, gravity_g=float(gravity_g), covering=resolved_cov
+                pol, task=task, gravity_g=g, covering=resolved_cov
             )
-            if not bool(canonical_eval.get("passed", False)):
+            if not canonical_eval.get("passed", False) or (
+                offworld_assembly
+                and (canonical_eval.get("passed_count"), canonical_eval.get("total_trials")) != (3, 3)
+            ):
                 failures.append(
                     f"canonical_failed:{canonical_eval.get('passed_count')}/{canonical_eval.get('total_trials')}"
                 )
@@ -229,7 +288,7 @@ def run_promotion_gate(
                 frame_skip=5,
                 seed=int(parity_seed),
                 gait_period_s=7.2,
-                gravities=(float(gravity_g),),
+                gravities=(g,),
             )
             if not (
                 bool(canonical_eval.get("all_finite", False))
@@ -241,11 +300,11 @@ def run_promotion_gate(
 
         # Gate 4: Unseen held-out perturbation robustness (>= min_heldout / heldout_trials)
         if int(heldout_trials) > 0 and task in he.SUPPORTED_HELDOUT_TASKS:
-            if task == "bipedal_step" and abs(float(gravity_g) - 1.0) > 1e-6:
+            if task == "bipedal_step" and abs(g - 1.0) > 1e-6:
                 heldout_eval = he.evaluate_multigravity_bipedal_heldout(
                     pol,
                     seed=int(heldout_seed),
-                    gravities=(float(gravity_g),),
+                    gravities=(g,),
                     trials_per_gravity=int(heldout_trials),
                     workers=int(workers),
                 )
@@ -255,7 +314,7 @@ def run_promotion_gate(
                     task,
                     seed=int(heldout_seed),
                     num_trials=int(heldout_trials),
-                    gravity_g=float(gravity_g),
+                    gravity_g=g,
                     covering=resolved_cov if family == "assembly" else None,
                     workers=int(workers),
                 )
@@ -263,14 +322,36 @@ def run_promotion_gate(
                 failures.append(
                     f"heldout_below_gate:{heldout_eval['passed_count']}/{heldout_eval['total_trials']}<{min_heldout}"
                 )
+            if offworld_assembly:
+                if (heldout_eval.get("seed"), heldout_eval.get("total_trials")) != (
+                    he.HELDOUT_SEED_DEFAULT, he.HELDOUT_TRIALS_DEFAULT
+                ):
+                    failures.append("offworld_primary_heldout_incomplete")
+                secondary_heldout_eval = he.evaluate_heldout(
+                    pol,
+                    task,
+                    seed=OFFWORLD_SECONDARY_SEED,
+                    num_trials=he.HELDOUT_TRIALS_DEFAULT,
+                    gravity_g=g,
+                    covering=resolved_cov,
+                    workers=int(workers),
+                )
+                if (secondary_heldout_eval.get("seed"), secondary_heldout_eval.get("total_trials")) != (
+                    OFFWORLD_SECONDARY_SEED, he.HELDOUT_TRIALS_DEFAULT
+                ):
+                    failures.append("offworld_secondary_heldout_incomplete")
+                if int(secondary_heldout_eval["passed_count"]) < OFFWORLD_SECONDARY_MIN_PASS:
+                    failures.append(
+                        f"secondary_heldout_below_gate:{secondary_heldout_eval['passed_count']}"
+                        f"/{secondary_heldout_eval['total_trials']}<{OFFWORLD_SECONDARY_MIN_PASS}"
+                    )
 
     promoted = bool(len(failures) == 0 and not skip_physics_for_hygiene_test)
     written_files: list[str] = []
 
     if promoted and not dry_run:
         target_dir = dest_dir if dest_dir is not None else FAMILY_DEST_DIR[family]
-        fname = dest_name if dest_name else f"trained_{task}_gru_colab.json"
-        dst_pol = target_dir / fname
+        dst_pol = target_dir / filename
         dst_fix = dst_pol.with_name(f"{dst_pol.stem}_parity_fixture.json")
         target_dir.mkdir(parents=True, exist_ok=True)
         ep.write_json_ascii(dst_pol, pol)
@@ -293,16 +374,10 @@ def run_promotion_gate(
         "protective_functions_qualified": False,
         "task": str(task),
         "family": str(family),
-        "gravity_g": round(float(gravity_g), 4),
-        "covering": (
-            str(covering)
-            if covering is not None
-            else (
-                he.default_assembly_covering_for_gravity(gravity_g)
-                if family == "assembly"
-                else "elastomer_rubber"
-            )
-        ),
+        "gravity_g": round(g, 4),
+        "covering": resolved_cov,
+        "offworld_slot": offworld_slot,
+        "destination_name": filename,
         "promoted": bool(promoted and not dry_run),
         "all_gates_passed": bool(promoted),
         "dry_run": bool(dry_run),
@@ -310,7 +385,9 @@ def run_promotion_gate(
         "parity_max_err": parity_max_err,
         "canonical_eval": canonical_eval,
         "heldout_eval": heldout_eval,
+        "secondary_heldout_eval": secondary_heldout_eval,
         "min_heldout_required": int(min_heldout),
+        "secondary_min_heldout_required": OFFWORLD_SECONDARY_MIN_PASS if offworld_assembly else None,
         "written_files": written_files,
     }
 

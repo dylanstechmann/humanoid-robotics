@@ -21,10 +21,12 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import tempfile
 import time
 import types
 from typing import Any
 import unittest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -334,6 +336,143 @@ class AnthroM36StdlibTests(unittest.TestCase):
         self.assertGreaterEqual(float(mars_clip["metrics"]["panel_upright_cos"]), 0.97)
         self.assertLessEqual(float(mars_clip["metrics"]["tether_peak_tension_n"]), 1.0)
         self.assertFalse(bool(mars_clip["metrics"]["wood_used"]))
+
+
+class AnthroM36PromotionTests(unittest.TestCase):
+    """Verify the promotion decision and write boundary without running physics."""
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.dest = self.root / "out"
+        self.assembly = REPO_ROOT / "robots" / "anthro-01" / "policies" / "assembly"
+        self.mars_name = "trained_modular_plastic_assembly_mars_gru_colab.json"
+        self.earth_name = "trained_modular_plastic_assembly_gru_colab.json"
+        self.canonical = mock.Mock(return_value={"passed": True, "passed_count": 3, "total_trials": 3})
+        assembly_eval = types.ModuleType("rl.distill_assembly_policy")
+        assembly_eval.evaluate_assembly_policy = self.canonical
+        self.enterContext(mock.patch.dict(sys.modules, {assembly_eval.__name__: assembly_eval}))
+        self.parity = self.enterContext(mock.patch.object(
+            prp.ra, "verify_recurrent_policy_parity",
+            return_value={"passed": True, "max_abs_diff_stdlib_vs_numpy": 1e-6},
+        ))
+        self.enterContext(mock.patch.object(
+            prp.ra, "verify_recurrent_parity_fixture_stdlib", return_value=1e-6,
+        ))
+        self.heldout = self.enterContext(mock.patch.object(prp.he, "evaluate_heldout"))
+
+    def _promote(self, **kwargs: Any) -> dict[str, Any]:
+        options = {
+            "policy_path": self.assembly / self.mars_name,
+            "task": "modular_plastic_assembly",
+            "family": "assembly",
+            "gravity_g": 0.378,
+            "dest_dir": self.dest,
+            "workers": 1,
+        }
+        options.update(kwargs)
+        return prp.run_promotion_gate(**options)
+
+    def _scores(self, primary: int, secondary: int, *, secondary_total: int = 12) -> None:
+        def heldout(_policy: dict[str, Any], _task: str, *, seed: int, **_kw: Any) -> dict[str, int]:
+            if seed == 9001:
+                return {"seed": seed, "passed_count": primary, "total_trials": 12}
+            self.assertEqual(seed, 7777)
+            return {"seed": seed, "passed_count": secondary, "total_trials": secondary_total}
+
+        self.heldout.side_effect = heldout
+
+    def test_offworld_both_heldout_gates_must_pass_before_writing(self) -> None:
+        for primary, secondary, total, failure in (
+            (8, 12, 12, "heldout_below_gate:8/12<9"),
+            (12, 7, 12, "secondary_heldout_below_gate:7/12<8"),
+            (12, 8, 11, "offworld_secondary_heldout_incomplete"),
+        ):
+            with self.subTest(failure=failure):
+                self._scores(primary, secondary, secondary_total=total)
+                report = self._promote()
+                self.assertFalse(report["all_gates_passed"])
+                self.assertFalse(report["promoted"])
+                self.assertIn(failure, report["failures"])
+                self.assertEqual(report["heldout_eval"]["seed"], 9001)
+                self.assertEqual(report["secondary_heldout_eval"]["seed"], 7777)
+                self.assertEqual(report["written_files"], [])
+                self.assertFalse(self.dest.exists())
+
+    def test_offworld_thresholds_and_slot_qualified_output(self) -> None:
+        self._scores(9, 8)
+        report = self._promote(dry_run=True)
+        self.assertTrue(report["all_gates_passed"])
+        self.assertFalse(report["promoted"])
+        self.assertEqual(report["destination_name"], self.mars_name)
+        self.assertEqual(report["written_files"], [])
+        self.assertFalse(self.dest.exists())
+        canonical_args = self.canonical.call_args.kwargs
+        calls = [call.kwargs for call in self.heldout.call_args_list]
+        self.assertEqual([call["seed"] for call in calls], [9001, 7777])
+        for call in calls:
+            self.assertEqual(call["num_trials"], 12)
+            self.assertEqual(call["gravity_g"], canonical_args["gravity_g"])
+            self.assertEqual(call["covering"], canonical_args["covering"])
+        self.assertEqual(canonical_args["gravity_g"], 0.378)
+        self.assertEqual(canonical_args["covering"], "printed_polymer")
+
+        self.dest.mkdir()
+        earth_dest = self.dest / self.earth_name
+        earth_dest.write_text("earth sentinel\n", encoding="ascii")
+        report = self._promote()
+        self.assertTrue(report["promoted"])
+        fixture_name = self.mars_name.removesuffix(".json") + "_parity_fixture.json"
+        self.assertEqual(report["written_files"], [self.mars_name, fixture_name])
+        self.assertTrue((self.dest / self.mars_name).is_file())
+        self.assertTrue((self.dest / fixture_name).is_file())
+        self.assertEqual(earth_dest.read_text(encoding="ascii"), "earth sentinel\n")
+
+    def test_offworld_preflight_rejects_weakened_or_mismatched_requests(self) -> None:
+        requirements = "offworld_requires_seed_9001_and_at_least_9_of_12"
+        for options, failure in (
+            ({"heldout_trials": 0}, requirements),
+            ({"heldout_seed": 7777}, requirements),
+            ({"min_heldout": 8}, requirements),
+            ({"gravity_g": 1.0}, "assembly_policy_gravity_mismatch"),
+            ({"family": "locomotion"}, "assembly_task_family_mismatch"),
+            ({"covering": "elastomer_rubber"}, "offworld_policy_covering_mismatch"),
+            ({"dest_name": self.earth_name}, f"offworld_destination_must_be:{self.mars_name}"),
+        ):
+            with self.subTest(options=options):
+                report = self._promote(**options)
+                self.assertIn(failure, report["failures"])
+                self.assertFalse(report["all_gates_passed"])
+                self.assertEqual(report["written_files"], [])
+        self.parity.assert_not_called()
+        self.canonical.assert_not_called()
+        self.heldout.assert_not_called()
+        self.assertFalse(self.dest.exists())
+
+    def test_earth_keeps_existing_promotion_defaults(self) -> None:
+        self._scores(9, 0)
+        report = self._promote(
+            policy_path=self.assembly / self.earth_name, gravity_g=1.0, dry_run=True,
+        )
+        self.assertTrue(report["all_gates_passed"])
+        self.assertEqual(report["destination_name"], self.earth_name)
+        self.assertIsNone(report["secondary_heldout_eval"])
+        self.heldout.assert_called_once()
+        self.assertEqual(self.heldout.call_args.kwargs["seed"], 9001)
+
+    def test_mars_sapling_requires_the_registered_planting_layout(self) -> None:
+        candidate = json.loads(
+            (self.assembly / "trained_sapling_planting_gru_colab.json").read_text(encoding="ascii")
+        )
+        candidate["training_metadata"].update(
+            gravity_g=0.378, covering="printed_polymer", sapling_scene_layout="v1",
+        )
+        path = self.root / "candidate.json"
+        prp.ep.write_json_ascii(path, candidate)
+        report = self._promote(policy_path=path, task="sapling_planting", dry_run=True)
+        self.assertIn("offworld_policy_scene_layout_must_be:ergo_t0_pinch24_well", report["failures"])
+        self.assertFalse(report["all_gates_passed"])
+        self.canonical.assert_not_called()
+        self.heldout.assert_not_called()
 
 
 @unittest.skipUnless(

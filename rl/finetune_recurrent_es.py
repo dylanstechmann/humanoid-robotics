@@ -1515,7 +1515,7 @@ def _rollout_scene(
             and end_tilt <= 8.5
         )
         upright_frac = float(aux.get("upright_steps", 0)) / float(
-            max(1, stop_step - int(start_step))
+            max(1, int(stop_step))
         )
         r_bal = (
             4.0 * upright_frac
