@@ -823,15 +823,18 @@ verification:
 
 ---
 
-## Milestone 38: Smooth-Trunk Mars Sapling Teacher (`nursery_v3_mars`, 45/48 Gate 1), Lunar Release Diagnostics & Honest Fail-Closed Track B/C Hold-Back -- Completed (Simulation Only)
+## Milestone 38: Smooth-Trunk Mars Sapling Teacher (`nursery_v3_mars`, 45/48 Gate 1), Multiplexed Colab Track B Probe & Cross-CPU Earth M30 Polish -- Completed (Simulation Only)
 
-> **Status (2026-12-29, Agent-Run, Simulation Only, `0.00 CU` M38 Colab Spend):**
+> **Status (2026-12-29, Agent-Run, Simulation Only, `< 1.0 CU` Multiplexed T4 Share / `2,185.04 CU` Closing Account Balance, `m38-mars-sapling` Stopped Cleanly):**
 > In this personal hobby and learning repository developed with AI assistance
 > (crediting `MyoHub/myo_sim 0.2.5`, Apache-2.0, and `MuJoCo 4.1.0`, Apache-2.0;
 > distinct from owner-reviewed checks), Milestone 38 diagnosed and fixed the
 > Mars `0.378 g` `sapling_planting` balance-chatter bottleneck inside FISTA,
-> ran pre-registered Lunar `0.165 g` release/collar diagnostics, and enforced
-> strict fail-closed discipline across every track without weakening any gate:
+> executed an 8-iteration hybrid Colab T4 Stage-1 GRU probe with causal branch
+> ablations, hardened the promoted Earth M30 `modular_plastic_assembly` GRU
+> across AMD `Zen` and Intel `Haswell`/`SkylakeX`, ran pre-registered Lunar
+> `0.165 g` release/collar diagnostics, and enforced strict fail-closed
+> discipline across every track without weakening any gate:
 >
 > - **Track A -- Zero-Lag Per-Muscle FISTA Smoothness, `nursery_v3_mars` Teacher & Gate 1 Pass (`45/48 = 93.75%`, `0.00 CU`, [`experiments/offworld_manip_sweep_m38.json`](../experiments/offworld_manip_sweep_m38.json)):**
 >   Direct noise sweeps isolated the Mars `0.378 g + printed_polymer` neural
@@ -851,12 +854,24 @@ verification:
 >   `seed=36101`, `21/24` `seed=36201`, `3/3` canonical `2.591-2.606 mm`,
 >   `median_peak_rb_n=56.45 N`, `100% <= 80 N`, `blocked_rejected=True`,
 >   `limp_arrested=True`).
-> - **Track B -- Mars `sapling_planting` GRU Distillation Deferred Cleanly on External GPU Slot (`0.00 CU`):**
->   Unrelated external session `[beh-gpu-scan]` occupied the account's single
->   concurrent Colab GPU slot throughout M38 (left completely untouched), and
->   local CPU PyTorch BPTT benchmarked at `77.6 s/step`. Track B therefore
->   failed closed cleanly at `0.00 CU` with `nursery_v3_mars` verified and
->   ready for immediate Colab GPU launch once the GPU slot frees up.
+> - **Track B -- Multiplexed Colab T4 Mars `sapling_planting` Stage-1 GRU Probe (Honest Fail-Closed at Stage-1, `< 1.0 CU` Share):**
+>   Executed 8 hybrid split-compute CUDA BPTT iterations (`Rounds 0, 1, 1b, 2, 3,
+>   4, 5, 6`; local 12-core MuJoCo rollouts + multiplexed Colab T4 shared-GPU
+>   BPTT `<= 1.33 GB` peak VRAM, session `m38-mars-sapling` stopped cleanly).
+>   `nursery_v3_mars` cut Round-0 `loss_bal` **`3.34x`** vs M37 (`3.84e-4 ->
+>   1.15e-4`). A 5-way causal muscle ablation on Round 1 isolated leg-gradient
+>   starvation (`80` leg vs `210` trunk muscles; teacher legs kept the student
+>   upright `1,652/1,652` steps at `min_pz=0.9452 m, tether=0.0 N`). Rescue
+>   DAgger (`rescue_tilt_deg=8.0/9.0`) + balanced `leg_muscle_weight=2.5` +
+>   clean-man filtering pushed survival to `k=472` (`+142 mm` clear lift in
+>   Round 3) and achieved `ep0_leg_mse=3.13e-5`, `ep0_trunk_mse=3.42e-5`,
+>   `loss_bal=1.38e-4`, `loss_man=1.02e-3` in Round 6, yet stayed `0/3` upright
+>   (`0/3` hybrid canon). Round-6 two-way ablations confirmed both
+>   `stu_bal+teach_man` (`k_teth=478`) and `teach_bal+stu_man` (`k_teth=451`)
+>   still exit the narrow `0.378 g + printed_polymer` single-arm stability cone
+>   around the `k=150..175` `glmin1_r` (`0.23 -> 1.00`) jump. Failed closed
+>   honestly at Stage-1 (`0` Stage-2 CU wasted; `sapling_planting_mars` stays
+>   on its verified `45/48` `nursery_v3_mars` QP reference).
 > - **Track C -- Lunar `0.165 g` Soft-Unload & Steep-Bevel Collar Diagnostics (Honest Fail-Closed at `0.00 CU`):**
 >   Pure-controller soft-unload (`lunar_v4`, `5/12` on `seed=36101`) and a
 >   flush `mu=1.5` elastomer dock pad + steep `15 deg` slick-PETG 3-sided
@@ -864,14 +879,18 @@ verification:
 >   `-90 mm` overlapping dock leaves `69%` of the `260 mm` panel unconstrained
 >   on `+X`. Failed closed honestly at `0.00 CU` without adding dead code to
 >   `modular_plastic_assembly_qp.py`.
-> - **Track D -- Visual Verification & `41`-Module CI (`tests/test_anthro_m38.py`):**
->   Visually verified the OSMesa `lod1` 4-panel `nursery_v3_mars` strip (`2.59 mm`,
->   `up=1.0`, `0.0 N` tether) and registered `tests.test_anthro_m38` (`41`
->   standalone stdlib modules; `shard-4-m27-m28-m31-m33-m34-m38`), preserving
->   all `11` promoted zero-QP policies, `33` Studio presets, the `17`-clip
->   `<= 250 KiB` showcase bundle, and all simulation-only guardrails
->   (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`,
->   `wood_used: false`, `bioprinted_skin_used: false`).
+> - **Track D -- Cross-CPU Earth M30 Polish (`0.00 CU`), Visual Verification & `41`-Module CI (`tests/test_anthro_m38.py`):**
+>   Hardened promoted Earth M30 `modular_plastic_assembly` GRU (`6,022,808 B`,
+>   `parity=5.14e-6 < 1e-5`) via zero-CU bilateral-SVD ES + parent-child SWA
+>   (`p03_1.01`) to pass natively across `Zen` (`3/3`, `10/12`), `Haswell`
+>   (`3/3`, `10/12`), and `SkylakeX` (`3/3`, `9/12`), all `upright_cos=0.99999`,
+>   `0.0 N` tether, and `0` non-rubber contacts. Visually verified the OSMesa
+>   `lod1` 4-panel `nursery_v3_mars` strip (`2.59 mm`, `up=1.0`, `0.0 N` tether)
+>   and registered `tests.test_anthro_m38` (`41` standalone stdlib modules;
+>   `shard-4-m27-m28-m31-m33-m34-m38`), preserving all `11` promoted zero-QP
+>   policies, `33` Studio presets, the `17`-clip `<= 250 KiB` showcase bundle,
+>   and all simulation-only guardrails (`protective_functions_qualified: false`,
+>   `BG-001..015` `UNRESOLVED`, `wood_used: false`, `bioprinted_skin_used: false`).
 
 ---
 
