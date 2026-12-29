@@ -835,6 +835,33 @@ In this personal hobby and learning repository, agent-run local float64 CPU veri
 - **`SoccerGoalieObsBuilder`, `rl/heldout_eval.py` `"soccer_goalie"` & Studio Preset #33 (`0.00 CU`):** Added `SoccerGoalieObsBuilder` (`rl/neural_obs.py`), appended `"soccer_goalie"` at index `7` of `SUPPORTED_HELDOUT_TASKS` (preserving exact PRNG salts for tasks `0..6`), and verified the existing M21 promoted MLP (`robots/anthro-01/policies/sports/trained_soccer_goalie_colab.json`, `--workers 1` float64 CPU) at **`11/12` (`91.7%`) on `seed=9001`** and **`9/12` (`75.0%`) on `seed=7777`** (`20/24 = 83.3%`, `0.0 N` tether and `0` non-rubber floor contacts across all `24` shots). Wired Studio Preset #33 (`unwelded_soccer_goalie_neural`, `33` presets, `11/11` promoted zero-QP policies live in Studio, `0.000e+00 <= 1e-12` scrub parity).
 - **Fail-Closed Mars `sapling_planting` Stage-1 Probe (`1.27 CU`):** Fixed off-world `evaluate_sapling_stage1_hybrid` `gravity_g`/`covering` pass-through, Mars push envelope, and `10-12 N` Stage-1/2 off-world DART push caps in `rl/distill_assembly_policy.py`. Diagnosed that `--filter-s1-success` rejected `12/12` Mars demos at step `1652` due to `0.378 g` mid-settle (`z_err=21.4 mm, up=0.947`). The fixed 8-round `224+224` Stage-1 probe (`105,993` samples, `loss_bal=0.000384`, `loss_man=0.001195`, `s1_man_kept=10/12`, `1.073e-6` stdlib parity) stayed `upright=0/3, hybrid_canon=0/3` (`max_lift_mm=0.0 mm`, harness-arrested fall to `min_pz=0.601 m`) and **failed closed** under the pre-registered gate, preserving `sapling_planting_mars` on its verified `41/48` `nursery_v2_mars` QP reference.
 
+## Milestone 38: Smooth-Trunk Mars Sapling Teacher (`nursery_v3_mars`, 45/48 Gate 1), Mars Stability Law & Fail-Closed Track B/C Summary (Simulation Only)
+
+In this personal hobby and learning repository, agent-run local float64 CPU diagnostics and sweeps (`0.00 CU` M38 Colab spend; built on `MyoHub/myo_sim` `0.2.5`, Apache-2.0, under MuJoCo `4.1.0`, Apache-2.0, distinct from owner-reviewed checks) isolated the physical reason Mars `0.378 g` `sapling_planting` GRU distillation collapsed in M37 and resolved the teacher-side chatter bottleneck without weakening any promotion gate:
+
+- **Empirically Measured Mars `0.378 g` Stability Law & `nursery_v3_mars` Smooth-Trunk Teacher (`experiments/offworld_manip_sweep_m38.json`, `0.00 CU`):**
+  Direct actuation-noise sweeps showed that while Earth `sapling_planting` (`1.0 g`, `elastomer_rubber`, `1,033 N` friction) survives `sigma=0.02` (`MSE=4e-4`, `min_pz=0.9415 m`), Mars `0.378 g + printed_polymer` (`172 N` friction, `6x` lower) topples under `sigma=0.01-0.02` and requires `loss_bal <= 2.5e-5` (`sigma <= 0.005`), matching M36's promoted `modular_plastic_assembly_mars` (`trunk_du=0.0171`, `loss_bal=1.8e-5`). In M37 `nursery_v2_mars`, the `208` pure-trunk muscles inside `UnweldedPickPlaceStepper` ran at `reg_sm_prox=1e-3`, driving `trunk_du=0.1142` (`bal_du=0.0990`) and flooring `loss_bal` at `3.84e-4`. Adding per-actuator vector `reg_smooth` to `solve_fista_box_qp`, opt-in `trunk_reg_smooth=8.0` (`0` leg muscles touched -> zero leg phase lag) to `UnweldedPickPlaceStepper`, and `+5 mm` `+X` well centering (`place_off=(-0.009, -0.006, 0.0)`) in `"nursery_v3_mars"` (`tools/anthro/sapling_planting_qp.py`) cut `bal_du` **`3.10x`** (`0.0990 -> 0.0320`) and `trunk_du` **`3.88x`** (`0.1142 -> 0.0294`), clearing Gate 1 at **`45/48` (`93.75% >= 40/48`)** (`24/24` `seed=36101`, `21/24` `seed=36201`, `3/3` canonical `2.591-2.606 mm`, `median_peak_rb_n=56.45 N`, `100% <= 80 N`, `blocked_rejected=True`, `limp_arrested=True`). Off-world Stage-1/2 lateral DART pushes in `rl/distill_assembly_policy.py` were also tuned to `6.0 / 8.0 N` to avoid truncating `1652`-step Stage-1 episodes.
+- **Track B Deferred Cleanly on External GPU Slot (`0.00 CU`) & Ready-to-Run Stage-1 Probe Command:**
+  Because an unrelated external Colab session (`[beh-gpu-scan]`, left untouched) occupied the account's single concurrent GPU slot throughout M38 and local CPU PyTorch BPTT benchmarked at `77.6 s/step`, Track B fails closed cleanly at `0.00 CU`. Once a Colab L4 or T4 High-RAM GPU slot is free, launch the pre-registered Stage-1 probe (`upright == 3/3` and `hybrid_canon >= 2/3` gate) directly:
+
+```sh
+uv run --no-project rl/distill_assembly_policy.py \
+  --task sapling_planting --arch decoupled_gru --hierarchical \
+  --gravity-g 0.378 --covering printed_polymer \
+  --sapling-scene-layout ergo_t0_pinch24_well \
+  --sapling-teacher-profile nursery_v3_mars \
+  --no-stage1-reactive-grasp --stage2-high-clearance \
+  --stage1-rounds 8 --stage2-rounds 0 --episodes-per-round 12 \
+  --gru-dim 224 --hand-muscle-weight 6.0 --pinch-window-weight 3.0 \
+  --bal-pinch-weight 1.0 --chunk-len 256 --transition-weight 0.0 \
+  --rescue-tilt-deg 0.0 --epochs 160 --ep-batch-size 8 \
+  --lr 1.5e-3 --lr-decay 0.90 --beta-min 0.10 --select-heldout 4 \
+  --workers 7 --device cuda --seed 38
+```
+
+- **Track C Lunar `0.165 g` Diagnostics (Honest Fail-Closed at `0.00 CU`):**
+  Pure-controller soft-unload (`lunar_v4`, `5/12` on `seed=36101`) and a flush `mu=1.5` full-dock elastomer pad + steep `15 deg` slick-PETG 3-sided guide collar (`bevel_v1`, `4/12`) remained far below Gate 1 (`40/48`) because the `-90 mm` overlapping dock (`PANEL_STAGE_XY=(-0.025,-0.480)` vs `JIG_SLOT_XY=(-0.115,-0.475)`) leaves `69%` of the `260 mm` panel unconstrained on `+X`. No dead Lunar code was added to `modular_plastic_assembly_qp.py`.
+
 ## Upstream software and attribution
 
 - `MyoHub/myo_sim` (`myo-sim==0.2.5`, Apache-2.0): anatomical model (`myofullbody`); see `NOTICE` and `LICENSES/Apache-2.0-myosim.txt`.

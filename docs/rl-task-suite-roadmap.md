@@ -823,6 +823,58 @@ verification:
 
 ---
 
+## Milestone 38: Smooth-Trunk Mars Sapling Teacher (`nursery_v3_mars`, 45/48 Gate 1), Lunar Release Diagnostics & Honest Fail-Closed Track B/C Hold-Back -- Completed (Simulation Only)
+
+> **Status (2026-12-29, Agent-Run, Simulation Only, `0.00 CU` M38 Colab Spend):**
+> In this personal hobby and learning repository developed with AI assistance
+> (crediting `MyoHub/myo_sim 0.2.5`, Apache-2.0, and `MuJoCo 4.1.0`, Apache-2.0;
+> distinct from owner-reviewed checks), Milestone 38 diagnosed and fixed the
+> Mars `0.378 g` `sapling_planting` balance-chatter bottleneck inside FISTA,
+> ran pre-registered Lunar `0.165 g` release/collar diagnostics, and enforced
+> strict fail-closed discipline across every track without weakening any gate:
+>
+> - **Track A -- Zero-Lag Per-Muscle FISTA Smoothness, `nursery_v3_mars` Teacher & Gate 1 Pass (`45/48 = 93.75%`, `0.00 CU`, [`experiments/offworld_manip_sweep_m38.json`](../experiments/offworld_manip_sweep_m38.json)):**
+>   Direct noise sweeps isolated the Mars `0.378 g + printed_polymer` neural
+>   stability law (`loss_bal <= 2.5e-5` vs Earth surviving `4e-4`), showing why
+>   M37's `nursery_v2_mars` (`trunk_du=0.1142`, `loss_bal=3.84e-4`) collapsed.
+>   Extended `solve_fista_box_qp` (`tools/anthro/workbench_reach_qp.py`) for
+>   per-actuator `reg_smooth` vectors, added opt-in `trunk_reg_smooth` (`208`
+>   pure-trunk muscles, `0` leg muscles touched) to `UnweldedPickPlaceStepper`,
+>   added `"nursery_v3_mars"` (`trunk_reg_smooth=8.0`, `place_off=(-0.009,
+>   -0.006, 0.0)`, bit-exact invariance for `v1`/`nursery_v2`/`nursery_v2_mars`)
+>   to `tools/anthro/sapling_planting_qp.py`, added `--mars-sapling-teacher-profile`
+>   to `tools/anthro/offworld_manip_sweep.py`, and tuned off-world
+>   `sapling_planting` Stage-1/2 lateral DART pushes to `6.0 / 8.0 N` in
+>   `rl/distill_assembly_policy.py`. `nursery_v3_mars` slashed `bal_du`
+>   **`3.10x`** (`0.0990 -> 0.0320`) and `trunk_du` **`3.88x`** (`0.1142 ->
+>   0.0294`) and passed Gate 1 at **`45/48` (`93.75% >= 40/48`)** (`24/24`
+>   `seed=36101`, `21/24` `seed=36201`, `3/3` canonical `2.591-2.606 mm`,
+>   `median_peak_rb_n=56.45 N`, `100% <= 80 N`, `blocked_rejected=True`,
+>   `limp_arrested=True`).
+> - **Track B -- Mars `sapling_planting` GRU Distillation Deferred Cleanly on External GPU Slot (`0.00 CU`):**
+>   Unrelated external session `[beh-gpu-scan]` occupied the account's single
+>   concurrent Colab GPU slot throughout M38 (left completely untouched), and
+>   local CPU PyTorch BPTT benchmarked at `77.6 s/step`. Track B therefore
+>   failed closed cleanly at `0.00 CU` with `nursery_v3_mars` verified and
+>   ready for immediate Colab GPU launch once the GPU slot frees up.
+> - **Track C -- Lunar `0.165 g` Soft-Unload & Steep-Bevel Collar Diagnostics (Honest Fail-Closed at `0.00 CU`):**
+>   Pure-controller soft-unload (`lunar_v4`, `5/12` on `seed=36101`) and a
+>   flush `mu=1.5` elastomer dock pad + steep `15 deg` slick-PETG 3-sided
+>   collar (`bevel_v1`, `4/12`) stayed far below Gate 1 (`40/48`) because the
+>   `-90 mm` overlapping dock leaves `69%` of the `260 mm` panel unconstrained
+>   on `+X`. Failed closed honestly at `0.00 CU` without adding dead code to
+>   `modular_plastic_assembly_qp.py`.
+> - **Track D -- Visual Verification & `41`-Module CI (`tests/test_anthro_m38.py`):**
+>   Visually verified the OSMesa `lod1` 4-panel `nursery_v3_mars` strip (`2.59 mm`,
+>   `up=1.0`, `0.0 N` tether) and registered `tests.test_anthro_m38` (`41`
+>   standalone stdlib modules; `shard-4-m27-m28-m31-m33-m34-m38`), preserving
+>   all `11` promoted zero-QP policies, `33` Studio presets, the `17`-clip
+>   `<= 250 KiB` showcase bundle, and all simulation-only guardrails
+>   (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`,
+>   `wood_used: false`, `bioprinted_skin_used: false`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP

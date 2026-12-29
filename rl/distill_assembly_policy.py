@@ -2245,7 +2245,7 @@ def _distill_hierarchical_sapling_planting(
             if (rd == 0 or offworld)
             else max(0.001, 0.0025 * (0.85**rd))
         )
-        dart_push = (10.0 if rd < 2 else 12.0) if offworld else 0.0
+        dart_push = (6.0 if rd < 2 else 8.0) if offworld else 0.0
         n_eps = (
             max(int(episodes_per_round), 12 if offworld else 10)
             if (rd == 0 and int(stage1_rounds) > 1)
@@ -2635,7 +2635,7 @@ def _distill_hierarchical_sapling_planting(
         beta = 1.0 if rd == 0 else max(float(beta_min), 0.72 * (0.76 ** (rd - 1)))
         if offworld:
             dart_sig = 0.0
-            dart_push = 10.0 if rd < 2 else 12.0
+            dart_push = 6.0 if rd < 2 else 8.0
         else:
             dart_sig = 0.010 if rd == 0 else max(0.003, 0.009 * (0.85**rd))
             dart_push = 16.0 if rd < 2 else 26.0

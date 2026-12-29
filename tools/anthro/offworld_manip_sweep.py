@@ -474,6 +474,7 @@ def run_offworld_sweep(
     trials_per_seed: int = 24,
     workers: int = 15,
     moon_teacher_profile: str | None = None,
+    mars_sapling_teacher_profile: str | None = None,
 ) -> dict[str, Any]:
     """Run pre-registered Gate 1 float64 sweeps across off-world slots."""
     valid_seeds = validate_sweep_seeds(tuple(int(s) for s in seeds))
@@ -488,6 +489,10 @@ def run_offworld_sweep(
             from tools.anthro import modular_plastic_assembly_qp as mpa
 
             prof = mpa.resolve_modular_teacher_profile(str(moon_teacher_profile))
+        if slot_name == "sapling_planting_mars" and mars_sapling_teacher_profile is not None:
+            from tools.anthro import sapling_planting_qp as spp
+
+            prof = spp.resolve_sapling_teacher_profile(str(mars_sapling_teacher_profile))
         slot_profiles[slot_name] = prof
 
     jobs: list[dict[str, Any]] = []
@@ -622,6 +627,12 @@ def main(argv: list[str] | None = None) -> int:
         default="offworld_v2",
         help="Optional teacher_profile override for modular_plastic_assembly_moon (default: offworld_v2).",
     )
+    parser.add_argument(
+        "--mars-sapling-teacher-profile",
+        type=str,
+        default="nursery_v2_mars",
+        help="Optional teacher_profile override for sapling_planting_mars (default: nursery_v2_mars).",
+    )
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
 
@@ -637,6 +648,7 @@ def main(argv: list[str] | None = None) -> int:
         trials_per_seed=int(args.trials_per_seed),
         workers=int(args.workers),
         moon_teacher_profile=str(args.moon_teacher_profile),
+        mars_sapling_teacher_profile=str(args.mars_sapling_teacher_profile),
     )
     payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.out is not None:

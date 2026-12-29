@@ -116,7 +116,12 @@ SAPLING_TRAYS: dict[str, tuple[float, float]] = {
 }
 DEFAULT_SAPLING_SCENE_LAYOUT: str = "v1"
 DEFAULT_SAPLING_TEACHER_PROFILE: str = "v1"
-VALID_SAPLING_TEACHER_PROFILES: tuple[str, ...] = ("v1", "nursery_v2", "nursery_v2_mars")
+VALID_SAPLING_TEACHER_PROFILES: tuple[str, ...] = (
+    "v1",
+    "nursery_v2",
+    "nursery_v2_mars",
+    "nursery_v3_mars",
+)
 
 PINCH_NECK_BASE_HEIGHT_M: float = 0.082
 PINCH_NECK_GEOM_NAME: str = "sapling_pot_neck_col"
@@ -816,22 +821,32 @@ class UnweldedSaplingPlantingController:
         has_planting_well = bool(
             mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, PLANTING_WELL_SEG_GEOMS[0]) >= 0
         )
-        if self.teacher_profile in ("nursery_v2", "nursery_v2_mars"):
+        if self.teacher_profile in ("nursery_v2", "nursery_v2_mars", "nursery_v3_mars"):
             s1_lift_h = (
                 float(self.stage1_lift_height_m)
                 if self.stage1_lift_height_m is not None
                 else (0.175 if self._use_grav_scale else 0.148)
             )
-            mars_well_dz = 0.066 if self.teacher_profile == "nursery_v2_mars" else 0.086
+            mars_well_dz = (
+                0.066
+                if self.teacher_profile in ("nursery_v2_mars", "nursery_v3_mars")
+                else 0.086
+            )
             place_dz = (
                 (mars_well_dz if self._use_grav_scale else 0.064)
                 if has_planting_well
                 else 0.046
             )
-            place_off = (
-                np.array([-0.014, -0.006, 0.0], dtype=np.float64)
-                if self._use_grav_scale
-                else np.array([-0.008, -0.006, 0.0], dtype=np.float64)
+            if self._use_grav_scale and self.teacher_profile == "nursery_v3_mars":
+                place_off = np.array([-0.009, -0.006, 0.0], dtype=np.float64)
+            elif self._use_grav_scale:
+                place_off = np.array([-0.014, -0.006, 0.0], dtype=np.float64)
+            else:
+                place_off = np.array([-0.008, -0.006, 0.0], dtype=np.float64)
+            trunk_rs = (
+                8.0
+                if (self._use_grav_scale and self.teacher_profile == "nursery_v3_mars")
+                else None
             )
             self.stage1 = umq.UnweldedPickPlaceStepper(
                 model,
@@ -851,6 +866,7 @@ class UnweldedSaplingPlantingController:
                 perturbation_hardened=False,
                 gravity_scale_gains=self._use_grav_scale,
                 friction_coeff=self._cov_mu,
+                trunk_reg_smooth=trunk_rs,
             )
             s1_sq = (
                 float(self.stage1_squeeze_n)
@@ -909,7 +925,7 @@ class UnweldedSaplingPlantingController:
         s2_arm_kp = (
             155.0
             if (
-                self.teacher_profile in ("nursery_v2", "nursery_v2_mars")
+                self.teacher_profile in ("nursery_v2", "nursery_v2_mars", "nursery_v3_mars")
                 and not self._use_grav_scale
             )
             else 190.0
@@ -917,7 +933,7 @@ class UnweldedSaplingPlantingController:
         s2_arm_kd = (
             30.0
             if (
-                self.teacher_profile in ("nursery_v2", "nursery_v2_mars")
+                self.teacher_profile in ("nursery_v2", "nursery_v2_mars", "nursery_v3_mars")
                 and not self._use_grav_scale
             )
             else 28.0
@@ -961,9 +977,9 @@ class UnweldedSaplingPlantingController:
         # plus mild forward lumbar flexion keeping COM well inside bilateral support.
         cf = float(np.clip(crouch_frac, 0.0, 1.0))
         leg_scale = (
-            (1.16 if self.teacher_profile == "nursery_v2_mars" else 1.12)
+            (1.16 if self.teacher_profile in ("nursery_v2_mars", "nursery_v3_mars") else 1.12)
             if (
-                self.teacher_profile in ("nursery_v2", "nursery_v2_mars")
+                self.teacher_profile in ("nursery_v2", "nursery_v2_mars", "nursery_v3_mars")
                 and self._use_grav_scale
             )
             else 1.0
@@ -980,7 +996,7 @@ class UnweldedSaplingPlantingController:
         le_qadr = int(self.topology.ind_qposadr[self.topology.name_to_ind["flex_extension"]])
         fe_max = (
             -0.168
-            if self.teacher_profile in ("nursery_v2", "nursery_v2_mars")
+            if self.teacher_profile in ("nursery_v2", "nursery_v2_mars", "nursery_v3_mars")
             else -0.15
         )
         q_work[le_qadr] = fe_max * cf
@@ -1052,7 +1068,7 @@ class UnweldedSaplingPlantingController:
         hover_dz = 0.060 if self.stage2_high_clearance else 0.075
         r_hover = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + hover_dz], dtype=np.float64)
         l_hover = np.array([px + TAMP_PAD_X_OFF_M, tamp_y + 0.010, tamp_top_z + hover_dz], dtype=np.float64)
-        if self.teacher_profile in ("nursery_v2", "nursery_v2_mars"):
+        if self.teacher_profile in ("nursery_v2", "nursery_v2_mars", "nursery_v3_mars"):
             z_tamp_r = -0.013
             z_tamp_l = -0.021
             r_tamp = np.array([px - TAMP_PAD_X_OFF_M, tamp_y + 0.005, tamp_top_z + z_tamp_r], dtype=np.float64)
@@ -1255,7 +1271,7 @@ class UnweldedSaplingPlantingController:
         eff_frac = (
             min(1.0, frac / 0.68)
             if (
-                self.teacher_profile in ("nursery_v2", "nursery_v2_mars")
+                self.teacher_profile in ("nursery_v2", "nursery_v2_mars", "nursery_v3_mars")
                 and phase_name == "s2_gentle_soil_tamp"
             )
             else frac
@@ -1263,7 +1279,7 @@ class UnweldedSaplingPlantingController:
         s = eff_frac * eff_frac * (3.0 - 2.0 * eff_frac)
         base_drop = sbq.UnweldedStandBalanceController.COM_Z_DROP_M
         crouch_max = (
-            (0.0445 if self.teacher_profile == "nursery_v2_mars" else 0.0385)
+            (0.0445 if self.teacher_profile in ("nursery_v2_mars", "nursery_v3_mars") else 0.0385)
             if self._use_grav_scale
             else (0.0440 if self.stage2_high_clearance else self.CROUCH_DROP_M)
         )
@@ -1283,7 +1299,7 @@ class UnweldedSaplingPlantingController:
             q_a, q_b = self._s2_q["s2_retract_clear"], self._s2_q["s2_upright_recover"]
             crouch_drop = base_drop + 0.30 * (1.0 - s) * crouch_max
 
-        if self.teacher_profile in ("nursery_v2", "nursery_v2_mars") and not self._use_grav_scale:
+        if self.teacher_profile in ("nursery_v2", "nursery_v2_mars", "nursery_v3_mars") and not self._use_grav_scale:
             # Keep Earth Stage-2 COM slightly forward over mid-foot during lift-clear
             # (prevents backward +Y torso-push tip at handoff) and blend back to 0.044
             # during retract/recover so upright end pelvis tilt stays well below 8.5 deg.

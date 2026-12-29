@@ -112,6 +112,7 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         arrival_yaw_rad: float = 0.0,
         gravity_scale_gains: bool = False,
         friction_coeff: float | None = None,
+        trunk_reg_smooth: float | None = None,
         **kwargs: Any,
     ) -> None:
         if arrival_data is not None and "q_stance_base" not in kwargs:
@@ -192,6 +193,39 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
             [int(i) for i in self.prox_musc if int(i) not in leg_musc_set],
             dtype=np.int32,
         )
+        if trunk_reg_smooth is not None and (
+            not math.isfinite(float(trunk_reg_smooth))
+            or float(trunk_reg_smooth) < 0.0
+        ):
+            raise ValueError(
+                f"trunk_reg_smooth must be finite and >= 0.0, got {trunk_reg_smooth!r}"
+            )
+        self.trunk_reg_smooth: float | None = (
+            float(trunk_reg_smooth) if trunk_reg_smooth is not None else None
+        )
+        self._prox_trunk_mask: np.ndarray | None = None
+        if self.trunk_reg_smooth is not None:
+            dm_tr = np.zeros((int(model.nu), int(model.nv)), dtype=np.float64)
+            mujoco.mju_sparse2dense(
+                dm_tr,
+                d_ref_part.actuator_moment,
+                d_ref_part.moment_rownnz,
+                d_ref_part.moment_rowadr,
+                d_ref_part.moment_colind,
+            )
+            jc_tr = topology.coupling_jacobian(d_ref_part.qpos[: wqp.ANTHRO_NQ])
+            mrt_tr = wqp._det_matmat(dm_tr[: wqp.ANTHRO_NU, : wqp.ANTHRO_NV], jc_tr).T
+            tr_ind = [
+                i for i, nm in enumerate(topology.ind_names) if nm in trunk_set
+            ]
+            tr_musc_set = {
+                int(i)
+                for i in np.where(np.max(np.abs(mrt_tr[tr_ind, :]), axis=0) > 1e-8)[0]
+                if int(i) not in leg_musc_set
+            }
+            self._prox_trunk_mask = np.array(
+                [int(i) in tr_musc_set for i in self.prox_musc], dtype=bool
+            )
         self._calm_kp_p = float(self.CALM_KP_P)
         self._calm_kd_p = float(self.CALM_KD_P)
         self._active_phase_name: str = "hover"
@@ -227,6 +261,7 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         arrival_yaw_rad: float = 0.0,
         gravity_scale_gains: bool = False,
         friction_coeff: float | None = None,
+        trunk_reg_smooth: float | None = None,
     ) -> UnweldedPickPlaceStepper:
         inst = super().for_vial_to_tote(
             model,
@@ -256,6 +291,34 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         inst.stand_balance.gravity_scale_gains = bool(gravity_scale_gains)
         if friction_coeff is not None:
             inst.stand_balance._friction_coeff = float(friction_coeff)
+        if trunk_reg_smooth is not None:
+            if not math.isfinite(float(trunk_reg_smooth)) or float(trunk_reg_smooth) < 0.0:
+                raise ValueError(
+                    f"trunk_reg_smooth must be finite and >= 0.0, got {trunk_reg_smooth!r}"
+                )
+            inst.trunk_reg_smooth = float(trunk_reg_smooth)
+            d_tr = arrival_data if arrival_data is not None else data
+            dm_tr = np.zeros((int(model.nu), int(model.nv)), dtype=np.float64)
+            mujoco.mju_sparse2dense(
+                dm_tr,
+                d_tr.actuator_moment,
+                d_tr.moment_rownnz,
+                d_tr.moment_rowadr,
+                d_tr.moment_colind,
+            )
+            jc_tr = topology.coupling_jacobian(d_tr.qpos[: wqp.ANTHRO_NQ])
+            mrt_tr = wqp._det_matmat(dm_tr[: wqp.ANTHRO_NU, : wqp.ANTHRO_NV], jc_tr).T
+            tr_set = set(wqp.TRUNK_IND_JOINTS)
+            tr_ind = [i for i, nm in enumerate(topology.ind_names) if nm in tr_set]
+            leg_m_set = {int(i) for i in inst._leg_musc}
+            tr_m_set = {
+                int(i)
+                for i in np.where(np.max(np.abs(mrt_tr[tr_ind, :]), axis=0) > 1e-8)[0]
+                if int(i) not in leg_m_set
+            }
+            inst._prox_trunk_mask = np.array(
+                [int(i) in tr_m_set for i in inst.prox_musc], dtype=bool
+            )
         if arrival_data is not None:
             inst.stand_balance.bind_arrival_stance(
                 model,
@@ -654,12 +717,19 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         )
         app = ar[np.ix_(self.prox_idx, self.prox_musc)]
         sc = imp_eff / np.maximum(wqp._det_row_norms(app), 0.50)
+        reg_sm_arg: float | np.ndarray = reg_sm_prox
+        if self.trunk_reg_smooth is not None and self._prox_trunk_mask is not None:
+            reg_sm_vec = np.full(len(self.prox_musc), float(reg_sm_prox), dtype=np.float64)
+            reg_sm_vec[self._prox_trunk_mask] = np.maximum(
+                reg_sm_vec[self._prox_trunk_mask], self.trunk_reg_smooth
+            )
+            reg_sm_arg = reg_sm_vec
         ap_prox, _ = wqp.solve_fista_box_qp(
             app * sc[:, None],
             bp * sc,
             a_prev=self.ap[self.prox_musc],
             reg_act=1e-4,
-            reg_smooth=reg_sm_prox,
+            reg_smooth=reg_sm_arg,
             max_iters=50 if use_joint_pid else 40,
         )
         a_full[self.prox_musc] = ap_prox

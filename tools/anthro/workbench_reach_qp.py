@@ -739,7 +739,7 @@ def solve_fista_box_qp(
     *,
     a_prev: np.ndarray | None = None,
     reg_act: float = 1e-3,
-    reg_smooth: float = 1e-2,
+    reg_smooth: float | np.ndarray = 1e-2,
     max_iters: int = 45,
     tol: float = 1e-5,
 ) -> tuple[np.ndarray, dict[str, float | int]]:
@@ -772,7 +772,12 @@ def solve_fista_box_qp(
         eig_max *= 1.01
     else:
         eig_max = 0.0
-    L = max(eig_max + reg_act + reg_smooth, 1e-6)
+    reg_s_max = (
+        float(np.max(reg_smooth))
+        if isinstance(reg_smooth, np.ndarray)
+        else float(reg_smooth)
+    )
+    L = max(eig_max + reg_act + reg_s_max, 1e-6)
     inv_L = 1.0 / L
 
     t = 1.0

@@ -179,9 +179,9 @@ class AnthroM36StdlibTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mpa.resolve_modular_teacher_profile("invalid_profile")
 
-        self.assertEqual(
-            spp.VALID_SAPLING_TEACHER_PROFILES, ("v1", "nursery_v2", "nursery_v2_mars")
-        )
+        self.assertIn("v1", spp.VALID_SAPLING_TEACHER_PROFILES)
+        self.assertIn("nursery_v2", spp.VALID_SAPLING_TEACHER_PROFILES)
+        self.assertIn("nursery_v2_mars", spp.VALID_SAPLING_TEACHER_PROFILES)
         self.assertEqual(
             spp.resolve_sapling_teacher_profile("nursery_v2_mars"), "nursery_v2_mars"
         )
