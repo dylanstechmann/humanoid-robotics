@@ -823,7 +823,7 @@ verification:
 
 ---
 
-## Milestone 38: Smooth-Trunk Mars Sapling Teacher (`nursery_v3_mars`, 45/48 Gate 1), Multiplexed Colab Track B Probe & Cross-CPU Earth M30 Polish -- Completed (Simulation Only)
+## Milestone 38: Smooth-Trunk Mars Sapling Teacher (`nursery_v3_mars`, 45/48 Gate 1), Multiplexed Colab Track B Probe & Cross-CPU Earth M30/M35 Polishes -- Completed (Simulation Only)
 
 > **Status (2026-12-29, Agent-Run, Simulation Only, `< 1.0 CU` Multiplexed T4 Share / `2,185.04 CU` Closing Account Balance, `m38-mars-sapling` Stopped Cleanly):**
 > In this personal hobby and learning repository developed with AI assistance
@@ -831,7 +831,8 @@ verification:
 > distinct from owner-reviewed checks), Milestone 38 diagnosed and fixed the
 > Mars `0.378 g` `sapling_planting` balance-chatter bottleneck inside FISTA,
 > executed an 8-iteration hybrid Colab T4 Stage-1 GRU probe with causal branch
-> ablations, hardened the promoted Earth M30 `modular_plastic_assembly` GRU
+> ablations, hardened both promoted Earth assembly GRUs (M30
+> `modular_plastic_assembly` and M35 hierarchical 2-skill `sapling_planting`)
 > across AMD `Zen` and Intel `Haswell`/`SkylakeX`, ran pre-registered Lunar
 > `0.165 g` release/collar diagnostics, and enforced strict fail-closed
 > discipline across every track without weakening any gate:
@@ -879,12 +880,19 @@ verification:
 >   `-90 mm` overlapping dock leaves `69%` of the `260 mm` panel unconstrained
 >   on `+X`. Failed closed honestly at `0.00 CU` without adding dead code to
 >   `modular_plastic_assembly_qp.py`.
-> - **Track D -- Cross-CPU Earth M30 Polish (`0.00 CU`), Visual Verification & `41`-Module CI (`tests/test_anthro_m38.py`):**
->   Hardened promoted Earth M30 `modular_plastic_assembly` GRU (`6,022,808 B`,
->   `parity=5.14e-6 < 1e-5`) via zero-CU bilateral-SVD ES + parent-child SWA
->   (`p03_1.01`) to pass natively across `Zen` (`3/3`, `10/12`), `Haswell`
+> - **Track D -- Cross-CPU Earth M30 & M35 Polishes (`0.00 CU`), Visual Verification & `41`-Module CI (`tests/test_anthro_m38.py`):**
+>   Hardened both promoted Earth assembly GRUs via zero-CU bilateral-SVD ES +
+>   parent-child SWA without weakening any gate: (1) Earth M30
+>   `modular_plastic_assembly` GRU (`6,022,808 B`, `parity=5.14e-6 < 1e-5`,
+>   `p03_1.01`) passes natively across `Zen` (`3/3`, `10/12`), `Haswell`
 >   (`3/3`, `10/12`), and `SkylakeX` (`3/3`, `9/12`), all `upright_cos=0.99999`,
->   `0.0 N` tether, and `0` non-rubber contacts. Visually verified the OSMesa
+>   `0.0 N` tether, and `0` non-rubber contacts; and (2) Earth M35 hierarchical
+>   2-skill `sapling_planting` GRU (`14,974,809 B`, `parity=3.07e-6 < 1e-5`)
+>   passes natively across `Zen` (`3/3`, `10/12` `9001`, `8/12` `7777`),
+>   `Haswell` (`3/3`, `10/12` `9001`, `8/12` `7777`), and `SkylakeX` (`3/3`,
+>   `9/12` `9001`, `9/12` `7777`), all canonical `upright_cos=1.0`,
+>   `crouch >= 13.99 mm`, `end_tilt <= 7.65 deg`, `0.0 N` tether, and `0`
+>   non-rubber contacts. Visually verified the OSMesa
 >   `lod1` 4-panel `nursery_v3_mars` strip (`2.59 mm`, `up=1.0`, `0.0 N` tether)
 >   and registered `tests.test_anthro_m38` (`41` standalone stdlib modules;
 >   `shard-4-m27-m28-m31-m33-m34-m38`), preserving all `11` promoted zero-QP
