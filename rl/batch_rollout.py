@@ -52,6 +52,9 @@ from rl.reference_gait import (  # noqa: E402
 SUPPORTED_TASKS: tuple[str, ...] = ("stand_balance", "track_reference_gait")
 OBS_BOUND = 1e6
 COLLAPSE_PELVIS_Z = 0.45
+ANTHRO_NQ = 129
+ANTHRO_NV = 128
+ANTHRO_NBODY = 104
 
 
 def _build_model(
@@ -59,32 +62,48 @@ def _build_model(
     rig_manifest: dict[str, Any],
     *,
     pelvis_weld_stand: bool = False,
+    gravity_g: float = 1.0,
+    covering: str = "none",
 ) -> mujoco.MjModel:
-    """Compile canonical physics XML with optional standing pelvis weld constraint."""
+    """Compile canonical physics XML with optional standing pelvis weld and covering/gravity."""
     if not pelvis_weld_stand:
-        return mujoco.MjModel.from_xml_path(str(xml_path))
+        model = mujoco.MjModel.from_xml_path(str(xml_path))
+    else:
+        spec = mujoco.MjSpec.from_file(str(xml_path))
+        base_model = spec.compile()
+        base_data = mujoco.MjData(base_model)
+        base_data.qpos[:ANTHRO_NQ] = np.asarray(
+            build_standing_qpos(rig_manifest), dtype=np.float64
+        )
+        mujoco.mj_fwdPosition(base_model, base_data)
+        pelvis_pos = base_data.body("pelvis").xpos.copy()
+        pelvis_quat = base_data.body("pelvis").xquat.copy()
 
-    spec = mujoco.MjSpec.from_file(str(xml_path))
-    base_model = spec.compile()
-    base_data = mujoco.MjData(base_model)
-    base_data.qpos[:] = np.asarray(build_standing_qpos(rig_manifest), dtype=np.float64)
-    mujoco.mj_fwdPosition(base_model, base_data)
-    pelvis_pos = base_data.body("pelvis").xpos.copy()
-    pelvis_quat = base_data.body("pelvis").xquat.copy()
+        eq = spec.add_equality()
+        eq.name = "pelvis_weld_stand"
+        eq.type = mujoco.mjtEq.mjEQ_WELD
+        eq.objtype = mujoco.mjtObj.mjOBJ_BODY
+        eq.name1 = "world"
+        eq.name2 = "pelvis"
+        eq.data[0:3] = [0.0, 0.0, 0.0]
+        eq.data[3:6] = pelvis_pos.tolist()
+        eq.data[6:10] = pelvis_quat.tolist()
+        eq.data[10] = 1.0
+        eq.solref = [0.005, 1.0]
+        eq.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
+        model = spec.compile()
 
-    eq = spec.add_equality()
-    eq.name = "pelvis_weld_stand"
-    eq.type = mujoco.mjtEq.mjEQ_WELD
-    eq.objtype = mujoco.mjtObj.mjOBJ_BODY
-    eq.name1 = "world"
-    eq.name2 = "pelvis"
-    eq.data[0:3] = [0.0, 0.0, 0.0]
-    eq.data[3:6] = pelvis_pos.tolist()
-    eq.data[6:10] = pelvis_quat.tolist()
-    eq.data[10] = 1.0
-    eq.solref = [0.005, 1.0]
-    eq.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
-    return spec.compile()
+    if str(covering) != "none" or abs(float(gravity_g) - 1.0) > 1e-12:
+        from tools.anthro.env_covering_suite import (
+            apply_non_bio_covering_and_gravity,
+        )
+
+        apply_non_bio_covering_and_gravity(
+            model,
+            covering=str(covering),
+            gravity_g=float(gravity_g),
+        )
+    return model
 
 
 def _compile_numpy_policy(policy_dict: dict[str, Any]) -> dict[str, Any]:
@@ -217,11 +236,15 @@ def _build_batch_observations(
     calcn_r_id, calcn_l_id, toes_r_id, toes_l_id = body_ids
     r_foot_adr, r_toes_adr, l_foot_adr, l_toes_adr = sensor_adrs
 
-    # Exact mass-weighted subtree linear velocity matching mj_subtreeVel.
-    masses = model.body_mass[1:, None]
-    cvel_ang = cvel[:, 1:, :3]
-    cvel_lin = cvel[:, 1:, 3:]
-    rel_pos = xipos[:, 1:, :] - subtree_com[:, full_body_id : full_body_id + 1, :]
+    # Exact mass-weighted subtree linear velocity matching mj_subtreeVel (Anthro-01 bodies 1..103).
+    n_anthro_bodies = min(ANTHRO_NBODY, int(model.nbody))
+    masses = model.body_mass[1:n_anthro_bodies, None]
+    cvel_ang = cvel[:, 1:n_anthro_bodies, :3]
+    cvel_lin = cvel[:, 1:n_anthro_bodies, 3:]
+    rel_pos = (
+        xipos[:, 1:n_anthro_bodies, :]
+        - subtree_com[:, full_body_id : full_body_id + 1, :]
+    )
     body_linvel = cvel_lin + np.cross(cvel_ang, rel_pos)
     com_vel = np.sum(masses[None, :, :] * body_linvel, axis=1) / float(
         model.body_subtreemass[full_body_id]
@@ -251,11 +274,11 @@ def _build_batch_observations(
 
     obs = np.concatenate(
         (
-            qpos[:, 2:],
-            qvel,
-            act_len,
-            act_vel,
-            act,
+            qpos[:, 2:ANTHRO_NQ],
+            qvel[:, :ANTHRO_NV],
+            act_len[:, :ACTION_DIM],
+            act_vel[:, :ACTION_DIM],
+            act[:, :ACTION_DIM],
             com_feats,
             feet_feats,
             phase_feats,
@@ -282,6 +305,8 @@ def evaluate_policy_batch(
     reset_noise_scale: float = 0.005,
     gait_period_s: float = 1.2,
     pelvis_weld_stand: bool = False,
+    gravity_g: float = 1.0,
+    covering: str = "none",
     terminate_on_collapse: bool = False,
     collapse_pelvis_z: float = COLLAPSE_PELVIS_Z,
     physics_xml_path: Path | str | None = None,
@@ -325,8 +350,10 @@ def evaluate_policy_batch(
         xml_path,
         rig_manifest,
         pelvis_weld_stand=bool(pelvis_weld_stand),
+        gravity_g=float(gravity_g),
+        covering=str(covering),
     )
-    if model.nq != 129 or model.nv != 128 or model.nu != ACTION_DIM:
+    if model.nq < ANTHRO_NQ or model.nv < ANTHRO_NV or model.nu < ACTION_DIM:
         raise ValueError(
             f"Unexpected Anthro-01 dimensions: nq={model.nq}, nv={model.nv}, nu={model.nu}"
         )
@@ -362,13 +389,17 @@ def evaluate_policy_batch(
     sensordata = sim_batch.bind("sensordata")
 
     rng = np.random.default_rng(seed)
-    qpos[:] = _initial_qpos_batch(rig_manifest, n_envs, rng, reset_noise_scale)
+    qpos[:, :ANTHRO_NQ] = _initial_qpos_batch(
+        rig_manifest, n_envs, rng, reset_noise_scale
+    )
     if reset_noise_scale > 0.0:
-        qvel[:] = rng.normal(0.0, reset_noise_scale, size=(n_envs, model.nv))
+        qvel[:, :ANTHRO_NV] = rng.normal(
+            0.0, reset_noise_scale, size=(n_envs, ANTHRO_NV)
+        )
     else:
-        qvel[:] = 0.0
-    act[:] = 0.05
-    ctrl[:] = 0.05
+        qvel[:, :ANTHRO_NV] = 0.0
+    act[:, :ACTION_DIM] = 0.05
+    ctrl[:, :ACTION_DIM] = 0.05
 
     if task == "track_reference_gait":
         phase_offsets = rng.uniform(0.0, 1.0, size=n_envs)
@@ -419,10 +450,10 @@ def evaluate_policy_batch(
         actions = _infer_policy_batch_numpy(compiled_policy, obs_batch)
         all_active = bool(np.all(active))
         if all_active:
-            ctrl[:] = actions
+            ctrl[:, :ACTION_DIM] = actions
             step_ids: np.ndarray | None = None
         else:
-            ctrl[active] = actions[active]
+            ctrl[active, :ACTION_DIM] = actions[active]
             step_ids = np.flatnonzero(active).astype(np.int32)
 
         try:
@@ -490,6 +521,8 @@ def evaluate_policy_batch(
         "nthread": int(nthread),
         "seed": int(seed),
         "pelvis_weld_stand": bool(pelvis_weld_stand),
+        "gravity_g": float(gravity_g),
+        "covering": str(covering),
         "terminate_on_collapse": bool(terminate_on_collapse),
         "collapsed_envs": int(np.sum(collapsed)),
         "episode_lengths": [int(v) for v in episode_lengths.tolist()],
@@ -640,6 +673,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Weld pelvis to world at standing pose (matching AnthroEnv --pelvis-weld-stand).",
     )
     parser.add_argument(
+        "--gravity-g",
+        type=float,
+        default=1.0,
+        help="Planetary gravity multiplier relative to Earth 1.0 g (e.g. 0.378 Mars, 0.165 Moon).",
+    )
+    parser.add_argument(
+        "--covering",
+        type=str,
+        default="none",
+        help="Non-biological covering overlay (none, printed_polymer, printed_metal, elastomer_rubber).",
+    )
+    parser.add_argument(
         "--terminate-on-collapse",
         action="store_true",
         help=(
@@ -677,6 +722,8 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
         frame_skip=args.frame_skip,
         pelvis_weld_stand=args.pelvis_weld_stand,
+        gravity_g=args.gravity_g,
+        covering=args.covering,
         terminate_on_collapse=args.terminate_on_collapse,
         physics_xml_path=args.physics_xml,
     )

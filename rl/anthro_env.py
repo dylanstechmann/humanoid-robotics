@@ -52,6 +52,9 @@ from rl.reference_gait import (  # noqa: E402
 SUPPORTED_TASKS: tuple[str, ...] = ("stand_balance", "track_reference_gait")
 OBS_BOUND = 1e6
 COLLAPSE_PELVIS_Z = 0.45
+ANTHRO_NQ = 129
+ANTHRO_NV = 128
+ANTHRO_NBODY = 104
 
 JOINT_GROUP_NAMES: tuple[str, ...] = ("legs", "trunk", "arms", "hands")
 DEFAULT_IMITATION_GROUP_WEIGHTS: dict[str, float] = {
@@ -205,6 +208,8 @@ class AnthroEnv(gym.Env):
         gait_period_s: float = 1.2,
         reset_noise_scale: float = 0.005,
         imitation_group_weights: dict[str, float] | None = None,
+        gravity_g: float = 1.0,
+        covering: str = "none",
         physics_xml_path: Path | str | None = None,
         rig_manifest_path: Path | str | None = None,
         render_mode: str | None = None,
@@ -229,6 +234,8 @@ class AnthroEnv(gym.Env):
             )
         if render_width < 1 or render_height < 1:
             raise ValueError("render_width and render_height must be >= 1")
+        if not math.isfinite(gravity_g) or float(gravity_g) <= 0.0:
+            raise ValueError("gravity_g must be positive and finite")
 
         self.task = task
         self.frame_skip = int(frame_skip)
@@ -237,6 +244,9 @@ class AnthroEnv(gym.Env):
         self.effort_weight = float(effort_weight)
         self.gait_period_s = float(gait_period_s)
         self.reset_noise_scale = float(reset_noise_scale)
+        self.gravity_g = float(gravity_g)
+        self.covering = str(covering)
+        self.covering_overlay_meta: dict[str, Any] | None = None
         self.render_mode = render_mode
         self.render_width = int(render_width)
         self.render_height = int(render_height)
@@ -276,7 +286,7 @@ class AnthroEnv(gym.Env):
         self.model = self._build_model()
         self.data = mujoco.MjData(self.model)
 
-        if self.model.nq != 129 or self.model.nv != 128 or self.model.nu != ACTION_DIM:
+        if self.model.nq < ANTHRO_NQ or self.model.nv < ANTHRO_NV or self.model.nu < ACTION_DIM:
             raise ValueError(
                 f"Unexpected Anthro-01 dimensions: nq={self.model.nq}, "
                 f"nv={self.model.nv}, nu={self.model.nu}"
@@ -303,30 +313,42 @@ class AnthroEnv(gym.Env):
 
     def _build_model(self) -> mujoco.MjModel:
         if not self.pelvis_weld_stand:
-            return mujoco.MjModel.from_xml_path(str(self.physics_xml_path))
+            model = mujoco.MjModel.from_xml_path(str(self.physics_xml_path))
+        else:
+            # Load mutable MjSpec and weld pelvis to world at the standing pose.
+            spec = mujoco.MjSpec.from_file(str(self.physics_xml_path))
+            base_model = spec.compile()
+            base_data = mujoco.MjData(base_model)
+            base_data.qpos[:ANTHRO_NQ] = self._standing_qpos
+            mujoco.mj_fwdPosition(base_model, base_data)
+            pelvis_pos = base_data.body("pelvis").xpos.copy()
+            pelvis_quat = base_data.body("pelvis").xquat.copy()
 
-        # Load mutable MjSpec and weld pelvis to world at the standing pose.
-        spec = mujoco.MjSpec.from_file(str(self.physics_xml_path))
-        base_model = spec.compile()
-        base_data = mujoco.MjData(base_model)
-        base_data.qpos[:] = self._standing_qpos
-        mujoco.mj_fwdPosition(base_model, base_data)
-        pelvis_pos = base_data.body("pelvis").xpos.copy()
-        pelvis_quat = base_data.body("pelvis").xquat.copy()
+            eq = spec.add_equality()
+            eq.name = "pelvis_weld_stand"
+            eq.type = mujoco.mjtEq.mjEQ_WELD
+            eq.objtype = mujoco.mjtObj.mjOBJ_BODY
+            eq.name1 = "world"
+            eq.name2 = "pelvis"
+            eq.data[0:3] = [0.0, 0.0, 0.0]
+            eq.data[3:6] = pelvis_pos.tolist()
+            eq.data[6:10] = pelvis_quat.tolist()
+            eq.data[10] = 1.0
+            eq.solref = [0.005, 1.0]
+            eq.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
+            model = spec.compile()
 
-        eq = spec.add_equality()
-        eq.name = "pelvis_weld_stand"
-        eq.type = mujoco.mjtEq.mjEQ_WELD
-        eq.objtype = mujoco.mjtObj.mjOBJ_BODY
-        eq.name1 = "world"
-        eq.name2 = "pelvis"
-        eq.data[0:3] = [0.0, 0.0, 0.0]
-        eq.data[3:6] = pelvis_pos.tolist()
-        eq.data[6:10] = pelvis_quat.tolist()
-        eq.data[10] = 1.0
-        eq.solref = [0.005, 1.0]
-        eq.solimp = [0.95, 0.99, 0.001, 0.5, 2.0]
-        return spec.compile()
+        if self.covering != "none" or abs(self.gravity_g - 1.0) > 1e-12:
+            from tools.anthro.env_covering_suite import (
+                apply_non_bio_covering_and_gravity,
+            )
+
+            self.covering_overlay_meta = apply_non_bio_covering_and_gravity(
+                model,
+                covering=self.covering,
+                gravity_g=self.gravity_g,
+            )
+        return model
 
     def _current_phase(self) -> float:
         if self.task == "stand_balance":
@@ -393,11 +415,11 @@ class AnthroEnv(gym.Env):
 
         obs = np.concatenate(
             (
-                self.data.qpos[2:],
-                self.data.qvel,
-                self.data.actuator_length,
-                self.data.actuator_velocity,
-                self.data.act,
+                self.data.qpos[2:ANTHRO_NQ],
+                self.data.qvel[:ANTHRO_NV],
+                self.data.actuator_length[:ACTION_DIM],
+                self.data.actuator_velocity[:ACTION_DIM],
+                self.data.act[:ACTION_DIM],
                 com_feats,
                 feet_feats,
                 phase_feats,
@@ -432,7 +454,7 @@ class AnthroEnv(gym.Env):
         r_com_support = math.exp(-12.0 * com_dist_sq)
 
         if self.task == "track_reference_gait":
-            joint_err = self.data.qpos[7:] - target_qpos[7:]
+            joint_err = self.data.qpos[7:ANTHRO_NQ] - target_qpos[7:ANTHRO_NQ]
             weighted_sq_err = float(
                 np.dot(self._imitation_weights, joint_err * joint_err)
             )
@@ -441,7 +463,7 @@ class AnthroEnv(gym.Env):
             weighted_sq_err = 0.0
             r_imitation = 0.0
 
-        act_arr = np.asarray(self.data.act, dtype=np.float64)
+        act_arr = np.asarray(self.data.act[:ACTION_DIM], dtype=np.float64)
         effort_mean = float(np.mean(action * action + act_arr * act_arr))
         r_effort = -self.effort_weight * effort_mean
 
@@ -500,15 +522,15 @@ class AnthroEnv(gym.Env):
                 dtype=np.float64,
             )
 
-        self.data.qpos[:] = qpos_init
+        self.data.qpos[:ANTHRO_NQ] = qpos_init
         if self.reset_noise_scale > 0.0:
-            self.data.qvel[:] = self.np_random.normal(
-                0.0, self.reset_noise_scale, size=self.model.nv
+            self.data.qvel[:ANTHRO_NV] = self.np_random.normal(
+                0.0, self.reset_noise_scale, size=ANTHRO_NV
             )
         else:
-            self.data.qvel[:] = 0.0
-        self.data.act[:] = 0.05
-        self.data.ctrl[:] = 0.05
+            self.data.qvel[:ANTHRO_NV] = 0.0
+        self.data.act[:ACTION_DIM] = 0.05
+        self.data.ctrl[:ACTION_DIM] = 0.05
 
         mujoco.mj_forward(self.model, self.data)
         obs = self._get_obs()
@@ -517,6 +539,8 @@ class AnthroEnv(gym.Env):
             "phase": float(self._phase),
             "pelvis_z": float(self.data.body("pelvis").xpos[2]),
             "pelvis_weld_stand": self.pelvis_weld_stand,
+            "gravity_g": self.gravity_g,
+            "covering": self.covering,
         }
         return obs, info
 
@@ -528,7 +552,7 @@ class AnthroEnv(gym.Env):
             0.0,
             1.0,
         )
-        self.data.ctrl[:] = act_clipped
+        self.data.ctrl[:ACTION_DIM] = act_clipped
 
         non_finite = False
         for _ in range(self.frame_skip):
