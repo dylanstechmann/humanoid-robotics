@@ -1,0 +1,115 @@
+{
+  "bioprinted_skin_used": false,
+  "elapsed_s": 1183.34,
+  "gate1_failed_slots": [],
+  "gate1_passing_slots": [
+    "sapling_planting_mars"
+  ],
+  "manufacturing_release": false,
+  "physical_operation_authorized": false,
+  "protective_functions_qualified": false,
+  "schema": "humanoid-robotics/anthro-offworld-manip-sweep/1",
+  "seeds": [
+    36101,
+    36201
+  ],
+  "simulation_only": true,
+  "slots": {
+    "sapling_planting_mars": {
+      "blocked_rejected": true,
+      "by_seed": {
+        "36101": {
+          "passed": 24,
+          "total": 24
+        },
+        "36201": {
+          "passed": 21,
+          "total": 24
+        }
+      },
+      "canonical_passed": 3,
+      "canonical_total": 3,
+      "canonical_trials": [
+        {
+          "crouch_mm": 14.77,
+          "end_pelvis_tilt_deg": 2.087,
+          "kind": "canonical",
+          "max_lift_mm": 170.66,
+          "min_pelvis_z_m": 0.93074,
+          "name": "sapling_planting_mars_canon_nominal",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_rb_n": 55.69,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "sapling_planting_mars",
+          "steps_executed": 2370,
+          "tamp_l": 1256,
+          "tamp_r": 1222,
+          "upright_cos": 1.0,
+          "xy_err_mm": 2.591,
+          "z_err_mm": 0.033
+        },
+        {
+          "crouch_mm": 15.26,
+          "end_pelvis_tilt_deg": 1.645,
+          "kind": "canonical",
+          "max_lift_mm": 169.33,
+          "min_pelvis_z_m": 0.93024,
+          "name": "sapling_planting_mars_canon_perturbed_wet",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_rb_n": 59.07,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "sapling_planting_mars",
+          "steps_executed": 2370,
+          "tamp_l": 1773,
+          "tamp_r": 1164,
+          "upright_cos": 1.0,
+          "xy_err_mm": 2.606,
+          "z_err_mm": 0.033
+        },
+        {
+          "crouch_mm": 14.64,
+          "end_pelvis_tilt_deg": 2.309,
+          "kind": "canonical",
+          "max_lift_mm": 170.66,
+          "min_pelvis_z_m": 0.93086,
+          "name": "sapling_planting_mars_canon_mid_tamp_nudge",
+          "nan_free": true,
+          "non_rubber_floor_contacts": 0,
+          "passed": true,
+          "peak_rb_n": 55.69,
+          "peak_tether_tension_n": 0.0,
+          "seed_group": "canonical",
+          "slot": "sapling_planting_mars",
+          "steps_executed": 2370,
+          "tamp_l": 950,
+          "tamp_r": 946,
+          "upright_cos": 1.0,
+          "xy_err_mm": 2.591,
+          "z_err_mm": 0.033
+        }
+      ],
+      "covering": "printed_polymer",
+      "frac_passing_rb_le_80": 1.0,
+      "gate1_passed": true,
+      "gravity_g": 0.378,
+      "limp_arrested": true,
+      "median_peak_rb_n": 56.45,
+      "median_xy_err_mm": 2.585,
+      "scene_layout": "ergo_t0_pinch24_well",
+      "sweep_min_required": 40,
+      "sweep_pass_rate": 0.9375,
+      "sweep_passed": 45,
+      "sweep_total": 48,
+      "task": "sapling_planting",
+      "teacher_profile": "nursery_v3_mars"
+    }
+  },
+  "trials_per_seed": 24,
+  "wood_used": false
+}
