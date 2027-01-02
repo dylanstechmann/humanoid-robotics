@@ -8,10 +8,8 @@ M35-M38 off-world manipulation sweeps), computes SHA-256 provenance for every
 ingested source file, and emits pure-ASCII offline-safe static files under
 ``docs/explorer/``:
 
-  - ``docs/explorer/explorer_data.json`` (deterministic canonical dataset)
-  - ``docs/explorer/index.html`` (zero-CDN SPA with SHA-256-pinned CSP)
+  - ``docs/explorer/index.html`` (zero-CDN single-file SPA with SHA-256-pinned CSP)
   - ``docs/explorer/.nojekyll`` (GitHub Pages marker)
-  - ``docs/explorer/favicon.ico`` (16x16 deterministic ICO)
 
 Pure Python stdlib only. Zero fabricated numbers, zero host paths, zero CDNs.
 """
@@ -23,7 +21,6 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-import struct
 import sys
 from typing import Any
 
@@ -31,7 +28,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT_DIR = Path("docs/explorer")
 SCHEMA_ID = "humanoid-robotics/live-explorer-bundle/1"
 LIVING_SETTLEMENT_MOTOR_LAB_URL = "https://dylanstechmann.github.io/living-settlement-sim/"
+PORTFOLIO_HUB_URL = "https://dylanstechmann.github.io/dylanstechmann/"
 REPO_URL = "https://github.com/dylanstechmann/humanoid-robotics"
+FAVICON_DATA_URI = (
+    "data:image/svg+xml,"
+    "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E"
+    "%3Crect width='16' height='16' rx='3' fill='%230b0e14' stroke='%230f5c5c'/%3E"
+    "%3Ccircle cx='8' cy='3.5' r='1.8' fill='%23f09a4b'/%3E"
+    "%3Cpath d='M8 5.6v4.6M4.8 7.2h6.4M8 10.2l-2.2 3.6M8 10.2l2.2 3.6' "
+    "stroke='%2344cfcf' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E"
+)
 
 # Major anatomical bone segments drawn by body name in the 3D kinematic player.
 # Every body name corresponds verbatim to robots/anthro-01/model/rig-manifest.json.
@@ -130,29 +136,6 @@ KEY_READOUT_JOINTS: tuple[tuple[str, str], ...] = (
     ("elbow_flexion_l", "L Elbow Flex"),
     ("flexion_r", "R Wrist Flex"),
     ("flexion_l", "L Wrist Flex"),
-)
-
-BENCHMARK_HARNESSES: tuple[dict[str, str], ...] = (
-    {
-        "id": "locomotion_benchmark",
-        "module": "benchmarks/locomotion_benchmark.py",
-        "focus": "Standing posture, pelvic stability, and bipedal gait cadence across covering and gravity configurations",
-    },
-    {
-        "id": "dexterous_manipulation",
-        "module": "benchmarks/dexterous_manipulation.py",
-        "focus": "Unobscured 5-finger articulated wrist/hand actuation and calibration prop grasp envelopes",
-    },
-    {
-        "id": "thermal_wear_stress",
-        "module": "benchmarks/thermal_wear_stress.py",
-        "focus": "Continuous muscle duty-cycle thermal dissipation and covering wear multipliers",
-    },
-    {
-        "id": "vascular_skin_flex",
-        "module": "benchmarks/vascular_skin_flex.py",
-        "focus": "Dermal flex-stiffness ratios and vascularized bioprinted_skin envelope metrics",
-    },
 )
 
 
@@ -291,8 +274,6 @@ def _summarize_policies(
             parity_cases = len(cases) if isinstance(cases, list) else 0
             parity_seq_steps = pdoc.get("seq_steps")
             if parity_passed is None and parity_cases > 0:
-                # Feedforward policy parity fixtures store deterministic reference cases
-                # verified by unittest against stdlib inference.
                 parity_passed = True
 
         rows.append(
@@ -506,22 +487,6 @@ def build_explorer_data(root: Path = REPO_ROOT) -> dict[str, Any]:
     sweeps = _extract_offworld_sweeps(m35, m36, m37, m38)
 
     return {
-        "benchmark_harnesses": list(BENCHMARK_HARNESSES),
-        "boundaries": {
-            "ai_assisted": True,
-            "framing": (
-                "Personal hobby and learning project developed with AI-assisted coding and "
-                "analysis. Automated agent-run simulation checks are distinct from work "
-                "personally fabricated, measured, or reviewed by the repository owner."
-            ),
-            "gates_unresolved": True,
-            "human_review_required": True,
-            "manufacturing_release": False,
-            "physical_operation_authorized": False,
-            "protective_functions_qualified": False,
-            "simulation_only": True,
-            "unresolved_gate_ids": [f"BG-{i:03d}" for i in range(1, 16)],
-        },
         "fleet": {
             "anthro_01": {
                 "archetypes": anthro_archetypes,
@@ -533,10 +498,6 @@ def build_explorer_data(root: Path = REPO_ROOT) -> dict[str, Any]:
                 "profile": pocket_profile,
                 "subsystem_evidence": pocket_evidence,
             },
-        },
-        "links": {
-            "living_settlement_motor_lab": LIVING_SETTLEMENT_MOTOR_LAB_URL,
-            "repository": REPO_URL,
         },
         "motion_clips": motion_clips,
         "policies": policies,
@@ -551,61 +512,13 @@ def build_explorer_data(root: Path = REPO_ROOT) -> dict[str, Any]:
     }
 
 
-def canonical_json_bytes(payload: dict[str, Any]) -> bytes:
-    text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
-    if not text.isascii():
-        raise ValueError("Serialized explorer_data.json must be pure ASCII")
-    return text.encode("ascii")
-
-
 def _safe_embedded_json(payload: dict[str, Any]) -> str:
     raw = json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=True)
-    # Neutralize HTML script breakout sequences while keeping valid JSON.
-    raw = raw.replace("</", "<\\/").replace("<!--", "<\\!--")
+    # Neutralize HTML-significant characters with valid RFC 8259 Unicode escapes.
+    raw = raw.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     if not raw.isascii():
         raise ValueError("Embedded explorer JSON must be pure ASCII")
     return raw
-
-
-def build_favicon_ico() -> bytes:
-    """Emit a deterministic 16x16 ICO icon (teal/terracotta bipedal silhouette glyph)."""
-    w, h = 16, 16
-    pixels = bytearray()
-    for y in range(h - 1, -1, -1):
-        for x in range(w):
-            # Clean obsidian ground with teal frame + stylized figure emblem
-            if x in (0, 15) or y in (0, 15):
-                b, g, r, a = 0x5c, 0x5c, 0x0f, 0xff  # deep teal border
-            elif 6 <= x <= 9 and 2 <= y <= 4:
-                b, g, r, a = 0x4b, 0x9a, 0xf0, 0xff  # warm amber head node
-            elif 7 <= x <= 8 and 5 <= y <= 10:
-                b, g, r, a = 0xc4, 0xc4, 0x38, 0xff  # cyan-teal spine
-            elif (x in (5, 6, 9, 10) and y == 6) or (x in (4, 11) and y in (7, 8)):
-                b, g, r, a = 0xc4, 0xc4, 0x38, 0xff  # arms
-            elif (x in (6, 9) and y in (11, 12)) or (x in (5, 10) and y == 13):
-                b, g, r, a = 0xee, 0xf2, 0xf7, 0xff  # legs
-            else:
-                b, g, r, a = 0x14, 0x0e, 0x0b, 0xff  # #0b0e14 dark ground
-            pixels += bytes((b, g, r, a))
-    and_mask = b"\x00" * (h * 4)
-    dib_header = struct.pack(
-        "<IIIHHIIIIII",
-        40,
-        w,
-        h * 2,
-        1,
-        32,
-        0,
-        len(pixels) + len(and_mask),
-        0,
-        0,
-        0,
-        0,
-    )
-    bmp_data = dib_header + bytes(pixels) + and_mask
-    ico_header = struct.pack("<HHH", 0, 1, 1)
-    dir_entry = struct.pack("<BBBBHHII", w, h, 0, 0, 1, 32, len(bmp_data), 6 + 16)
-    return ico_header + dir_entry + bmp_data
 
 
 _EXPLORER_CSS = r"""
@@ -769,11 +682,15 @@ h3 {
   font-size: 0.93rem;
   max-width: 78ch;
 }
+.mt-8 { margin-top: 8px; }
+.mt-10 { margin-top: 10px; }
+.parts-list { margin: 8px 0 0 18px; padding: 0; }
 .header-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  max-width: 100%;
 }
 .btn {
   display: inline-flex;
@@ -791,7 +708,7 @@ h3 {
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
-  white-space: nowrap;
+  max-width: 100%;
 }
 .btn:hover { border-color: var(--accent); }
 .btn-primary {
@@ -801,7 +718,7 @@ h3 {
 }
 .btn-primary:hover { filter: brightness(1.06); }
 .btn-sm { min-height: 32px; padding: 5px 10px; font-size: 0.78rem; }
-.btn[aria-pressed="true"]:not(.btn-theme) {
+.btn[aria-pressed="true"] {
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
@@ -818,11 +735,13 @@ h3 {
   line-height: 1.45;
 }
 
+.section-nav {
+  margin-bottom: 16px;
+}
 .tablist {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
 }
 .tab-btn {
   min-height: 40px;
@@ -1026,6 +945,7 @@ h3 {
   flex-direction: column;
   gap: 4px;
 }
+.clip-item[hidden] { display: none; }
 .clip-item:hover { border-color: var(--accent); }
 .clip-item[aria-pressed="true"] {
   background: var(--accent-soft);
@@ -1067,18 +987,16 @@ h3 {
   font-variant-numeric: tabular-nums;
   margin-top: 2px;
 }
-.meter-track {
+.meter-svg {
+  display: block;
+  width: 100%;
   height: 5px;
-  border-radius: 999px;
-  background: var(--surface-inset);
   margin-top: 5px;
+  border-radius: 999px;
   overflow: hidden;
 }
-.meter-fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 999px;
-}
+.meter-bg { fill: var(--surface-inset); }
+.meter-fg { fill: var(--accent); }
 
 .bar-row {
   display: grid;
@@ -1088,13 +1006,13 @@ h3 {
   margin-bottom: 8px;
   font-size: 0.82rem;
 }
-.bar-track {
+.bar-svg {
+  display: block;
+  width: 100%;
   height: 10px;
   border-radius: 999px;
-  background: var(--surface-inset);
   overflow: hidden;
 }
-.bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
 
 .controls-row {
   display: flex;
@@ -1134,6 +1052,14 @@ select, input[type="search"], input[type="text"] {
   border: 1px solid var(--border);
   border-radius: 9px;
 }
+.table-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.table-scroll-sm {
+  max-height: 260px;
+  overflow-y: auto;
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -1155,6 +1081,12 @@ th {
   white-space: nowrap;
 }
 tr:last-child td { border-bottom: none; }
+.empty-cell {
+  color: var(--ink-muted);
+  font-style: italic;
+  text-align: center;
+  padding: 14px 10px;
+}
 .num {
   text-align: right;
   font-family: var(--font-mono);
@@ -1229,7 +1161,14 @@ footer.site-footer {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: center;
   gap: 10px;
+}
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
 }
 
 @media (max-width: 640px) {
@@ -1311,14 +1250,37 @@ _EXPLORER_JS = r"""
     return "badge-accent";
   }
 
+  function appendEmptyRow(tbody, colspan, message) {
+    var tr = el("tr");
+    tr.appendChild(el("td", { colspan: String(colspan), class: "empty-cell" }, message));
+    tbody.appendChild(tr);
+  }
+
+  function buildMeterSvg(cls, h, pct) {
+    var svg = svgEl("svg", {
+      class: cls,
+      viewBox: "0 0 100 " + h,
+      preserveAspectRatio: "none",
+      "aria-hidden": "true"
+    });
+    var rx = String(h * 0.5);
+    svg.appendChild(svgEl("rect", { class: "meter-bg", x: "0", y: "0", width: "100", height: String(h), rx: rx }));
+    var fg = svgEl("rect", { class: "meter-fg", x: "0", y: "0", width: String(pct), height: String(h), rx: rx });
+    svg.appendChild(fg);
+    return { svg: svg, fg: fg };
+  }
+
   // ---- Theme management (editorial #f6f4ee light / #0b0e14 dark) ----
   var themeToggleBtn = document.getElementById("theme-toggle");
   function applyTheme(theme) {
     var dark = theme === "dark";
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
     if (themeToggleBtn) {
-      themeToggleBtn.setAttribute("aria-pressed", dark ? "true" : "false");
       themeToggleBtn.textContent = dark ? "Switch to Light Theme" : "Switch to Dark Theme";
+      themeToggleBtn.setAttribute(
+        "aria-label",
+        dark ? "Current theme: dark. Switch to light theme" : "Current theme: light. Switch to dark theme"
+      );
     }
     try { localStorage.setItem("hr-explorer-theme", dark ? "dark" : "light"); } catch (_e) {}
   }
@@ -1337,14 +1299,20 @@ _EXPLORER_JS = r"""
     themeToggleBtn.addEventListener("click", function () {
       var cur = document.documentElement.getAttribute("data-theme");
       applyTheme(cur === "dark" ? "light" : "dark");
-      drawCurrentFrame();
+      if (isMotionPanelVisible()) drawCurrentFrame(false);
       renderBenchCharts();
     });
   }
 
   // ---- WAI-ARIA Tablist ----
+  var panelMotion = document.getElementById("panel-motion");
   var tabButtons = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
   var tabPanels = Array.prototype.slice.call(document.querySelectorAll('[role="tabpanel"]'));
+
+  function isMotionPanelVisible() {
+    return Boolean(panelMotion && !panelMotion.hidden && !document.hidden);
+  }
+
   function activateTab(panelId, moveFocus) {
     tabButtons.forEach(function (btn) {
       var sel = btn.getAttribute("aria-controls") === panelId;
@@ -1357,9 +1325,13 @@ _EXPLORER_JS = r"""
     });
     if (panelId === "panel-motion") {
       resizeCanvas();
-      drawCurrentFrame();
-    } else if (panelId === "panel-benchmarks") {
-      renderBenchCharts();
+      drawCurrentFrame(true);
+      syncAnimLoop();
+    } else {
+      stopAnimLoop();
+      if (panelId === "panel-benchmarks") {
+        renderBenchCharts();
+      }
     }
   }
   tabButtons.forEach(function (btn, idx) {
@@ -1593,18 +1565,71 @@ _EXPLORER_JS = r"""
   var speedSelect = document.getElementById("speed-select");
   var hudClip = document.getElementById("hud-clip");
   var hudGrav = document.getElementById("hud-grav");
+  var allJointsDetails = document.getElementById("all-joints-details");
+  var jointSearch = document.getElementById("joint-search-input");
+
+  var canvasW = 640;
+  var canvasH = 400;
+  var rafId = null;
+  var cameraRenderRafId = null;
+  var fkComputeCount = 0;
+  var lastTelemetryTs = -1e9;
+  var lastScrubKey = "";
+  var lastHudClipId = "";
+
+  var cachedPose = {
+    clipIdx: -1,
+    frameFloat: NaN,
+    sample: null,
+    fk: null
+  };
+
+  function getCachedPose(clipIdx, frameFloat) {
+    if (
+      cachedPose.clipIdx === clipIdx &&
+      cachedPose.frameFloat === frameFloat &&
+      cachedPose.fk !== null
+    ) {
+      return { sample: cachedPose.sample, fk: cachedPose.fk, changed: false };
+    }
+    var clip = CLIPS[clipIdx];
+    var sample = sampleClipAt(clip, frameFloat);
+    var fk = computeFK(sample.qpos);
+    fkComputeCount++;
+    cachedPose.clipIdx = clipIdx;
+    cachedPose.frameFloat = frameFloat;
+    cachedPose.sample = sample;
+    cachedPose.fk = fk;
+    return { sample: sample, fk: fk, changed: true };
+  }
 
   function resizeCanvas() {
-    if (!canvas || !canvasFrame) return;
+    if (!canvas || !canvasFrame) return false;
     var rect = canvasFrame.getBoundingClientRect();
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     var w = Math.max(260, Math.floor(rect.width));
     var h = Math.max(220, Math.floor(rect.height));
-    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
+    var targetW = Math.floor(w * dpr);
+    var targetH = Math.floor(h * dpr);
+    var changed = w !== canvasW || h !== canvasH || canvas.width !== targetW || canvas.height !== targetH;
+    canvasW = w;
+    canvasH = h;
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return changed;
+  }
+
+  function scheduleCameraRender() {
+    if (rafId !== null || cameraRenderRafId !== null) return;
+    cameraRenderRafId = window.requestAnimationFrame(function () {
+      cameraRenderRafId = null;
+      if (isMotionPanelVisible()) {
+        drawCurrentFrame(false);
+      }
+    });
   }
 
   function applyCameraPreset(preset, xpos) {
@@ -1634,114 +1659,226 @@ _EXPLORER_JS = r"""
     });
   }
 
-  function projectPoint(pt, w, h) {
+  function buildCameraBasis(w, h) {
     var cp = Math.cos(playerState.pitch), sp = Math.sin(playerState.pitch);
     var cy = Math.cos(playerState.yaw), sy = Math.sin(playerState.yaw);
     var tgt = playerState.target;
-    var cam = [
-      tgt[0] + playerState.distance * cp * cy,
-      tgt[1] + playerState.distance * cp * sy,
-      tgt[2] + playerState.distance * sp
-    ];
-    // Right-handed Z-up camera basis
-    var fwd = [tgt[0] - cam[0], tgt[1] - cam[1], tgt[2] - cam[2]];
-    var fn = Math.hypot(fwd[0], fwd[1], fwd[2]) || 1;
-    fwd = [fwd[0] / fn, fwd[1] / fn, fwd[2] / fn];
-    var right = [fwd[1], -fwd[0], 0];
-    var rn = Math.hypot(right[0], right[1]) || 1;
-    right = [right[0] / rn, right[1] / rn, 0];
-    var up = [
-      right[1] * fwd[2] - right[2] * fwd[1],
-      right[2] * fwd[0] - right[0] * fwd[2],
-      right[0] * fwd[1] - right[1] * fwd[0]
-    ];
-    var dx = pt[0] - cam[0], dy = pt[1] - cam[1], dz = pt[2] - cam[2];
-    var cz = dx * fwd[0] + dy * fwd[1] + dz * fwd[2];
-    if (cz < 0.08) return null;
-    var cx = dx * right[0] + dy * right[1] + dz * right[2];
-    var cyProj = dx * up[0] + dy * up[1] + dz * up[2];
-    var focal = Math.min(w, h) * 1.12;
+    var posX = tgt[0] + playerState.distance * cp * cy;
+    var posY = tgt[1] + playerState.distance * cp * sy;
+    var posZ = tgt[2] + playerState.distance * sp;
+    var fx = tgt[0] - posX, fy = tgt[1] - posY, fz = tgt[2] - posZ;
+    var fn = Math.hypot(fx, fy, fz) || 1;
+    fx /= fn; fy /= fn; fz /= fn;
+    var rx = fy, ry = -fx;
+    var rn = Math.hypot(rx, ry) || 1;
+    rx /= rn; ry /= rn;
+    var ux = ry * fz;
+    var uy = -rx * fz;
+    var uz = rx * fy - ry * fx;
     return {
-      x: w * 0.5 + (cx / cz) * focal,
-      y: h * 0.52 - (cyProj / cz) * focal,
-      z: cz,
-      scale: focal / cz
+      posX: posX, posY: posY, posZ: posZ,
+      fx: fx, fy: fy, fz: fz,
+      rx: rx, ry: ry,
+      ux: ux, uy: uy, uz: uz,
+      halfW: w * 0.5,
+      centerY: h * 0.52,
+      focal: Math.min(w, h) * 1.12
     };
   }
 
-  function updateJointReadout(clip, sample, xpos) {
+  function projectWithCam(pt, cam) {
+    var dx = pt[0] - cam.posX;
+    var dy = pt[1] - cam.posY;
+    var dz = pt[2] - cam.posZ;
+    var cz = dx * cam.fx + dy * cam.fy + dz * cam.fz;
+    if (cz < 0.08) return null;
+    var cx = dx * cam.rx + dy * cam.ry;
+    var cyProj = dx * cam.ux + dy * cam.uy + dz * cam.uz;
+    var invZ = cam.focal / cz;
+    return {
+      x: cam.halfW + cx * invZ,
+      y: cam.centerY - cyProj * invZ,
+      z: cz,
+      scale: invZ
+    };
+  }
+
+  // Persistent DOM pools for 15 key-joint cards and 123 joint rows (patched in place)
+  var keyJointNodes = [];
+  function initJointReadoutDom() {
     var grid = document.getElementById("joint-readout-grid");
     if (!grid) return;
     clear(grid);
-    var pelvisZ = xpos[91] ? xpos[91][2] : sample.qpos[2];
+    keyJointNodes = [];
+    function createCard(label) {
+      var cell = el("div", { class: "joint-cell" });
+      cell.appendChild(el("div", { class: "joint-name" }, label));
+      var valEl = el("div", { class: "joint-val" }, "--");
+      cell.appendChild(valEl);
+      var m = buildMeterSvg("meter-svg", 5, 4);
+      cell.appendChild(m.svg);
+      grid.appendChild(cell);
+      keyJointNodes.push({ valEl: valEl, fgEl: m.fg, lastVal: "", lastPct: -1 });
+    }
+    createCard("Pelvis Height Z");
+    createCard("Pelvis Tilt");
+    SKEL.key_joints.forEach(function (kj) {
+      createCard(kj.label);
+    });
+  }
+
+  var allJointRows = [];
+  var allJointsEmptyRow = null;
+  function initAllJointsTableDom() {
+    var tbody = document.getElementById("all-joints-tbody");
+    if (!tbody) return;
+    clear(tbody);
+    allJointRows = [];
+    SKEL.joints.forEach(function (j) {
+      var tr = el("tr");
+      tr.appendChild(el("td", { class: "mono" }, j.name));
+      tr.appendChild(el("td", { class: "mono" }, j.type));
+      var valEl = el("td", { class: "num" }, "--");
+      tr.appendChild(valEl);
+      tbody.appendChild(tr);
+      allJointRows.push({
+        joint: j,
+        nameLower: j.name.toLowerCase(),
+        tr: tr,
+        valEl: valEl,
+        lastVal: ""
+      });
+    });
+    allJointsEmptyRow = el("tr", { hidden: "" });
+    allJointsEmptyRow.appendChild(
+      el("td", { colspan: "3", class: "empty-cell" }, "No matching anatomical joints for the current filter.")
+    );
+    tbody.appendChild(allJointsEmptyRow);
+  }
+
+  function filterAllJointsRows() {
+    var qFilter = (jointSearch ? jointSearch.value : "").trim().toLowerCase();
+    var visible = 0;
+    for (var i = 0; i < allJointRows.length; i++) {
+      var row = allJointRows[i];
+      var match = !qFilter || row.nameLower.indexOf(qFilter) !== -1;
+      row.tr.hidden = !match;
+      if (match) visible++;
+    }
+    if (allJointsEmptyRow) {
+      allJointsEmptyRow.hidden = visible > 0;
+    }
+  }
+
+  function patchAllJointsValues(qpos) {
+    for (var i = 0; i < allJointRows.length; i++) {
+      var row = allJointRows[i];
+      if (row.tr.hidden) continue;
+      var j = row.joint;
+      var txt;
+      if (j.type === "free") {
+        txt = fmtNum(qpos[j.qposadr + 2], 3) + " m (z)";
+      } else if (j.type === "slide") {
+        txt = fmtNum(qpos[j.qposadr] * 1000, 2) + " mm";
+      } else {
+        txt = fmtNum((qpos[j.qposadr] || 0) * 180 / Math.PI, 2) + " deg";
+      }
+      if (row.lastVal !== txt) {
+        row.valEl.textContent = txt;
+        row.lastVal = txt;
+      }
+    }
+  }
+
+  function patchKeyJointNode(idx, valStr, frac) {
+    var node = keyJointNodes[idx];
+    if (!node) return;
+    if (node.lastVal !== valStr) {
+      node.valEl.textContent = valStr;
+      node.lastVal = valStr;
+    }
+    var pct = Math.max(4, Math.min(100, Math.round(frac * 100)));
+    if (node.lastPct !== pct) {
+      node.fgEl.setAttribute("width", String(pct));
+      node.lastPct = pct;
+    }
+  }
+
+  function updateJointReadout(sample, xpos, force) {
+    var now = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+    if (!force && playerState.playing && (now - lastTelemetryTs) < 100) {
+      return;
+    }
+    lastTelemetryTs = now;
+
+    var pelvisZ = xpos[PELVIS_ID] ? xpos[PELVIS_ID][2] : sample.qpos[2];
     var rootQ = [sample.qpos[3], sample.qpos[4], sample.qpos[5], sample.qpos[6]];
     var upWorld = quatRot(rootQ, [0, 0, 1]);
     var tiltDeg = Math.acos(Math.max(-1, Math.min(1, upWorld[2]))) * (180 / Math.PI);
 
-    function addCell(label, valStr, frac) {
-      var cell = el("div", { class: "joint-cell" });
-      cell.appendChild(el("div", { class: "joint-name" }, label));
-      cell.appendChild(el("div", { class: "joint-val" }, valStr));
-      var track = el("div", { class: "meter-track" });
-      var fill = el("div", { class: "meter-fill" });
-      fill.style.width = Math.max(4, Math.min(100, Math.round(frac * 100))) + "%";
-      track.appendChild(fill);
-      cell.appendChild(track);
-      grid.appendChild(cell);
-    }
-
-    addCell("Pelvis Height Z", fmtNum(pelvisZ, 3) + " m", pelvisZ / 1.15);
-    addCell("Pelvis Tilt", fmtNum(tiltDeg, 1) + " deg", Math.min(1, tiltDeg / 35));
-    SKEL.key_joints.forEach(function (kj) {
+    patchKeyJointNode(0, fmtNum(pelvisZ, 3) + " m", pelvisZ / 1.15);
+    patchKeyJointNode(1, fmtNum(tiltDeg, 1) + " deg", Math.min(1, tiltDeg / 35));
+    for (var i = 0; i < SKEL.key_joints.length; i++) {
+      var kj = SKEL.key_joints[i];
       var rad = sample.qpos[kj.qposadr] || 0;
       var deg = rad * (180 / Math.PI);
-      addCell(kj.label, fmtNum(deg, 1) + " deg", (Math.max(-90, Math.min(120, deg)) + 90) / 210);
-    });
+      patchKeyJointNode(
+        i + 2,
+        fmtNum(deg, 1) + " deg",
+        (Math.max(-90, Math.min(120, deg)) + 90) / 210
+      );
+    }
 
-    // Update optional full 123-joint inspector if expanded
-    var fullDetails = document.getElementById("all-joints-details");
-    if (fullDetails && fullDetails.open) {
-      renderAllJointsTable(sample.qpos);
+    if (allJointsDetails && allJointsDetails.open) {
+      patchAllJointsValues(sample.qpos);
     }
   }
 
-  function renderAllJointsTable(qpos) {
-    var tbody = document.getElementById("all-joints-tbody");
-    var qFilter = (document.getElementById("joint-search-input") || { value: "" }).value.trim().toLowerCase();
-    if (!tbody) return;
-    clear(tbody);
-    SKEL.joints.forEach(function (j) {
-      if (qFilter && j.name.toLowerCase().indexOf(qFilter) === -1) return;
-      var tr = el("tr");
-      tr.appendChild(el("td", { class: "mono" }, j.name));
-      tr.appendChild(el("td", { class: "mono" }, j.type));
-      if (j.type === "free") {
-        tr.appendChild(el("td", { class: "num" }, fmtNum(qpos[j.qposadr + 2], 3) + " m (z)"));
-      } else if (j.type === "slide") {
-        tr.appendChild(el("td", { class: "num" }, fmtNum(qpos[j.qposadr] * 1000, 2) + " mm"));
-      } else {
-        tr.appendChild(el("td", { class: "num" }, fmtNum((qpos[j.qposadr] || 0) * 180 / Math.PI, 2) + " deg"));
-      }
-      tbody.appendChild(tr);
-    });
-  }
+  var COLOR_BY_GROUP = {
+    spine: "#9fb5c8",
+    head: "#e6ecf5",
+    pelvis: "#d8e3ef",
+    shoulder: "#9fb5c8",
+    leg_r: "#48d1cc",
+    foot_r: "#7ae3df",
+    leg_l: "#6fb3f2",
+    foot_l: "#9cc9f7",
+    arm_r: "#f0a25a",
+    hand_r: "#ffd28a",
+    arm_l: "#e884b5",
+    hand_l: "#f7b2d4"
+  };
+  var WIDTH_BY_GROUP = {
+    spine: 5.2,
+    head: 4.5,
+    pelvis: 5.0,
+    shoulder: 4.2,
+    leg_r: 5.0,
+    foot_r: 3.4,
+    leg_l: 5.0,
+    foot_l: 3.4,
+    arm_r: 4.0,
+    hand_r: 1.9,
+    arm_l: 4.0,
+    hand_l: 1.9
+  };
 
-  function drawCurrentFrame() {
+  function drawCurrentFrame(forceTelemetry) {
     if (!canvas || !ctx || CLIPS.length === 0) return;
     var clip = CLIPS[playerState.clipIdx];
-    var sample = sampleClipAt(clip, playerState.frameFloat);
-    var fk = computeFK(sample.qpos);
-    var xpos = fk.xpos;
+    var pose = getCachedPose(playerState.clipIdx, playerState.frameFloat);
+    var sample = pose.sample;
+    var xpos = pose.fk.xpos;
 
     // Follow root pelvis gently unless hands closeup
-    if (playerState.cameraPreset !== "hands" && xpos[91]) {
-      playerState.target[0] = xpos[91][0];
-      playerState.target[1] = xpos[91][1];
+    if (playerState.cameraPreset !== "hands" && xpos[PELVIS_ID]) {
+      playerState.target[0] = xpos[PELVIS_ID][0];
+      playerState.target[1] = xpos[PELVIS_ID][1];
     }
 
-    var rect = canvasFrame.getBoundingClientRect();
-    var w = Math.max(260, Math.floor(rect.width));
-    var h = Math.max(220, Math.floor(rect.height));
+    var w = canvasW;
+    var h = canvasH;
+    var cam = buildCameraBasis(w, h);
 
     // Environment-tuned canvas ground & palette
     var grav = Number(clip.gravity_g);
@@ -1771,25 +1908,25 @@ _EXPLORER_JS = r"""
       ? "rgba(158, 183, 224, 0.15)"
       : "rgba(68, 207, 207, 0.16)";
     for (var g = -4; g <= 4; g++) {
-      var a1 = projectPoint([gx0 + g * 0.4, gy0 - 1.6, 0], w, h);
-      var a2 = projectPoint([gx0 + g * 0.4, gy0 + 1.6, 0], w, h);
+      var a1 = projectWithCam([gx0 + g * 0.4, gy0 - 1.6, 0], cam);
+      var a2 = projectWithCam([gx0 + g * 0.4, gy0 + 1.6, 0], cam);
       if (a1 && a2) {
         ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y); ctx.stroke();
       }
-      var b1 = projectPoint([gx0 - 1.6, gy0 + g * 0.4, 0], w, h);
-      var b2 = projectPoint([gx0 + 1.6, gy0 + g * 0.4, 0], w, h);
+      var b1 = projectWithCam([gx0 - 1.6, gy0 + g * 0.4, 0], cam);
+      var b2 = projectWithCam([gx0 + 1.6, gy0 + g * 0.4, 0], cam);
       if (b1 && b2) {
         ctx.beginPath(); ctx.moveTo(b1.x, b1.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
       }
     }
 
-    // Draw pelvis ground-plane shadow & trajectory trail
+    // Draw pelvis ground-plane trajectory trail
     var trail = sample.dec.pelvisTrail;
     if (trail.length > 1) {
       ctx.beginPath();
       var started = false;
       for (var ti = 0; ti < trail.length; ti++) {
-        var tp = projectPoint([trail[ti][0], trail[ti][1], 0.008], w, h);
+        var tp = projectWithCam([trail[ti][0], trail[ti][1], 0.008], cam);
         if (tp) {
           if (!started) { ctx.moveTo(tp.x, tp.y); started = true; }
           else ctx.lineTo(tp.x, tp.y);
@@ -1803,77 +1940,52 @@ _EXPLORER_JS = r"""
     // Draw projected ground shadow for major lower/upper segments
     ctx.strokeStyle = "rgba(0, 0, 0, 0.36)";
     ctx.lineWidth = 3;
-    SKEL.segments.forEach(function (seg) {
-      if (seg[2] === "hand_r" || seg[2] === "hand_l") return;
+    var segs = SKEL.segments;
+    for (var si = 0; si < segs.length; si++) {
+      var seg = segs[si];
+      if (seg[2] === "hand_r" || seg[2] === "hand_l") continue;
       var pa = xpos[seg[0]], pb = xpos[seg[1]];
-      if (!pa || !pb) return;
-      var sa = projectPoint([pa[0], pa[1], 0.003], w, h);
-      var sb = projectPoint([pb[0], pb[1], 0.003], w, h);
+      if (!pa || !pb) continue;
+      var sa = projectWithCam([pa[0], pa[1], 0.003], cam);
+      var sb = projectWithCam([pb[0], pb[1], 0.003], cam);
       if (sa && sb) {
         ctx.beginPath(); ctx.moveTo(sa.x, sa.y); ctx.lineTo(sb.x, sb.y); ctx.stroke();
       }
-    });
+    }
 
     // Depth-sorted 3D bone segments
-    var colorByGroup = {
-      spine: "#9fb5c8",
-      head: "#e6ecf5",
-      pelvis: "#d8e3ef",
-      shoulder: "#9fb5c8",
-      leg_r: "#48d1cc",
-      foot_r: "#7ae3df",
-      leg_l: "#6fb3f2",
-      foot_l: "#9cc9f7",
-      arm_r: "#f0a25a",
-      hand_r: "#ffd28a",
-      arm_l: "#e884b5",
-      hand_l: "#f7b2d4"
-    };
-    var widthByGroup = {
-      spine: 5.2,
-      head: 4.5,
-      pelvis: 5.0,
-      shoulder: 4.2,
-      leg_r: 5.0,
-      foot_r: 3.4,
-      leg_l: 5.0,
-      foot_l: 3.4,
-      arm_r: 4.0,
-      hand_r: 1.9,
-      arm_l: 4.0,
-      hand_l: 1.9
-    };
-
     var drawList = [];
-    SKEL.segments.forEach(function (seg) {
-      var pa = xpos[seg[0]], pb = xpos[seg[1]];
-      if (!pa || !pb) return;
-      var p1 = projectPoint(pa, w, h);
-      var p2 = projectPoint(pb, w, h);
-      if (!p1 || !p2) return;
+    for (var sj = 0; sj < segs.length; sj++) {
+      var bseg = segs[sj];
+      var bpa = xpos[bseg[0]], bpb = xpos[bseg[1]];
+      if (!bpa || !bpb) continue;
+      var p1 = projectWithCam(bpa, cam);
+      var p2 = projectWithCam(bpb, cam);
+      if (!p1 || !p2) continue;
       drawList.push({
         depth: (p1.z + p2.z) * 0.5,
         p1: p1,
         p2: p2,
-        group: seg[2]
+        group: bseg[2]
       });
-    });
+    }
     drawList.sort(function (a, b) { return b.depth - a.depth; });
 
     ctx.lineCap = "round";
-    drawList.forEach(function (item) {
-      ctx.strokeStyle = colorByGroup[item.group] || "#cbd5e1";
-      ctx.lineWidth = Math.max(1.2, (widthByGroup[item.group] || 3) * (item.p1.scale / 260));
+    for (var di = 0; di < drawList.length; di++) {
+      var item = drawList[di];
+      ctx.strokeStyle = COLOR_BY_GROUP[item.group] || "#cbd5e1";
+      ctx.lineWidth = Math.max(1.2, (WIDTH_BY_GROUP[item.group] || 3) * (item.p1.scale / 260));
       ctx.beginPath();
       ctx.moveTo(item.p1.x, item.p1.y);
       ctx.lineTo(item.p2.x, item.p2.y);
       ctx.stroke();
-    });
+    }
 
     // Draw articulated joint spheres on major landmarks + skull circle
     var headPos = xpos[HEAD_ID];
     if (headPos) {
-      var hp = projectPoint([headPos[0], headPos[1], headPos[2]], w, h);
+      var hp = projectWithCam(headPos, cam);
       if (hp) {
         var rHead = Math.max(8, 0.088 * hp.scale);
         ctx.fillStyle = "rgba(230, 236, 245, 0.18)";
@@ -1885,20 +1997,22 @@ _EXPLORER_JS = r"""
         ctx.stroke();
       }
     }
-    MAJOR_JOINT_IDS.forEach(function (bid) {
-      if (!xpos[bid]) return;
-      var jp = projectPoint(xpos[bid], w, h);
-      if (!jp) return;
+    for (var mi = 0; mi < MAJOR_JOINT_IDS.length; mi++) {
+      var bid = MAJOR_JOINT_IDS[mi];
+      if (!xpos[bid]) continue;
+      var jp = projectWithCam(xpos[bid], cam);
+      if (!jp) continue;
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(jp.x, jp.y, Math.max(2.5, 0.018 * jp.scale), 0, Math.PI * 2);
       ctx.fill();
-    });
+    }
 
     // Draw live scene props from motion-clips.json
-    sample.props.forEach(function (pr) {
-      var pp = projectPoint(pr.pos, w, h);
-      if (!pp) return;
+    for (var pi = 0; pi < sample.props.length; pi++) {
+      var pr = sample.props[pi];
+      var pp = projectWithCam(pr.pos, cam);
+      if (!pp) continue;
       var prRad = Math.max(5, 0.045 * pp.scale);
       ctx.fillStyle = "rgba(255, 209, 102, 0.28)";
       ctx.strokeStyle = "#ffd166";
@@ -1910,23 +2024,50 @@ _EXPLORER_JS = r"""
       ctx.font = "600 11px ui-monospace, monospace";
       ctx.fillStyle = "#ffe8a3";
       ctx.fillText(pr.name, pp.x + prRad + 5, pp.y + 4);
-    });
-
-    // Update HUD & scrubber
-    var tSec = (sample.frameIndex / Math.max(1, clip.num_frames - 1)) * clip.duration_s;
-    if (hudClip) hudClip.textContent = clip.milestone + " | " + clip.clip_id;
-    if (hudGrav) hudGrav.textContent = gravityLabel(clip.gravity_g) + " | " + (clip.covering || "none");
-    if (scrubSlider) {
-      scrubSlider.max = String(Math.max(1, clip.num_frames - 1) * 10);
-      scrubSlider.value = String(Math.round(sample.frameIndex * 10));
-    }
-    if (scrubReadout) {
-      scrubReadout.textContent =
-        fmtNum(tSec, 2) + "s / " + fmtNum(clip.duration_s, 2) + "s (f" +
-        (Math.round(sample.frameIndex) + 1) + "/" + clip.num_frames + ")";
     }
 
-    updateJointReadout(clip, sample, xpos);
+    // Skip DOM updates on camera-only re-renders when pose has not changed
+    if (!pose.changed && !forceTelemetry) {
+      return;
+    }
+
+    if (lastHudClipId !== clip.clip_id) {
+      lastHudClipId = clip.clip_id;
+      if (hudClip) hudClip.textContent = clip.milestone + " | " + clip.clip_id;
+      if (hudGrav) hudGrav.textContent = gravityLabel(clip.gravity_g) + " | " + (clip.covering || "none");
+      if (canvas) {
+        canvas.setAttribute(
+          "aria-label",
+          "3D articulated Anthro-01 skeleton playback for " + clip.title + " (" + gravityLabel(clip.gravity_g) + ")"
+        );
+      }
+      if (scrubSlider) {
+        scrubSlider.max = String(Math.max(1, clip.num_frames - 1) * 10);
+      }
+    }
+
+    var scrubVal = Math.round(sample.frameIndex * 10);
+    var scrubKey = clip.clip_id + ":" + scrubVal;
+    if (scrubKey !== lastScrubKey || forceTelemetry) {
+      lastScrubKey = scrubKey;
+      var tSec = (sample.frameIndex / Math.max(1, clip.num_frames - 1)) * clip.duration_s;
+      var frameNum = Math.round(sample.frameIndex) + 1;
+      if (scrubSlider) {
+        scrubSlider.value = String(scrubVal);
+        scrubSlider.setAttribute(
+          "aria-valuetext",
+          clip.title + ", frame " + frameNum + " of " + clip.num_frames + ", " +
+            fmtNum(tSec, 2) + " of " + fmtNum(clip.duration_s, 2) + " seconds"
+        );
+      }
+      if (scrubReadout) {
+        scrubReadout.textContent =
+          fmtNum(tSec, 2) + "s / " + fmtNum(clip.duration_s, 2) + "s (f" +
+          frameNum + "/" + clip.num_frames + ")";
+      }
+    }
+
+    updateJointReadout(sample, xpos, Boolean(forceTelemetry));
   }
 
   function renderClipMetaCard() {
@@ -1964,18 +2105,15 @@ _EXPLORER_JS = r"""
     box.appendChild(mGrid);
   }
 
-  function renderClipList() {
+  // Persistent clip buttons so clicking preserves keyboard focus without wiping DOM
+  var clipButtonEntries = [];
+  var clipEmptyMsg = null;
+  function initClipListDom() {
     var list = document.getElementById("clip-list");
     if (!list) return;
     clear(list);
-    var shown = 0;
+    clipButtonEntries = [];
     CLIPS.forEach(function (clip, idx) {
-      if (playerState.filterFamily !== "all" && clip.task_family !== playerState.filterFamily) return;
-      if (playerState.filterGravity !== "all") {
-        var gl = gravityLabel(clip.gravity_g).toLowerCase();
-        if (gl.indexOf(playerState.filterGravity) === -1) return;
-      }
-      shown++;
       var btn = el("button", {
         type: "button",
         class: "clip-item",
@@ -1996,23 +2134,97 @@ _EXPLORER_JS = r"""
       btn.addEventListener("click", function () {
         playerState.clipIdx = idx;
         playerState.frameFloat = 0;
-        var sample = sampleClipAt(CLIPS[idx], 0);
-        applyCameraPreset(playerState.cameraPreset, computeFK(sample.qpos).xpos);
-        renderClipList();
+        var pose = getCachedPose(idx, 0);
+        applyCameraPreset(playerState.cameraPreset, pose.fk.xpos);
+        syncClipListSelection();
         renderClipMetaCard();
-        drawCurrentFrame();
+        drawCurrentFrame(true);
       });
       list.appendChild(btn);
+      clipButtonEntries.push({
+        idx: idx,
+        clip: clip,
+        gravLower: gravityLabel(clip.gravity_g).toLowerCase(),
+        btn: btn
+      });
     });
-    if (shown === 0) {
-      list.appendChild(el("p", { class: "subtitle" }, "No clips match the current family and gravity filter."));
+    clipEmptyMsg = el("p", { class: "subtitle", hidden: "" }, "No clips match the current family and gravity filter.");
+    list.appendChild(clipEmptyMsg);
+    syncClipListFilter();
+  }
+
+  function syncClipListSelection() {
+    for (var i = 0; i < clipButtonEntries.length; i++) {
+      var entry = clipButtonEntries[i];
+      entry.btn.setAttribute("aria-pressed", entry.idx === playerState.clipIdx ? "true" : "false");
     }
+  }
+
+  function syncClipListFilter() {
+    var shown = 0;
+    for (var i = 0; i < clipButtonEntries.length; i++) {
+      var entry = clipButtonEntries[i];
+      var famOk = playerState.filterFamily === "all" || entry.clip.task_family === playerState.filterFamily;
+      var gravOk = playerState.filterGravity === "all" || entry.gravLower.indexOf(playerState.filterGravity) !== -1;
+      var visible = famOk && gravOk;
+      entry.btn.hidden = !visible;
+      if (visible) shown++;
+    }
+    if (clipEmptyMsg) clipEmptyMsg.hidden = shown > 0;
   }
 
   function updatePlayButton() {
     if (!playBtn) return;
     playBtn.textContent = playerState.playing ? "Pause" : "Play";
-    playBtn.setAttribute("aria-pressed", playerState.playing ? "true" : "false");
+    playBtn.setAttribute(
+      "aria-label",
+      playerState.playing ? "Pause motion clip playback" : "Play motion clip playback"
+    );
+  }
+
+  function stopAnimLoop() {
+    if (rafId !== null) {
+      if (window.cancelAnimationFrame) window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (cameraRenderRafId !== null) {
+      if (window.cancelAnimationFrame) window.cancelAnimationFrame(cameraRenderRafId);
+      cameraRenderRafId = null;
+    }
+    playerState.lastTs = null;
+  }
+
+  function syncAnimLoop() {
+    if (playerState.playing && CLIPS.length > 0 && isMotionPanelVisible()) {
+      if (rafId === null) {
+        playerState.lastTs = null;
+        rafId = window.requestAnimationFrame(animLoop);
+      }
+    } else {
+      stopAnimLoop();
+    }
+  }
+
+  function animLoop(ts) {
+    rafId = null;
+    if (!playerState.playing || CLIPS.length === 0 || !isMotionPanelVisible()) {
+      playerState.lastTs = null;
+      return;
+    }
+    if (playerState.lastTs !== null) {
+      var dt = Math.min(0.1, (ts - playerState.lastTs) / 1000);
+      var clip = CLIPS[playerState.clipIdx];
+      var fps = Number(clip.fps) || 5.0;
+      playerState.frameFloat += dt * fps * playerState.speed;
+      if (playerState.frameFloat >= clip.num_frames - 1) {
+        playerState.frameFloat = 0;
+      }
+      drawCurrentFrame(false);
+    }
+    playerState.lastTs = ts;
+    if (playerState.playing && isMotionPanelVisible()) {
+      rafId = window.requestAnimationFrame(animLoop);
+    }
   }
 
   if (playBtn) {
@@ -2020,6 +2232,12 @@ _EXPLORER_JS = r"""
       playerState.playing = !playerState.playing;
       playerState.lastTs = null;
       updatePlayButton();
+      if (!playerState.playing) {
+        stopAnimLoop();
+        drawCurrentFrame(true);
+      } else {
+        syncAnimLoop();
+      }
     });
   }
   var prevBtn = document.getElementById("btn-step-prev");
@@ -2028,26 +2246,29 @@ _EXPLORER_JS = r"""
     prevBtn.addEventListener("click", function () {
       playerState.playing = false;
       updatePlayButton();
+      stopAnimLoop();
       var nf = CLIPS[playerState.clipIdx].num_frames;
       playerState.frameFloat = (Math.floor(playerState.frameFloat) - 1 + nf) % nf;
-      drawCurrentFrame();
+      drawCurrentFrame(true);
     });
   }
   if (nextBtn) {
     nextBtn.addEventListener("click", function () {
       playerState.playing = false;
       updatePlayButton();
+      stopAnimLoop();
       var nf = CLIPS[playerState.clipIdx].num_frames;
       playerState.frameFloat = (Math.floor(playerState.frameFloat) + 1) % nf;
-      drawCurrentFrame();
+      drawCurrentFrame(true);
     });
   }
   if (scrubSlider) {
     scrubSlider.addEventListener("input", function () {
       playerState.playing = false;
       updatePlayButton();
+      stopAnimLoop();
       playerState.frameFloat = Number(scrubSlider.value) / 10;
-      drawCurrentFrame();
+      drawCurrentFrame(true);
     });
   }
   if (speedSelect) {
@@ -2060,24 +2281,24 @@ _EXPLORER_JS = r"""
   if (zoomInBtn) {
     zoomInBtn.addEventListener("click", function () {
       playerState.distance = Math.max(0.8, playerState.distance * 0.85);
-      drawCurrentFrame();
+      scheduleCameraRender();
     });
   }
   if (zoomOutBtn) {
     zoomOutBtn.addEventListener("click", function () {
       playerState.distance = Math.min(6.0, playerState.distance * 1.18);
-      drawCurrentFrame();
+      scheduleCameraRender();
     });
   }
   Array.prototype.slice.call(document.querySelectorAll("[data-cam-preset]")).forEach(function (btn) {
     btn.addEventListener("click", function () {
-      var sample = sampleClipAt(CLIPS[playerState.clipIdx], playerState.frameFloat);
-      applyCameraPreset(btn.getAttribute("data-cam-preset"), computeFK(sample.qpos).xpos);
-      drawCurrentFrame();
+      var pose = getCachedPose(playerState.clipIdx, playerState.frameFloat);
+      applyCameraPreset(btn.getAttribute("data-cam-preset"), pose.fk.xpos);
+      scheduleCameraRender();
     });
   });
 
-  // Pointer drag orbit & wheel zoom on canvas
+  // Pointer drag orbit & wheel zoom on canvas (rAF-coalesced, skips FK recompute)
   if (canvasFrame) {
     var dragging = false, lastX = 0, lastY = 0;
     canvasFrame.addEventListener("pointerdown", function (ev) {
@@ -2091,14 +2312,14 @@ _EXPLORER_JS = r"""
       lastX = ev.clientX; lastY = ev.clientY;
       playerState.yaw -= dx * 0.009;
       playerState.pitch = Math.max(-0.2, Math.min(1.42, playerState.pitch + dy * 0.008));
-      drawCurrentFrame();
+      scheduleCameraRender();
     });
     canvasFrame.addEventListener("pointerup", function () { dragging = false; });
     canvasFrame.addEventListener("pointercancel", function () { dragging = false; });
     canvasFrame.addEventListener("wheel", function (ev) {
       ev.preventDefault();
       playerState.distance = Math.max(0.8, Math.min(6.0, playerState.distance * (ev.deltaY > 0 ? 1.08 : 0.92)));
-      drawCurrentFrame();
+      scheduleCameraRender();
     }, { passive: false });
   }
 
@@ -2108,7 +2329,7 @@ _EXPLORER_JS = r"""
       Array.prototype.slice.call(document.querySelectorAll("[data-clip-family]")).forEach(function (b) {
         b.setAttribute("aria-pressed", b === btn ? "true" : "false");
       });
-      renderClipList();
+      syncClipListFilter();
     });
   });
   Array.prototype.slice.call(document.querySelectorAll("[data-clip-grav]")).forEach(function (btn) {
@@ -2117,48 +2338,35 @@ _EXPLORER_JS = r"""
       Array.prototype.slice.call(document.querySelectorAll("[data-clip-grav]")).forEach(function (b) {
         b.setAttribute("aria-pressed", b === btn ? "true" : "false");
       });
-      renderClipList();
+      syncClipListFilter();
     });
   });
-  var jointSearch = document.getElementById("joint-search-input");
-  var allJointsDetails = document.getElementById("all-joints-details");
   if (jointSearch) {
     jointSearch.addEventListener("input", function () {
-      var sample = sampleClipAt(CLIPS[playerState.clipIdx], playerState.frameFloat);
-      renderAllJointsTable(sample.qpos);
+      filterAllJointsRows();
+      if (allJointsDetails && allJointsDetails.open && CLIPS.length > 0) {
+        var pose = getCachedPose(playerState.clipIdx, playerState.frameFloat);
+        patchAllJointsValues(pose.sample.qpos);
+      }
     });
   }
   if (allJointsDetails) {
     allJointsDetails.addEventListener("toggle", function () {
-      if (allJointsDetails.open) {
-        var sample = sampleClipAt(CLIPS[playerState.clipIdx], playerState.frameFloat);
-        renderAllJointsTable(sample.qpos);
+      if (allJointsDetails.open && CLIPS.length > 0) {
+        filterAllJointsRows();
+        var pose = getCachedPose(playerState.clipIdx, playerState.frameFloat);
+        patchAllJointsValues(pose.sample.qpos);
       }
     });
   }
-
-  function animLoop(ts) {
-    if (playerState.playing && CLIPS.length > 0 && !document.getElementById("panel-motion").hidden) {
-      if (playerState.lastTs !== null) {
-        var dt = Math.min(0.1, (ts - playerState.lastTs) / 1000);
-        var clip = CLIPS[playerState.clipIdx];
-        var fps = Number(clip.fps) || 5.0;
-        playerState.frameFloat += dt * fps * playerState.speed;
-        if (playerState.frameFloat >= clip.num_frames - 1) {
-          playerState.frameFloat = 0;
-        }
-        drawCurrentFrame();
-      }
-      playerState.lastTs = ts;
-    } else {
-      playerState.lastTs = null;
-    }
-    window.requestAnimationFrame(animLoop);
+  if (document.addEventListener) {
+    document.addEventListener("visibilitychange", syncAnimLoop);
   }
 
   // ---- Tab 2: Fleet & Subsystem Explorer ----
   var activeCovering = "none";
   var evidenceFilterRobot = "both";
+  var coveringButtonMap = Object.create(null);
 
   function renderFleetTab() {
     var anthro = DATA.fleet.anthro_01;
@@ -2170,12 +2378,18 @@ _EXPLORER_JS = r"""
     if (cmpWrap) {
       clear(cmpWrap);
       var cA = el("div", { class: "card-muted" });
-      cA.appendChild(el("div", { class: "eyebrow-row" }, null));
-      cA.firstChild.appendChild(el("span", { class: "badge badge-accent" }, anthro.profile.id));
-      cA.firstChild.appendChild(el("span", { class: "badge badge-warn" }, anthro.profile.stage));
+      var aHead = el("div", { class: "eyebrow-row" });
+      aHead.appendChild(el("span", { class: "badge badge-accent" }, anthro.profile.id));
+      aHead.appendChild(el("span", { class: "badge badge-warn" }, anthro.profile.stage));
+      cA.appendChild(aHead);
       cA.appendChild(el("h3", null, anthro.profile.name + " (Anatomical Musculoskeletal Endoskeleton)"));
       cA.appendChild(el("p", { class: "subtitle" }, "Derived from MyoHub/myo_sim 0.2.5 (myofullbody, Apache-2.0), compiled in MuJoCo 4.1.0."));
-      var tA = el("div", { class: "table-wrap" });
+      var tA = el("div", {
+        class: "table-wrap",
+        tabindex: "0",
+        role: "region",
+        "aria-label": "Anthro-01 anatomical specification table"
+      });
       var tblA = el("table");
       var tbA = el("tbody");
       [
@@ -2201,7 +2415,12 @@ _EXPLORER_JS = r"""
       cP.appendChild(pHead);
       cP.appendChild(el("h3", null, pocket.profile.name + " (Compact Inert-Transfer & Field Concept)"));
       cP.appendChild(el("p", { class: "subtitle" }, "Geometry and symbolic CAD kinematics reside in companion repo " + pocket.profile.source_project + " (" + pocket.profile.source_config + ")."));
-      var tP = el("div", { class: "table-wrap" });
+      var tP = el("div", {
+        class: "table-wrap",
+        tabindex: "0",
+        role: "region",
+        "aria-label": "Pocket-Pal specification table"
+      });
       var tblP = el("table");
       var tbP = el("tbody");
       [
@@ -2243,15 +2462,12 @@ _EXPLORER_JS = r"""
         ].forEach(function (m) {
           var row = el("div", { class: "bar-row" });
           row.appendChild(el("span", null, m[0]));
-          var track = el("div", { class: "bar-track" });
-          var fill = el("div", { class: "bar-fill" });
-          fill.style.width = Math.min(100, Math.round(m[2] * 100)) + "%";
-          track.appendChild(fill);
-          row.appendChild(track);
+          var pct = Math.min(100, Math.round(m[2] * 100));
+          row.appendChild(buildMeterSvg("bar-svg", 10, pct).svg);
           row.appendChild(el("span", { class: "mono-readout" }, m[1]));
           card.appendChild(row);
         });
-        var ul = el("ul", { class: "clip-meta", style: "margin:8px 0 0 18px;padding:0;" });
+        var ul = el("ul", { class: "clip-meta parts-list" });
         Object.keys(a.starter_parts).sort().forEach(function (slot) {
           ul.appendChild(el("li", null, slot + ": " + a.starter_parts[slot]));
         });
@@ -2260,16 +2476,17 @@ _EXPLORER_JS = r"""
       });
     }
 
-    renderCoveringsSection();
+    initCoveringsDom();
+    renderCoveringDetail();
     renderSubsystemEvidenceTable();
   }
 
-  function renderCoveringsSection() {
+  function initCoveringsDom() {
     var covBtns = document.getElementById("covering-buttons");
-    var covDetail = document.getElementById("covering-detail");
-    if (!covBtns || !covDetail) return;
+    if (!covBtns) return;
     var covMap = DATA.fleet.anthro_01.coverings.coverings;
     clear(covBtns);
+    coveringButtonMap = Object.create(null);
     Object.keys(covMap).forEach(function (ck) {
       var btn = el("button", {
         type: "button",
@@ -2278,10 +2495,20 @@ _EXPLORER_JS = r"""
       }, ck);
       btn.addEventListener("click", function () {
         activeCovering = ck;
-        renderCoveringsSection();
+        Object.keys(coveringButtonMap).forEach(function (k) {
+          coveringButtonMap[k].setAttribute("aria-pressed", k === activeCovering ? "true" : "false");
+        });
+        renderCoveringDetail();
       });
+      coveringButtonMap[ck] = btn;
       covBtns.appendChild(btn);
     });
+  }
+
+  function renderCoveringDetail() {
+    var covDetail = document.getElementById("covering-detail");
+    if (!covDetail) return;
+    var covMap = DATA.fleet.anthro_01.coverings.coverings;
     var c = covMap[activeCovering];
     clear(covDetail);
     var head = el("div", { class: "eyebrow-row" });
@@ -2309,7 +2536,7 @@ _EXPLORER_JS = r"""
       covDetail.appendChild(
         el(
           "p",
-          { class: "clip-meta", style: "margin-top:10px;" },
+          { class: "clip-meta mt-10" },
           "Vascular interface (concept): " + vi.arterial_vessels + " arterial / " + vi.venous_vessels +
             " venous vessels strictly inside dermal envelope | Default hair pigment: " +
             vi.anagen_hair.default_pigment + " | Default iris pigment: " + vi.iris_pigment.default_pigment +
@@ -2334,9 +2561,12 @@ _EXPLORER_JS = r"""
       sources.push(DATA.fleet.pocket_pal.subsystem_evidence);
     }
 
+    var evCount = 0;
+    var protCount = 0;
     sources.forEach(function (led) {
       Object.keys(led.subsystems).sort().forEach(function (cat) {
         led.subsystems[cat].forEach(function (item) {
+          evCount++;
           var tr = el("tr");
           tr.appendChild(el("td", { class: "mono" }, led.robot_id));
           tr.appendChild(el("td", { class: "mono" }, cat));
@@ -2352,6 +2582,7 @@ _EXPLORER_JS = r"""
 
       var funcs = (led.protective_functions_and_stopping || {}).functions || {};
       Object.keys(funcs).sort().forEach(function (fname) {
+        protCount++;
         var f = funcs[fname];
         var tr = el("tr");
         tr.appendChild(el("td", { class: "mono" }, led.robot_id));
@@ -2363,6 +2594,8 @@ _EXPLORER_JS = r"""
         protBody.appendChild(tr);
       });
     });
+    if (evCount === 0) appendEmptyRow(tbody, 6, "No matching subsystem evidence entries.");
+    if (protCount === 0) appendEmptyRow(protBody, 4, "No matching protective-function entries.");
   }
 
   Array.prototype.slice.call(document.querySelectorAll("[data-ev-robot]")).forEach(function (btn) {
@@ -2482,6 +2715,10 @@ _EXPLORER_JS = r"""
     var tbody = document.getElementById("offworld-tbody");
     if (!tbody) return;
     clear(tbody);
+    if (!DATA.sweeps.offworld_runs.length) {
+      appendEmptyRow(tbody, 9, "No off-world sweep records available.");
+      return;
+    }
     DATA.sweeps.offworld_runs.forEach(function (r) {
       var tr = el("tr");
       tr.appendChild(el("td", { class: "mono" }, r.milestone));
@@ -2535,6 +2772,9 @@ _EXPLORER_JS = r"""
       tr.appendChild(el("td", { class: "num" }, fmtBytes(p.policy_size_bytes)));
       tbody.appendChild(tr);
     });
+    if (count === 0) {
+      appendEmptyRow(tbody, 8, "No matching policies for the current gravity, family, or search filter.");
+    }
     var cntEl = document.getElementById("policies-count");
     if (cntEl) cntEl.textContent = "Showing " + count + " of " + DATA.policies.length + " policies (" + (DATA.policies.length * 2) + " policy + parity JSONs verified)";
   }
@@ -2561,6 +2801,9 @@ _EXPLORER_JS = r"""
       tr.appendChild(el("td", { class: "mono" }, f.sha256));
       tbody.appendChild(tr);
     });
+    if (shown === 0) {
+      appendEmptyRow(tbody, 4, "No matching source files for the current search filter.");
+    }
     var cnt = document.getElementById("prov-count");
     if (cnt) cnt.textContent = "Showing " + shown + " of " + DATA.provenance.file_count + " SHA-256 verified source files";
   }
@@ -2569,7 +2812,10 @@ _EXPLORER_JS = r"""
 
   function csvEscape(val) {
     var s = val === null || val === undefined ? "" : String(val);
-    if (s.indexOf(",") >= 0 || s.indexOf('"') >= 0 || s.indexOf("\n") >= 0) {
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = "'" + s;
+    }
+    if (s.indexOf(",") >= 0 || s.indexOf('"') >= 0 || s.indexOf("\n") >= 0 || s.indexOf("\r") >= 0) {
       return '"' + s.replace(/"/g, '""') + '"';
     }
     return s;
@@ -2649,6 +2895,9 @@ _EXPLORER_JS = r"""
   window.__HUMANOID_EXPLORER__ = {
     computeFK: computeFK,
     sampleClipAt: sampleClipAt,
+    csvEscape: csvEscape,
+    getFkComputeCount: function () { return fkComputeCount; },
+    isAnimLoopActive: function () { return rafId !== null; },
     getDataSummary: function () {
       return {
         clipCount: CLIPS.length,
@@ -2661,7 +2910,9 @@ _EXPLORER_JS = r"""
 
   // Boot sequence
   updatePlayButton();
-  renderClipList();
+  initJointReadoutDom();
+  initAllJointsTableDom();
+  initClipListDom();
   renderClipMetaCard();
   renderFleetTab();
   renderOffworldTable();
@@ -2669,27 +2920,38 @@ _EXPLORER_JS = r"""
   renderProvenanceTable();
   resizeCanvas();
   if (CLIPS.length > 0) {
-    var initSample = sampleClipAt(CLIPS[0], playerState.frameFloat);
-    applyCameraPreset("three_quarter", computeFK(initSample.qpos).xpos);
-    drawCurrentFrame();
+    var initPose = getCachedPose(0, playerState.frameFloat);
+    applyCameraPreset("three_quarter", initPose.fk.xpos);
+    drawCurrentFrame(true);
+  }
+  if (typeof ResizeObserver === "function" && canvasFrame) {
+    var resizeObs = new ResizeObserver(function () {
+      if (isMotionPanelVisible() && resizeCanvas()) {
+        scheduleCameraRender();
+      }
+    });
+    resizeObs.observe(canvasFrame);
   }
   window.addEventListener("resize", function () {
-    resizeCanvas();
-    drawCurrentFrame();
+    if (isMotionPanelVisible() && resizeCanvas()) {
+      scheduleCameraRender();
+    }
   });
-  window.requestAnimationFrame(animLoop);
+  syncAnimLoop();
 })();
 """.strip()
 
 
 def render_explorer_html(data: dict[str, Any]) -> bytes:
     """Render deterministic pure-ASCII HTML with SHA-256-pinned CSP."""
+    style_body = "\n" + _EXPLORER_CSS + "\n"
+    style_sha = base64.b64encode(hashlib.sha256(style_body.encode("ascii")).digest()).decode("ascii")
     script_body = "\n" + _EXPLORER_JS + "\n"
     script_sha = base64.b64encode(hashlib.sha256(script_body.encode("ascii")).digest()).decode("ascii")
     csp = (
         "default-src 'none'; "
         "img-src 'self' data:; "
-        "style-src 'unsafe-inline'; "
+        f"style-src 'sha256-{style_sha}'; "
         f"script-src 'sha256-{script_sha}'; "
         "connect-src 'self'; "
         "base-uri 'none'; "
@@ -2700,8 +2962,9 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
     clip_count = len(data["motion_clips"]["clips"])
     policy_count = len(data["policies"])
     prov_count = data["provenance"]["file_count"]
-    motor_lab_url = data["links"]["living_settlement_motor_lab"]
-    repo_url = data["links"]["repository"]
+    motor_lab_url = LIVING_SETTLEMENT_MOTOR_LAB_URL
+    portfolio_url = PORTFOLIO_HUB_URL
+    repo_url = REPO_URL
 
     html_doc = f"""<!DOCTYPE html>
 <html lang="en" data-theme="light">
@@ -2710,10 +2973,9 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy" content="{csp}">
+  <link rel="icon" href="{FAVICON_DATA_URI}">
   <title>Humanoid Robotics &mdash; Live Kinematic &amp; Benchmark Explorer</title>
-  <style>
-{_EXPLORER_CSS}
-  </style>
+  <style>{style_body}</style>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -2734,7 +2996,9 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
           </p>
         </div>
         <div class="header-actions">
-          <button type="button" id="theme-toggle" class="btn btn-theme" aria-pressed="false">Switch to Dark Theme</button>
+          <button type="button" id="theme-toggle" class="btn btn-theme" aria-label="Current theme: light. Switch to dark theme">Switch to Dark Theme</button>
+          <a class="btn" href="{portfolio_url}" target="_blank" rel="noopener noreferrer">Portfolio Hub &#8599;</a>
+          <a class="btn" href="{repo_url}" target="_blank" rel="noopener noreferrer">GitHub Repo &#8599;</a>
           <a class="btn btn-primary" href="{motor_lab_url}" target="_blank" rel="noopener noreferrer">Open Live Motor Lab &#8599;</a>
         </div>
       </div>
@@ -2768,19 +3032,21 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
       </div>
     </section>
 
-    <nav class="tablist" role="tablist" aria-label="Humanoid Robotics Explorer Sections">
-      <button type="button" id="tab-motion" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-motion" tabindex="0">1. 3D Motion Clip Player</button>
-      <button type="button" id="tab-fleet" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-fleet" tabindex="-1">2. Fleet &amp; Subsystems</button>
-      <button type="button" id="tab-benchmarks" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-benchmarks" tabindex="-1">3. Off-World Benchmarks &amp; Policies</button>
-      <button type="button" id="tab-provenance" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-provenance" tabindex="-1">4. Provenance &amp; Export</button>
+    <nav class="section-nav" aria-label="Explorer section navigation">
+      <div class="tablist" role="tablist" aria-label="Humanoid Robotics Explorer Sections">
+        <button type="button" id="tab-motion" class="tab-btn" role="tab" aria-selected="true" aria-controls="panel-motion" tabindex="0">1. 3D Motion Clip Player</button>
+        <button type="button" id="tab-fleet" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-fleet" tabindex="-1">2. Fleet &amp; Subsystems</button>
+        <button type="button" id="tab-benchmarks" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-benchmarks" tabindex="-1">3. Off-World Benchmarks &amp; Policies</button>
+        <button type="button" id="tab-provenance" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-provenance" tabindex="-1">4. Provenance &amp; Export</button>
+      </div>
     </nav>
 
     <noscript>
       <div class="card">
         <h2>JavaScript Required for Interactive 3D Playback</h2>
         <p class="subtitle">
-          Enable JavaScript to inspect the live 3D kinematic trajectories, interactive benchmark charts, and CSV exports.
-          All verified data is also available in <code>explorer_data.json</code>.
+          Enable JavaScript to inspect the live 3D kinematic trajectories, interactive benchmark charts, and JSON/CSV exports.
+          All verified source JSON artifacts are checked into the repository under <code>robots/</code> and <code>experiments/</code>.
         </p>
       </div>
     </noscript>
@@ -2795,7 +3061,7 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
               Real-time browser Forward Kinematics evaluated on the 104-body Anthro-01 rig directly from quantized <code>motion-clips.json</code> trajectories and scene props. Drag canvas to orbit; scroll or use buttons to zoom.
             </p>
             <div id="canvas-frame" class="canvas-frame">
-              <canvas id="motion-canvas" aria-label="Interactive 3D Anthro-01 articulated skeleton motion player"></canvas>
+              <canvas id="motion-canvas" role="img" aria-label="Interactive 3D Anthro-01 articulated skeleton motion player">Interactive 3D Anthro-01 articulated skeleton kinematic canvas. Use the clip selector, timeline scrubber, and joint telemetry table below to inspect pose data.</canvas>
               <div class="canvas-hud">
                 <span id="hud-clip" class="hud-pill">Loading clip...</span>
                 <span id="hud-grav" class="hud-pill">Earth 1.00g</span>
@@ -2803,12 +3069,12 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
             </div>
 
             <div class="transport-bar" role="group" aria-label="Playback transport controls">
-              <button type="button" id="btn-play" class="btn btn-primary btn-sm" aria-pressed="true">Pause</button>
+              <button type="button" id="btn-play" class="btn btn-primary btn-sm" aria-label="Pause motion clip playback">Pause</button>
               <button type="button" id="btn-step-prev" class="btn btn-sm" aria-label="Previous keyframe">Prev</button>
               <button type="button" id="btn-step-next" class="btn btn-sm" aria-label="Next keyframe">Next</button>
               <div class="scrub-wrap">
                 <label for="scrub-slider" class="filter-label">Timeline</label>
-                <input id="scrub-slider" type="range" min="0" max="330" step="1" value="0" aria-label="Clip timeline scrub">
+                <input id="scrub-slider" type="range" min="0" max="330" step="1" value="0" aria-label="Clip timeline scrub" aria-valuetext="Frame 1, 0.00 seconds">
                 <span id="scrub-readout" class="mono-readout">0.00s</span>
               </div>
               <label for="speed-select" class="filter-label">Speed</label>
@@ -2860,12 +3126,12 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
 
             <details id="all-joints-details">
               <summary>Inspect All 123 Anatomical Joints (Live qpos)</summary>
-              <div class="controls-row" style="margin-top:8px;">
+              <div class="controls-row mt-8">
                 <label for="joint-search-input">Filter joint name:
                   <input id="joint-search-input" type="search" placeholder="e.g. knee, elbow, mcp2">
                 </label>
               </div>
-              <div class="table-wrap" style="max-height:260px;overflow-y:auto;">
+              <div class="table-wrap table-scroll-sm" tabindex="0" role="region" aria-label="All 123 anatomical joints live qpos table">
                 <table>
                   <thead>
                     <tr><th scope="col">Joint</th><th scope="col">Type</th><th scope="col" class="num">Live Value</th></tr>
@@ -2927,7 +3193,7 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
             <button type="button" class="btn btn-sm" data-ev-robot="pocket-pal" aria-pressed="false">Pocket-Pal</button>
           </div>
           <h3 class="section-gap">Subsystem Candidates (5 Roadmap Categories)</h3>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Stage 2 subsystem candidates evidence table">
             <table>
               <thead>
                 <tr>
@@ -2943,7 +3209,7 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
             </table>
           </div>
           <h3 class="section-gap">Protective Functions &amp; Stopping Gates (Strictly Separated)</h3>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Protective functions and stopping gates table">
             <table>
               <thead>
                 <tr>
@@ -2988,7 +3254,7 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
           </div>
 
           <h3 class="section-gap">Off-World Manipulation Sweep Summary Table</h3>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Off-world manipulation sweep summary table">
             <table>
               <thead>
                 <tr>
@@ -3039,7 +3305,7 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
             </label>
           </div>
           <p id="policies-count" class="clip-meta" aria-live="polite"></p>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Policy and cross-runtime parity ledger table">
             <table>
               <thead>
                 <tr>
@@ -3067,7 +3333,7 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
             Export canonical explorer datasets or filtered summary tables straight from your browser memory with zero network calls.
           </p>
           <div class="export-grid">
-            <button type="button" id="btn-export-json" class="btn btn-primary">Download Full explorer_data.json</button>
+            <button type="button" id="btn-export-json" class="btn btn-primary">Download Full Dataset (JSON)</button>
             <button type="button" id="btn-export-policies" class="btn">Export Policies &amp; Parity CSV</button>
             <button type="button" id="btn-export-sweeps" class="btn">Export Off-World Sweeps CSV</button>
             <button type="button" id="btn-export-clips" class="btn">Export Motion Clips CSV</button>
@@ -3087,7 +3353,7 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
             </label>
           </div>
           <p id="prov-count" class="clip-meta" aria-live="polite"></p>
-          <div class="table-wrap">
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Verified source file SHA-256 provenance table">
             <table>
               <thead>
                 <tr>
@@ -3107,18 +3373,23 @@ def render_explorer_html(data: dict[str, Any]) -> bytes:
           <p class="subtitle">
             Anthro-01 skeletal kinematics, inertial parameters, tendons, and 416 Hill-type muscle definitions derive from upstream open-source research models:
           </p>
-          <ul class="subtitle" style="margin-top:8px;">
+          <ul class="subtitle mt-8">
             <li><strong>MyoHub/myo_sim (v0.2.5, Apache-2.0):</strong> <code>myofullbody</code> musculoskeletal model definitions; V. Caggiano et al., <em>MyoSuite</em>, L4DC PMLR 168:492-507, 2022.</li>
             <li><strong>MuJoCo 4.1.0 (Apache-2.0):</strong> Google DeepMind multi-joint dynamics with contact physics engine.</li>
-            <li><strong>Companion Simulators:</strong> <a href="{motor_lab_url}" target="_blank" rel="noopener noreferrer">living-settlement-sim</a> (Godot + MuJoCo WASM Motor Lab) and <a href="{repo_url}" target="_blank" rel="noopener noreferrer">humanoid-robotics repository</a>.</li>
+            <li><strong>Companion Simulators:</strong> <a href="{motor_lab_url}" target="_blank" rel="noopener noreferrer">living-settlement-sim</a> (Godot + MuJoCo WASM Motor Lab), <a href="{portfolio_url}" target="_blank" rel="noopener noreferrer">Portfolio Hub</a>, and <a href="{repo_url}" target="_blank" rel="noopener noreferrer">humanoid-robotics repository</a>.</li>
           </ul>
         </div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <span>Generated deterministically via <code>python3 scripts/build_explorer.py</code> | Pure Python stdlib | Zero external CDNs | SHA-256 CSP</span>
-      <span>Personal hobby &amp; learning project (AI-assisted) | <code>simulation_only: true</code> | <code>BG-001..015 UNRESOLVED</code></span>
+      <span>Generated deterministically via <code>python3 -B scripts/build_explorer.py</code> | Pure Python stdlib | Zero external CDNs | SHA-256 CSP</span>
+      <span class="footer-links">
+        <a href="{portfolio_url}" target="_blank" rel="noopener noreferrer">Portfolio Hub</a>
+        <a href="{repo_url}" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+        <a href="{motor_lab_url}" target="_blank" rel="noopener noreferrer">Motor Lab</a>
+        <span>Personal hobby &amp; learning project (AI-assisted) | <code>simulation_only: true</code> | <code>BG-001..015 UNRESOLVED</code></span>
+      </span>
     </footer>
   </div>
   <script id="explorer-data" type="application/json">
@@ -3138,8 +3409,6 @@ def build_all_artifacts(root: Path = REPO_ROOT) -> dict[str, bytes]:
     data = build_explorer_data(root)
     return {
         ".nojekyll": b"",
-        "explorer_data.json": canonical_json_bytes(data),
-        "favicon.ico": build_favicon_ico(),
         "index.html": render_explorer_html(data),
     }
 
@@ -3183,9 +3452,18 @@ def main(argv: list[str] | None = None) -> int:
                 mismatches.append(
                     f"byte drift in {rel}: committed={len(actual)}B vs generated={len(expected)}B"
                 )
+        if out_dir.is_dir():
+            expected_names = set(artifacts.keys())
+            for entry in sorted(out_dir.iterdir(), key=lambda p: p.name):
+                if entry.name not in expected_names:
+                    mismatches.append(f"unexpected stale artifact in {out_dir.name}/: {entry.name}")
         if mismatches:
             for msg in mismatches:
                 print(f"ERROR: {msg}", file=sys.stderr)
+            print(
+                "Run `python3 -B scripts/build_explorer.py` to regenerate docs/explorer/.",
+                file=sys.stderr,
+            )
             return 1
         print(
             f"Verified deterministic explorer artifacts in {out_dir.relative_to(root) if out_dir.is_relative_to(root) else out_dir}: "

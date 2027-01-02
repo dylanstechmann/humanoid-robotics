@@ -38,7 +38,7 @@ jobs:
       - name: Lint with Ruff
         run: uv run --no-project --with ruff==0.17.6 ruff check .
 
-      - name: Run standalone stdlib unit tests (41 modules)
+      - name: Run standalone stdlib unit tests (42 modules)
         run: |
           PYTHONPATH=src python3 -B -m unittest \
             tests.test_anthro_assets \
@@ -67,6 +67,7 @@ jobs:
             tests.test_anthro_specs \
             tests.test_anthro_studio_and_render \
             tests.test_benchmarks \
+            tests.test_build_explorer \
             tests.test_course_fixture_export \
             tests.test_custody \
             tests.test_custody_wave4 \
