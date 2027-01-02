@@ -1,0 +1,93 @@
+name: Deploy Live Explorer to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/explorer/**
+      - scripts/build_explorer.py
+      - tests/test_build_explorer.py
+      - robots/anthro-01/profile.json
+      - robots/anthro-01/archetypes.json
+      - robots/anthro-01/coverings.json
+      - robots/anthro-01/subsystem-evidence.json
+      - robots/anthro-01/showcase/motion-clips.json
+      - robots/anthro-01/model/rig-manifest.json
+      - robots/anthro-01/policies/**
+      - robots/pocket-pal/profile.json
+      - robots/pocket-pal/subsystem-evidence.json
+      - experiments/sapling_layout_sweep_m35.json
+      - experiments/offworld_manip_sweep_m36.json
+      - experiments/offworld_manip_sweep_m37.json
+      - experiments/offworld_manip_sweep_m38.json
+      - .github/workflows/pages.yml
+  pull_request:
+    paths:
+      - docs/explorer/**
+      - scripts/build_explorer.py
+      - tests/test_build_explorer.py
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  build-and-verify:
+    name: Verify deterministic offline explorer and stage Pages artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify deterministic docs/explorer build
+        run: python3 -B scripts/build_explorer.py --check
+
+      - name: Run explorer builder and FK parity unit tests
+        run: python3 -B -m unittest tests.test_build_explorer -v
+
+      - name: Verify docs/explorer entry points are regular non-symlink files
+        run: |
+          test -f docs/explorer/index.html && test ! -L docs/explorer/index.html
+          test -f docs/explorer/explorer_data.json && test ! -L docs/explorer/explorer_data.json
+          test -f docs/explorer/.nojekyll && test ! -L docs/explorer/.nojekyll
+
+      - name: Upload GitHub Pages artifact from docs/explorer
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: docs/explorer
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build-and-verify
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

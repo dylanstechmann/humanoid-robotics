@@ -4,6 +4,25 @@ This personal hobby and learning project is the coordination layer for humanoid 
 
 The repository starts with software-only task contracts and evidence checks. It owns whole-robot profiles, cross-project task adapters, simulation receipts and qualification evidence. `machine-cad-agent` remains the CAD and geometry backend. Open Construction Equipment owns construction work packages and gates. The farm and habitat projects own their resource models. `uniStemCourseSimulators` owns teaching material.
 
+## Live Explorer (GitHub Pages & Offline Static Bundle)
+
+Explore the zero-CDN, deterministic static Live Explorer in any browser (published from `docs/explorer/` via `.github/workflows/pages.yml` once merged to `main` and GitHub Pages is set to **GitHub Actions**):
+
+- **Live Explorer (GitHub Pages):** [https://dylanstechmann.github.io/humanoid-robotics/](https://dylanstechmann.github.io/humanoid-robotics/) ([`docs/explorer/index.html`](docs/explorer/index.html) + [`docs/explorer/explorer_data.json`](docs/explorer/explorer_data.json))
+- **Interactive 3D Kinematic Motion Clip Player:** Real-time pure-JS MuJoCo-exact Forward Kinematics over all 17 quantized `qpos` trajectories in [`robots/anthro-01/showcase/motion-clips.json`](robots/anthro-01/showcase/motion-clips.json) (Earth 1.0g, Mars 0.378g, Moon 0.165g locomotion, balance, sports, domestic, assembly, and sapling stewardship), with orbit/zoom/camera presets, timeline scrub, live joint-angle readouts, and `prefers-reduced-motion` support.
+- **Fleet, Coverings & Stage 2 Subsystems:** Side-by-side `Anthro-01` vs `Pocket-Pal` comparison, 3 starter fleet archetypes (`archetypes.json`), 5 conformal covering layers (`coverings.json`), honest `unmeasured_candidate` Stage 2 evidence ledgers (`subsystem-evidence.json`), and a link to the live interactive **MuJoCo 4.1.0 WASM Motor Lab** in [`living-settlement-sim`](https://dylanstechmann.github.io/living-settlement-sim/).
+- **Off-World Gravity & Manipulation Benchmarks:** Interactive charts and filterable tables for M35-M38 sweeps (`offworld_manip_sweep_m36..38.json`, `sapling_layout_sweep_m35.json`) and all 28 checked-in policy and parity JSONs (`robots/anthro-01/policies/**`), plus full SHA-256 source provenance and zero-backend JSON/CSV export.
+
+Rebuild or verify byte-for-byte determinism locally with zero external dependencies:
+
+```sh
+python3 -B scripts/build_explorer.py
+python3 -B scripts/build_explorer.py --check
+PYTHONPATH=src python3 -B -m unittest tests.test_build_explorer -v
+```
+
+All outputs remain personal hobby/learning AI-assisted simulation artifacts (`simulation_only: true`, `physical_operation_authorized: false`, `manufacturing_release: false`, `BG-001..015` UNRESOLVED).
+
 ## Current seed and CLI commands
 
 `robots/pocket-pal/profile.json` registers Pocket Pal as the first digital concept. The bundled inert tote handoff pins the robot profile, scheduling sweep, course schedule and Machine CAD storyboard. The audit derives the 11:00 booking, modeled energy, custody sequence and final human review from those files. Passing an audit makes a task eligible for a simulated rehearsal or inert receipt handling only. It never grants manufacturing release or physical operation authority.
