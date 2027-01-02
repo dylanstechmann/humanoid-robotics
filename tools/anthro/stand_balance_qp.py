@@ -276,10 +276,14 @@ class UnweldedStandBalanceController:
         markovian_mode: bool = False,
         gravity_scale_gains: bool = False,
         friction_coeff: float | None = None,
+        reg_smooth: float = 5e-3,
     ) -> None:
         self.topology = topology if topology is not None else wqp.build_coupling_topology()
         self.markovian_mode = bool(markovian_mode)
         self.gravity_scale_gains = bool(gravity_scale_gains)
+        if not math.isfinite(float(reg_smooth)) or float(reg_smooth) < 0.0:
+            raise ValueError(f"reg_smooth must be finite and >= 0.0, got {reg_smooth!r}")
+        self.reg_smooth = float(reg_smooth)
         self._friction_coeff = (
             float(self.FRICTION_COEFF)
             if friction_coeff is None
@@ -643,7 +647,7 @@ class UnweldedStandBalanceController:
             (tau_des_ind - tau0) * scale,
             a_prev=self._a_prev,
             reg_act=2e-4,
-            reg_smooth=5e-3,
+            reg_smooth=self.reg_smooth,
             max_iters=50,
         )
         self._a_prev[:] = a_opt

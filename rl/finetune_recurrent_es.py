@@ -43,14 +43,16 @@ Strictly simulation-only (``simulation_only: true``,
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import copy
 import json
 import math
 import multiprocessing
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -72,6 +74,7 @@ SUPPORTED_ES_TASKS: tuple[str, ...] = (
     "modular_plastic_assembly",
     "fruit_juicing",
     "sapling_planting",
+    "tennis_rally",
 )
 
 DEFAULT_CHECKPOINT_STEPS: dict[str, int] = {
@@ -79,6 +82,7 @@ DEFAULT_CHECKPOINT_STEPS: dict[str, int] = {
     "modular_plastic_assembly": 420,
     "fruit_juicing": 120,
     "sapling_planting": 120,
+    "tennis_rally": 0,
 }
 
 DEFAULT_TRAIN_SEEDS: dict[str, int] = {
@@ -86,6 +90,7 @@ DEFAULT_TRAIN_SEEDS: dict[str, int] = {
     "modular_plastic_assembly": 30002,
     "fruit_juicing": 30003,
     "sapling_planting": 30004,
+    "tennis_rally": 30005,
 }
 
 DEFAULT_SELECT_SEEDS: dict[str, int] = {
@@ -93,6 +98,7 @@ DEFAULT_SELECT_SEEDS: dict[str, int] = {
     "modular_plastic_assembly": 30502,
     "fruit_juicing": 30503,
     "sapling_planting": 30504,
+    "tennis_rally": 30505,
 }
 
 
@@ -515,6 +521,7 @@ def build_gru_manifold_bases(
 
     from rl.assembly_env import extract_assembly_obs
     from rl.domestic_env import extract_domestic_obs
+    from rl.sports_env import extract_sports_obs
     from tools.anthro import safety_harness_rig as shr, stand_balance_qp as sbq
 
     compiled = ra.compile_any_policy_numpy(base_policy)
@@ -549,8 +556,32 @@ def build_gru_manifold_bases(
     encs: list[np.ndarray] = []
     hbs: list[np.ndarray] = []
     encbs: list[np.ndarray] = []
+    ball_launched = False
     for step_k in range(stop_step):
-        if task == "pancake_cooking":
+        if task == "tennis_rally":
+            bq = int(bundle["ball_qadr"])
+            bv = int(bundle["ball_vadr"])
+            if not ball_launched:
+                if step_k == int(bundle["launch_step"]):
+                    d.qpos[bq : bq + 3] = bundle["start_pos"]
+                    d.qpos[bq + 3 : bq + 7] = [1.0, 0.0, 0.0, 0.0]
+                    d.qvel[bv : bv + 3] = bundle["launch_vel"]
+                    d.qvel[bv + 3 : bv + 6] = 0.0
+                    mujoco.mj_forward(m, d)
+                    ball_launched = True
+                else:
+                    d.qpos[bq : bq + 3] = bundle["start_pos"]
+                    d.qpos[bq + 3 : bq + 7] = [1.0, 0.0, 0.0, 0.0]
+                    d.qvel[bv : bv + 6] = 0.0
+            obs = extract_sports_obs(
+                m,
+                d,
+                task="tennis_rally",
+                ball_bid=primary_bid,
+                monitor=mon,
+                phase_code=0.5 if ball_launched else 0.0,
+            )
+        elif task == "pancake_cooking":
             pk_up = d.body(primary_bid).xmat.reshape(3, 3)[:, 2]
             obs = extract_domestic_obs(
                 m,
@@ -796,6 +827,20 @@ def _build_training_scenarios(
                         "push_duration_s": float(pd),
                     }
                 )
+        elif task == "tennis_rally":
+            from tools.anthro import tennis_rally_qp as tr
+
+            for idx, st in enumerate(tr.build_default_tennis_trials()[:3]):
+                scenarios.append(
+                    {
+                        "name": f"canon_{idx}_{st.name}",
+                        "task": task,
+                        "full_horizon": True,
+                        "base_trial_idx": int(idx),
+                        "dx_m": 0.0,
+                        "dt_launch_s": 0.0,
+                    }
+                )
     if int(num_rand) > 0:
         for sp in he.heldout_specs(
             task,
@@ -815,6 +860,7 @@ def _build_scene_bundle(
     *,
     stage: str = "stage1",
     sapling_scene_layout: str | None = None,
+    shared_model: Any = None,
 ) -> dict[str, Any]:
     """Compile one MuJoCo 4.1.0 scene + cached metadata for fast repeated ES rollouts."""
     import mujoco
@@ -1057,6 +1103,86 @@ def _build_scene_bundle(
             "wb_z": 0.800,
         }
 
+    if task == "tennis_rally":
+        from tools.anthro import tennis_rally_qp as tr
+
+        trials = tr.build_default_tennis_trials()[:3]
+        base_trial = trials[int(spec_item["base_trial_idx"]) % len(trials)]
+        base_feed = base_trial.feeds[0]
+        start_pos = (
+            float(base_feed.start_pos_m[0]) + float(spec_item.get("dx_m", 0.0)),
+            float(base_feed.start_pos_m[1]),
+            float(base_feed.start_pos_m[2]),
+        )
+        launch_time_s = float(base_feed.launch_time_s) + float(spec_item.get("dt_launch_s", 0.0))
+        cfg_t = shr.SafetyHarnessConfig(
+            enable_tether=True,
+            tether_slack_m=0.28,
+            enable_racket_anchor=True,
+            racket_weld_enabled=True,
+            court_protection=True,
+            court_covering="elastomer_rubber",
+        )
+        if shared_model is not None:
+            m = shared_model
+        else:
+            spec, _ = tr.build_tennis_rally_scene_spec(
+                rig_config=cfg_t, ball_spawn_xyz=start_pos, lod="lod0"
+            )
+            m = spec.compile()
+            shr.apply_safety_rig_runtime(m, cfg_t)
+        d = mujoco.MjData(m)
+        mujoco.mj_resetDataKeyframe(m, d, 0)
+        ball_jid = int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "tennis_ball_freejoint"))
+        ball_qadr = int(m.jnt_qposadr[ball_jid])
+        ball_vadr = int(m.jnt_dofadr[ball_jid])
+        d.qpos[ball_qadr : ball_qadr + 3] = start_pos
+        d.qpos[ball_qadr + 3 : ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+        d.qvel[ball_vadr : ball_vadr + 6] = 0.0
+        mujoco.mj_forward(m, d)
+        step_dt = float(m.opt.timestep) * int(tr.TENNIS_FRAME_SKIP)
+        total_steps = max(1, int(round(float(base_trial.duration_s) / step_dt)))
+        launch_step = max(1, int(round(launch_time_s / step_dt)))
+        racket_gids = frozenset(
+            int(gid)
+            for gid in range(int(m.ngeom))
+            if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, gid) or "").startswith("racket_")
+        )
+        racket_head_gid = int(
+            mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "racket_strings")
+        )
+        if racket_head_gid < 0 and racket_gids:
+            racket_head_gid = min(racket_gids)
+        return {
+            "task": task,
+            "spec_item": spec_item,
+            "cfg": cfg_t,
+            "model": m,
+            "data": d,
+            "frame_skip": int(tr.TENNIS_FRAME_SKIP),
+            "total_steps": total_steps,
+            "stop_step": total_steps,
+            "launch_step": launch_step,
+            "start_pos": list(start_pos),
+            "launch_vel": [float(v) for v in base_feed.launch_vel_mps],
+            "pelvis_id": int(m.body("pelvis").id),
+            "torso_id": int(m.body("torso").id),
+            "primary_bid": int(m.body(tr.TENNIS_BALL_BODY_NAME).id),
+            "ball_gid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_BALL_GEOM_NAME)),
+            "ball_qadr": int(m.jnt_qposadr[ball_jid]),
+            "ball_vadr": int(m.jnt_dofadr[ball_jid]),
+            "racket_gids": racket_gids,
+            "racket_head_gid": racket_head_gid,
+            "net_gid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, tr.TENNIS_NET_GEOM_NAME)),
+            "floor_gid": int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "floor")),
+            "net_y_m": float(tr.TENNIS_NET_Y_M),
+            "net_h_m": float(tr.TENNIS_NET_HEIGHT_M),
+            "box_x_min": float(tr.OPPONENT_BOX_X_MIN),
+            "box_x_max": float(tr.OPPONENT_BOX_X_MAX),
+            "box_y_min": float(tr.OPPONENT_BOX_Y_MIN),
+            "box_y_max": float(tr.OPPONENT_BOX_Y_MAX),
+        }
+
     raise ValueError(f"Unsupported ES task {task!r}")
 
 
@@ -1074,6 +1200,7 @@ def _rollout_scene(
 
     from rl.assembly_env import extract_assembly_obs
     from rl.domestic_env import extract_domestic_obs
+    from rl.sports_env import extract_sports_obs
     from tools.anthro import safety_harness_rig as shr, stand_balance_qp as sbq
 
     task = bundle["task"]
@@ -1097,6 +1224,12 @@ def _rollout_scene(
         aux = dict(ckpt["aux"])
     else:
         mujoco.mj_resetDataKeyframe(m, d, 0)
+        if task == "tennis_rally":
+            bq0 = int(bundle["ball_qadr"])
+            bv0 = int(bundle["ball_vadr"])
+            d.qpos[bq0 : bq0 + 3] = bundle["start_pos"]
+            d.qpos[bq0 + 3 : bq0 + 7] = [1.0, 0.0, 0.0, 0.0]
+            d.qvel[bv0 : bv0 + 6] = 0.0
         mujoco.mj_forward(m, d)
         compiled.reset()
         if task in ("modular_plastic_assembly", "sapling_planting"):
@@ -1139,6 +1272,17 @@ def _rollout_scene(
                 "peak_tamp_n": 0.0,
                 "max_tilt_s2": 0.0,
             }
+        elif task == "tennis_rally":
+            aux = {
+                "ball_launched": False,
+                "struck": False,
+                "hit_net": False,
+                "crossed_net": False,
+                "net_cross_z": None,
+                "landed_xy": None,
+                "prev_y": float(bundle["start_pos"][1]),
+                "min_racket_ball_m": 9.9,
+            }
         else:
             aux = {
                 "fruit_loaded": False,
@@ -1169,6 +1313,29 @@ def _rollout_scene(
     for step_k in range(int(start_step), stop_step):
         if ckpt is not None and step_k == int(start_step) and "obs_at_ckpt" in ckpt:
             obs = ckpt["obs_at_ckpt"]
+        elif task == "tennis_rally":
+            bq = int(bundle["ball_qadr"])
+            bv = int(bundle["ball_vadr"])
+            if not bool(aux["ball_launched"]):
+                if step_k == int(bundle["launch_step"]):
+                    d.qpos[bq : bq + 3] = bundle["start_pos"]
+                    d.qpos[bq + 3 : bq + 7] = [1.0, 0.0, 0.0, 0.0]
+                    d.qvel[bv : bv + 3] = bundle["launch_vel"]
+                    d.qvel[bv + 3 : bv + 6] = 0.0
+                    mujoco.mj_forward(m, d)
+                    aux["ball_launched"] = True
+                else:
+                    d.qpos[bq : bq + 3] = bundle["start_pos"]
+                    d.qpos[bq + 3 : bq + 7] = [1.0, 0.0, 0.0, 0.0]
+                    d.qvel[bv : bv + 6] = 0.0
+            obs = extract_sports_obs(
+                m,
+                d,
+                task="tennis_rally",
+                ball_bid=primary_bid,
+                monitor=mon,
+                phase_code=0.5 if bool(aux["ball_launched"]) else 0.0,
+            )
         elif task == "pancake_cooking":
             prog = float(step_k) / float(max(1, total_steps))
             pk_up = d.body(primary_bid).xmat.reshape(3, 3)[:, 2]
@@ -1239,7 +1406,8 @@ def _rollout_scene(
         d.ctrl[:416] = ctrl
 
         aborted = False
-        for _ in range(5):
+        fskip = int(bundle.get("frame_skip", 5))
+        for _ in range(fskip):
             d.xfrc_applied[:] = 0.0
             if has_push and push_t0 <= float(d.time) < push_t1:
                 d.xfrc_applied[torso_id, :3] = push_vec
@@ -1249,7 +1417,49 @@ def _rollout_scene(
                 aborted = True
                 break
 
-            if task == "pancake_cooking":
+            if task == "tennis_rally":
+                if bool(aux["ball_launched"]):
+                    bp = d.body(primary_bid).xpos
+                    rh_gid = int(bundle["racket_head_gid"])
+                    if rh_gid >= 0:
+                        d_rb = float(np.linalg.norm(bp - d.geom_xpos[rh_gid]))
+                        if d_rb < float(aux["min_racket_ball_m"]):
+                            aux["min_racket_ball_m"] = d_rb
+                    b_gid = int(bundle["ball_gid"])
+                    r_gids = bundle["racket_gids"]
+                    n_gid = int(bundle["net_gid"])
+                    f_gid = int(bundle["floor_gid"])
+                    net_y = float(bundle["net_y_m"])
+                    for cid in range(int(d.ncon)):
+                        con = d.contact[cid]
+                        g1, g2 = int(con.geom1), int(con.geom2)
+                        if g1 != b_gid and g2 != b_gid:
+                            continue
+                        og = g2 if g1 == b_gid else g1
+                        fbuf.fill(0.0)
+                        mujoco.mj_contactForce(m, d, cid, fbuf)
+                        fn = abs(float(fbuf[0]))
+                        if og in r_gids and fn > 1e-3:
+                            aux["struck"] = True
+                        elif bool(aux["struck"]) and og == n_gid and fn > 1e-3:
+                            aux["hit_net"] = True
+                        elif (
+                            bool(aux["struck"])
+                            and og == f_gid
+                            and aux["landed_xy"] is None
+                            and fn > 1e-3
+                            and float(bp[1]) <= net_y
+                        ):
+                            aux["landed_xy"] = (float(bp[0]), float(bp[1]))
+                    if (
+                        bool(aux["struck"])
+                        and not bool(aux["crossed_net"])
+                        and float(aux["prev_y"]) > net_y >= float(bp[1])
+                    ):
+                        aux["crossed_net"] = True
+                        aux["net_cross_z"] = float(bp[2])
+                    aux["prev_y"] = float(bp[1])
+            elif task == "pancake_cooking":
                 ppos = d.body(primary_bid).xpos
                 pk_cos = float(d.body(primary_bid).xmat[8])
                 pz_pk = float(ppos[2])
@@ -1441,7 +1651,85 @@ def _rollout_scene(
     nan_free = bool(rig_sum["nan_free"])
     end_tilt = float(sbq.compute_pelvis_tilt_deg(d, pelvis_id))
 
-    if task == "pancake_cooking":
+    if task == "tennis_rally":
+        struck = bool(aux["struck"])
+        hit_net = bool(aux["hit_net"])
+        crossed_net = bool(aux["crossed_net"])
+        net_cross_z = aux["net_cross_z"]
+        landed_xy = aux["landed_xy"]
+        scrapes = int(rig_sum.get("racket_floor_scrapes", 0))
+        bx0, bx1 = float(bundle["box_x_min"]), float(bundle["box_x_max"])
+        by0, by1 = float(bundle["box_y_min"]), float(bundle["box_y_max"])
+        in_box = bool(
+            landed_xy is not None
+            and bx0 <= float(landed_xy[0]) <= bx1
+            and by0 <= float(landed_xy[1]) <= by1
+        )
+        passed = bool(
+            nan_free
+            and struck
+            and not hit_net
+            and crossed_net
+            and (net_cross_z is not None and float(net_cross_z) > float(bundle["net_h_m"]))
+            and in_box
+            and non_rubber == 0
+            and scrapes == 0
+            and tether_peak <= 1e-6
+            and min_pz >= 0.80
+            and end_tilt <= 16.0
+        )
+        r_strike = (
+            2.5
+            if struck
+            else 2.0 * math.exp(-float(aux["min_racket_ball_m"]) / 0.25)
+        )
+        r_net = (
+            2.5
+            if (
+                crossed_net
+                and not hit_net
+                and net_cross_z is not None
+                and float(net_cross_z) > float(bundle["net_h_m"])
+            )
+            else (0.5 if crossed_net else 0.0)
+        )
+        r_box = 0.0
+        if landed_xy is not None:
+            lx, ly = float(landed_xy[0]), float(landed_xy[1])
+            dx_edge = max(0.0, bx0 - lx, lx - bx1)
+            dy_edge = max(0.0, by0 - ly, ly - by1)
+            d_edge = math.hypot(dx_edge, dy_edge)
+            cx, cy = 0.5 * (bx0 + bx1), 0.5 * (by0 + by1)
+            d_ctr = math.hypot(lx - cx, ly - cy)
+            r_box = (
+                (3.0 if in_box else 0.0)
+                + 3.0 * math.exp(-d_edge / 1.0)
+                + 1.5 * math.exp(-d_ctr / 2.5)
+            )
+        r_pass = 4.0 if passed else 0.0
+        r_pen = 0.0
+        if hit_net:
+            r_pen -= 2.0
+        if scrapes > 0:
+            r_pen -= 6.0
+        if non_rubber > 0:
+            r_pen -= 4.0
+        if tether_peak > 1e-6:
+            r_pen -= 6.0 + min(4.0, tether_peak / 200.0)
+        if min_pz < 0.80 or end_tilt > 16.0:
+            r_pen -= 6.0
+        if not nan_free:
+            r_pen -= 10.0
+        reward = r_strike + r_net + r_box + r_pass + r_pen
+        metrics = {
+            "reward": float(reward),
+            "passed": passed,
+            "struck": struck,
+            "crossed_net": crossed_net,
+            "in_box": in_box,
+            "tether_peak_n": round(tether_peak, 2),
+        }
+    elif task == "pancake_cooking":
         ppos = d.body(primary_bid).xpos
         end_cos = float(aux["end_pk_cos"])
         dist_plate = math.hypot(float(ppos[0]) - bundle["px"], float(ppos[1]) - bundle["py"])
@@ -1892,8 +2180,16 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
         from tools.anthro import sapling_planting_qp as spp
 
         worker_sap_layout = spp.sapling_scene_layout_from_policy(base_policy)
+    shared_tennis_model: Any = None
     for sc_idx, sc in enumerate(scenarios):
-        b = _build_scene_bundle(sc, stage=stage, sapling_scene_layout=worker_sap_layout)
+        b = _build_scene_bundle(
+            sc,
+            stage=stage,
+            sapling_scene_layout=worker_sap_layout,
+            shared_model=shared_tennis_model if str(sc.get("task")) == "tennis_rally" else None,
+        )
+        if str(sc.get("task")) == "tennis_rally" and shared_tennis_model is None:
+            shared_tennis_model = b["model"]
         is_can = str(sc.get("name", "")).startswith("canon_")
         weights.append(canon_weight if is_can else 1.0)
         if precomputed_ckpts is not None:
@@ -1933,6 +2229,11 @@ def _init_es_worker(cfg_payload: dict[str, Any]) -> None:
             "sigma_vec": np.asarray(cfg_payload["sigma_vec"], dtype=np.float32),
         }
     )
+
+
+def _worker_coretype_probe(_idx: int) -> str:
+    """Force-spawn an ES worker and verify its inherited OPENBLAS_CORETYPE."""
+    return str(os.environ.get("OPENBLAS_CORETYPE", ""))
 
 
 def _eval_es_pair_worker(job: dict[str, Any]) -> dict[str, Any]:
@@ -2011,7 +2312,27 @@ def _eval_stage1_worker(payload: dict[str, Any]) -> bool:
     return bool(met["passed"])
 
 
-def _evaluate_full_horizon(
+def _eval_rank_tuple(ev: dict[str, Any], fit: float) -> tuple[Any, ...]:
+    """Build deterministic candidate comparison tuple (single-arch or dual-arch Zen+SkylakeX)."""
+    if bool(ev.get("dual_arch_eval")):
+        return (
+            1 if ev["canon_ok"] else 0,
+            int(ev.get("zen_canon_passed", ev["canon_passed"]))
+            + int(ev.get("sky_canon_passed", ev["canon_passed"])),
+            int(ev["sel_passed"]),
+            int(ev.get("zen_sel_passed", ev["sel_passed"]))
+            + int(ev.get("sky_sel_passed", ev["sel_passed"])),
+            float(fit),
+        )
+    return (
+        1 if ev["canon_ok"] else 0,
+        int(ev["canon_passed"]) + int(ev["sel_passed"]),
+        int(ev["sel_passed"]),
+        float(fit),
+    )
+
+
+def _evaluate_full_horizon_single_arch(
     policy: dict[str, Any],
     *,
     task: str,
@@ -2022,7 +2343,31 @@ def _evaluate_full_horizon(
     gravity_g: float = 1.0,
     covering: str | None = None,
 ) -> dict[str, Any]:
-    """Run full un-checkpointed k=0->T_end canonical + disjoint selection evaluation."""
+    """Run full un-checkpointed k=0->T_end canonical + disjoint selection evaluation on current CPU."""
+    if task == "tennis_rally":
+        from rl.distill_sports_policy import evaluate_neural_tennis_rally
+
+        canon = evaluate_neural_tennis_rally(policy)
+        sel = (
+            he.evaluate_heldout(
+                policy,
+                task,
+                seed=int(select_seed),
+                num_trials=int(select_trials),
+                workers=min(int(workers), int(select_trials)),
+            )
+            if int(select_trials) > 0
+            else {"passed_count": 0, "total_trials": 0, "pass_rate": 0.0}
+        )
+        return {
+            "canon_passed": int(canon["canonical_passed"]),
+            "canon_total": int(canon["canonical_total"]),
+            "canon_ok": bool(canon["all_canonical_passed"]),
+            "sel_passed": int(sel["passed_count"]),
+            "sel_total": int(sel["total_trials"]),
+            "sel_pass_rate": float(sel["pass_rate"]),
+        }
+
     if task == "pancake_cooking" or (task == "fruit_juicing" and str(stage) == "stage2"):
         from rl.distill_domestic_policy import evaluate_domestic_policy_float64
 
@@ -2122,6 +2467,93 @@ def _evaluate_full_horizon(
     }
 
 
+def _evaluate_full_horizon(
+    policy: dict[str, Any],
+    *,
+    task: str,
+    stage: str = "stage1",
+    select_seed: int,
+    select_trials: int,
+    workers: int,
+    gravity_g: float = 1.0,
+    covering: str | None = None,
+    dual_arch_eval: bool = False,
+) -> dict[str, Any]:
+    """Run full un-checkpointed evaluation on current CPU or both Zen and SkylakeX."""
+    if not bool(dual_arch_eval):
+        return _evaluate_full_horizon_single_arch(
+            policy,
+            task=task,
+            stage=stage,
+            select_seed=select_seed,
+            select_trials=select_trials,
+            workers=workers,
+            gravity_g=gravity_g,
+            covering=covering,
+        )
+
+    sub_workers = max(1, int(workers) // 2)
+    helper = (
+        "import json, sys; "
+        "from rl.finetune_recurrent_es import _evaluate_full_horizon_single_arch; "
+        "pol = json.load(open(sys.argv[1], encoding='ascii')); "
+        "cfg = json.loads(sys.argv[2]); "
+        "res = _evaluate_full_horizon_single_arch(pol, **cfg); "
+        "print(json.dumps(res))"
+    )
+    cfg_json = json.dumps(
+        {
+            "task": str(task),
+            "stage": str(stage),
+            "select_seed": int(select_seed),
+            "select_trials": int(select_trials),
+            "workers": sub_workers,
+            "gravity_g": float(gravity_g),
+            "covering": covering,
+        }
+    )
+    with tempfile.TemporaryDirectory() as tdir:
+        pol_file = Path(tdir) / "cand.json"
+        write_json_ascii(pol_file, policy)
+
+        def _run_arch(coretype: str) -> dict[str, Any]:
+            env = dict(os.environ)
+            env["OPENBLAS_CORETYPE"] = coretype
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["OMP_NUM_THREADS"] = "1"
+            env["MKL_NUM_THREADS"] = "1"
+            proc = subprocess.run(
+                [sys.executable, "-c", helper, str(pol_file), cfg_json],
+                cwd=str(REPO_ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+            return json.loads(lines[-1])
+
+        with ThreadPoolExecutor(max_workers=2) as t_ex:
+            ev_zen, ev_sky = list(t_ex.map(_run_arch, ("Zen", "SkylakeX")))
+
+    c_min = min(int(ev_zen["canon_passed"]), int(ev_sky["canon_passed"]))
+    s_min = min(int(ev_zen["sel_passed"]), int(ev_sky["sel_passed"]))
+    s_tot = int(ev_zen["sel_total"])
+    return {
+        "dual_arch_eval": True,
+        "canon_passed": int(c_min),
+        "canon_total": int(ev_zen["canon_total"]),
+        "canon_ok": bool(ev_zen["canon_ok"] and ev_sky["canon_ok"]),
+        "sel_passed": int(s_min),
+        "sel_total": s_tot,
+        "sel_pass_rate": round(float(s_min) / float(max(1, s_tot)), 4),
+        "zen_canon_passed": int(ev_zen["canon_passed"]),
+        "sky_canon_passed": int(ev_sky["canon_passed"]),
+        "zen_sel_passed": int(ev_zen["sel_passed"]),
+        "sky_sel_passed": int(ev_sky["sel_passed"]),
+    }
+
+
 def finetune_recurrent_es(
     *,
     base_policy_path: Path,
@@ -2165,6 +2597,8 @@ def finetune_recurrent_es(
     eval_every: int = 3,
     early_stop_sel: int = 11,
     recenter_on_best: bool = False,
+    dual_arch_eval: bool = False,
+    dual_arch_train: bool = False,
     gravity_g: float | None = None,
     covering: str | None = None,
     workers: int = 8,
@@ -2359,12 +2793,11 @@ def finetune_recurrent_es(
         workers=int(workers),
         gravity_g=eff_grav,
         covering=eff_cov,
+        dual_arch_eval=bool(dual_arch_eval),
     )
     best_theta = theta.copy()
-    best_rank = (
-        1 if best_eval["canon_ok"] else 0,
-        int(best_eval["canon_passed"]) + int(best_eval["sel_passed"]),
-        int(best_eval["sel_passed"]),
+    best_rank = _eval_rank_tuple(
+        best_eval,
         float("-inf") if (best_eval["canon_passed"] + best_eval["sel_passed"]) == 0 else float("inf"),
     )
     canon_indices = [i for i, sc in enumerate(sc_list) if str(sc.get("name", "")).startswith("canon_")]
@@ -2379,19 +2812,28 @@ def finetune_recurrent_es(
         if bal_basis_info is not None
         else ""
     )
+    da_gen0 = (
+        f" (Z:{best_eval['zen_canon_passed']}/{best_eval['zen_sel_passed']}"
+        f",S:{best_eval['sky_canon_passed']}/{best_eval['sky_sel_passed']})"
+        if bool(best_eval.get("dual_arch_eval"))
+        else ""
+    )
     print(
         f"[es:{task}:{stage}] base rank={basis_info['rank']}(v={basis_info['explained_variance_ratio']:.3f}) "
         f"hr={eff_hr}(v={man_var_h:.3f}) er={eff_er}(v={man_var_e:.3f}){bal_tag} dim={layout['total_dim']} "
         f"pool={len(sc_list)}(batch={len(canon_indices)}+{eff_batch_rand}) ckpt={ckpt_step} | "
         f"gen 0/{generations} canon={best_eval['canon_passed']}/{best_eval['canon_total']} "
-        f"sel={best_eval['sel_passed']}/{best_eval['sel_total']}",
+        f"sel={best_eval['sel_passed']}/{best_eval['sel_total']}{da_gen0}",
         flush=True,
     )
 
     ctx = multiprocessing.get_context("spawn")
     use_pool = int(workers) > 1 and int(num_pairs) > 1
-    precomputed_ckpts: list[dict[str, Any] | None] | None = None
-    if ckpt_step > 0 and use_pool:
+    use_dual_train = bool(dual_arch_train)
+
+    def _capture_ckpts_for_arch(coretype: str | None) -> list[dict[str, Any] | None] | None:
+        if ckpt_step <= 0 or not use_pool:
+            return None
         freeze_s1_ckpt = bool(
             is_hier and stage == "stage2" and ckpt_step == int(base_policy.get("handoff_step", -1))
         )
@@ -2400,17 +2842,22 @@ def finetune_recurrent_es(
             for idx, sc in enumerate(sc_list)
             if freeze_s1_ckpt or not bool(sc.get("full_horizon", False))
         ]
-        if capture_indices:
-            cap_payloads = [
-                {
-                    "base_policy": base_policy,
-                    "scenario": sc_list[idx],
-                    "stage": stage,
-                    "checkpoint_step": ckpt_step,
-                }
-                for idx in capture_indices
-            ]
-            precomputed_ckpts = [None] * len(sc_list)
+        if not capture_indices:
+            return None
+        cap_payloads = [
+            {
+                "base_policy": base_policy,
+                "scenario": sc_list[idx],
+                "stage": stage,
+                "checkpoint_step": ckpt_step,
+            }
+            for idx in capture_indices
+        ]
+        out_ckpts: list[dict[str, Any] | None] = [None] * len(sc_list)
+        prev_ct = os.environ.get("OPENBLAS_CORETYPE")
+        try:
+            if coretype is not None:
+                os.environ["OPENBLAS_CORETYPE"] = str(coretype)
             with ProcessPoolExecutor(
                 max_workers=min(int(workers), len(cap_payloads)),
                 mp_context=ctx,
@@ -2420,37 +2867,76 @@ def finetune_recurrent_es(
                     cap_ex.map(_capture_single_ckpt_worker, cap_payloads),
                     strict=True,
                 ):
-                    precomputed_ckpts[idx] = cap_res
+                    out_ckpts[idx] = cap_res
+        finally:
+            if coretype is not None:
+                if prev_ct is None:
+                    os.environ.pop("OPENBLAS_CORETYPE", None)
+                else:
+                    os.environ["OPENBLAS_CORETYPE"] = prev_ct
+        return out_ckpts
 
-    worker_cfg = {
-        "base_policy": base_policy,
-        "stage": stage,
-        "target_skill": target_skill,
-        "u_torque": u_torque,
-        "v_h": v_h,
-        "v_enc": v_enc,
-        "u_bal_torque": u_bal_torque,
-        "v_hb": v_hb,
-        "v_enc_b": v_enc_b,
-        "layout": layout,
-        "checkpoint_step": ckpt_step,
-        "scenarios": sc_list,
-        "canon_weight": float(canon_weight),
-        "sigma_vec": sigma_vec,
-        "precomputed_ckpts": precomputed_ckpts,
-    }
+    def _make_worker_cfg(ckpts_arg: list[dict[str, Any] | None] | None) -> dict[str, Any]:
+        return {
+            "base_policy": base_policy,
+            "stage": stage,
+            "target_skill": target_skill,
+            "u_torque": u_torque,
+            "v_h": v_h,
+            "v_enc": v_enc,
+            "u_bal_torque": u_bal_torque,
+            "v_hb": v_hb,
+            "v_enc_b": v_enc_b,
+            "layout": layout,
+            "checkpoint_step": ckpt_step,
+            "scenarios": sc_list,
+            "canon_weight": float(canon_weight),
+            "sigma_vec": sigma_vec,
+            "precomputed_ckpts": ckpts_arg,
+        }
 
     gen_logs: list[dict[str, Any]] = []
     ex: ProcessPoolExecutor | None = None
-    if use_pool:
+    ex_zen: ProcessPoolExecutor | None = None
+    ex_sky: ProcessPoolExecutor | None = None
+    if use_dual_train:
+        sub_w = max(1, min(int(workers) // 2, int(num_pairs)))
+        prev_ct_outer = os.environ.get("OPENBLAS_CORETYPE")
+        try:
+            ck_zen = _capture_ckpts_for_arch("Zen")
+            os.environ["OPENBLAS_CORETYPE"] = "Zen"
+            ex_zen = ProcessPoolExecutor(
+                max_workers=sub_w,
+                mp_context=ctx,
+                initializer=_init_es_worker,
+                initargs=(_make_worker_cfg(ck_zen),),
+            )
+            list(ex_zen.map(_worker_coretype_probe, range(sub_w * 2)))
+
+            ck_sky = _capture_ckpts_for_arch("SkylakeX")
+            os.environ["OPENBLAS_CORETYPE"] = "SkylakeX"
+            ex_sky = ProcessPoolExecutor(
+                max_workers=sub_w,
+                mp_context=ctx,
+                initializer=_init_es_worker,
+                initargs=(_make_worker_cfg(ck_sky),),
+            )
+            list(ex_sky.map(_worker_coretype_probe, range(sub_w * 2)))
+        finally:
+            if prev_ct_outer is None:
+                os.environ.pop("OPENBLAS_CORETYPE", None)
+            else:
+                os.environ["OPENBLAS_CORETYPE"] = prev_ct_outer
+    elif use_pool:
+        precomputed_ckpts = _capture_ckpts_for_arch(None)
         ex = ProcessPoolExecutor(
             max_workers=min(int(workers), int(num_pairs)),
             mp_context=ctx,
             initializer=_init_es_worker,
-            initargs=(worker_cfg,),
+            initargs=(_make_worker_cfg(precomputed_ckpts),),
         )
     else:
-        _init_es_worker(worker_cfg)
+        _init_es_worker(_make_worker_cfg(None))
 
     try:
         for g_idx in range(int(generations)):
@@ -2475,7 +2961,25 @@ def finetune_recurrent_es(
                 }
                 for p_i in range(int(num_pairs))
             ]
-            if ex is not None:
+            if ex_zen is not None and ex_sky is not None:
+                with ThreadPoolExecutor(max_workers=2) as da_ex:
+                    f_z = da_ex.submit(lambda: list(ex_zen.map(_eval_es_pair_worker, jobs)))
+                    f_s = da_ex.submit(lambda: list(ex_sky.map(_eval_es_pair_worker, jobs)))
+                    res_z = f_z.result()
+                    res_s = f_s.result()
+                pair_res = []
+                for rz, rs in zip(res_z, res_s, strict=True):
+                    merged: dict[str, Any] = {"cand_seed": int(rz["cand_seed"])}
+                    for sk in ("pos", "neg"):
+                        fz = float(rz[sk]["fitness"])
+                        fs = float(rs[sk]["fitness"])
+                        merged[sk] = {
+                            "fitness": float(min(fz, fs) + 0.25 * (fz + fs)),
+                            "mean_reward": float(min(float(rz[sk]["mean_reward"]), float(rs[sk]["mean_reward"]))),
+                            "passed_count": min(int(rz[sk]["passed_count"]), int(rs[sk]["passed_count"])),
+                        }
+                    pair_res.append(merged)
+            elif ex is not None:
                 pair_res = list(ex.map(_eval_es_pair_worker, jobs))
             else:
                 pair_res = [_eval_es_pair_worker(j) for j in jobs]
@@ -2597,23 +3101,13 @@ def finetune_recurrent_es(
                         workers=int(workers),
                         gravity_g=eff_grav,
                         covering=eff_cov,
+                        dual_arch_eval=bool(dual_arch_eval),
                     )
-                    if best_gen_ev is None or (
-                        int(ev["canon_ok"]),
-                        int(ev["canon_passed"]) + int(ev["sel_passed"]),
-                        int(ev["sel_passed"]),
-                    ) > (
-                        int(best_gen_ev["canon_ok"]),
-                        int(best_gen_ev["canon_passed"]) + int(best_gen_ev["sel_passed"]),
-                        int(best_gen_ev["sel_passed"]),
+                    if best_gen_ev is None or _eval_rank_tuple(ev, 0.0) > _eval_rank_tuple(
+                        best_gen_ev, 0.0
                     ):
                         best_gen_ev = ev
-                    c_rank = (
-                        1 if ev["canon_ok"] else 0,
-                        int(ev["canon_passed"]) + int(ev["sel_passed"]),
-                        int(ev["sel_passed"]),
-                        float(cand_fit),
-                    )
+                    c_rank = _eval_rank_tuple(ev, float(cand_fit))
                     if c_rank > best_rank:
                         best_rank = c_rank
                         best_theta = cand_th.copy()
@@ -2628,10 +3122,16 @@ def finetune_recurrent_es(
 
                 assert best_gen_ev is not None
                 rec["eval"] = best_gen_ev
+                da_str = (
+                    f" (Z:{best_gen_ev['zen_canon_passed']}/{best_gen_ev['zen_sel_passed']}"
+                    f",S:{best_gen_ev['sky_canon_passed']}/{best_gen_ev['sky_sel_passed']})"
+                    if bool(best_gen_ev.get("dual_arch_eval"))
+                    else ""
+                )
                 print(
                     f"[es:{task}] gen {g_idx + 1}/{generations} mean={mean_fit:.3f} max={max_fit:.3f} "
                     f"tr_max={max_tr_pass}/{len(active_scene_idx)} | FULL canon={best_gen_ev['canon_passed']}/{best_gen_ev['canon_total']} "
-                    f"sel={best_gen_ev['sel_passed']}/{best_gen_ev['sel_total']} {'*BEST*' if gen_improved else ''} "
+                    f"sel={best_gen_ev['sel_passed']}/{best_gen_ev['sel_total']}{da_str} {'*BEST*' if gen_improved else ''} "
                     f"({rec['elapsed_s']}s)",
                     flush=True,
                 )
@@ -2652,6 +3152,10 @@ def finetune_recurrent_es(
     finally:
         if ex is not None:
             ex.shutdown(wait=True)
+        if ex_zen is not None:
+            ex_zen.shutdown(wait=True)
+        if ex_sky is not None:
+            ex_sky.shutdown(wait=True)
 
     final_pol = fold_manip_es_delta_into_policy(
         base_policy,
@@ -2821,6 +3325,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eval-every", type=int, default=3)
     parser.add_argument("--early-stop-sel", type=int, default=11)
     parser.add_argument("--recenter-on-best", action="store_true")
+    parser.add_argument(
+        "--dual-arch-eval",
+        action="store_true",
+        help="Evaluate full-horizon canonical+selection under both OPENBLAS_CORETYPE=Zen and SkylakeX",
+    )
+    parser.add_argument(
+        "--dual-arch-train",
+        action="store_true",
+        help="Evaluate every ES training pair under both Zen and SkylakeX with minimax fitness",
+    )
     parser.add_argument("--gravity-g", type=float, default=None)
     parser.add_argument("--covering", type=str, default=None)
     parser.add_argument("--workers", type=int, default=8)
@@ -2880,6 +3394,8 @@ def main(argv: list[str] | None = None) -> int:
         eval_every=args.eval_every,
         early_stop_sel=args.early_stop_sel,
         recenter_on_best=bool(args.recenter_on_best),
+        dual_arch_eval=bool(args.dual_arch_eval),
+        dual_arch_train=bool(args.dual_arch_train),
         gravity_g=args.gravity_g,
         covering=args.covering,
         workers=args.workers,

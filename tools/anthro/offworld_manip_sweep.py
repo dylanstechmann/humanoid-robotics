@@ -269,6 +269,7 @@ def _eval_worker(job: dict[str, Any]) -> dict[str, Any]:
     g = float(cfg["gravity_g"])
     cov = str(cfg["covering"])
     prof = str(job.get("teacher_profile") or cfg["teacher_profile"])
+    scene_layout = job.get("scene_layout") or cfg["scene_layout"]
     kind = str(job.get("kind", "normal"))
 
     if kind == "fail_closed_blocked":
@@ -284,6 +285,7 @@ def _eval_worker(job: dict[str, Any]) -> dict[str, Any]:
                     expect_tether_arrest=False,
                     teacher_profile=prof,
                     use_initial_pose_feedback=True,
+                    scene_layout=str(scene_layout or mpa.DEFAULT_ASSEMBLY_SCENE_LAYOUT),
                 )
             )
             return {
@@ -324,6 +326,7 @@ def _eval_worker(job: dict[str, Any]) -> dict[str, Any]:
                     duration_s=2.60,
                     expect_pass=False,
                     expect_tether_arrest=True,
+                    scene_layout=str(scene_layout or mpa.DEFAULT_ASSEMBLY_SCENE_LAYOUT),
                 )
             )
         else:
@@ -364,6 +367,7 @@ def _eval_worker(job: dict[str, Any]) -> dict[str, Any]:
             panel_dx_m=dx,
             panel_dy_m=dy,
             include_pin_stage=False,
+            scene_layout=str(scene_layout or mpa.DEFAULT_ASSEMBLY_SCENE_LAYOUT),
             lod="lod0",
         )
         m = _compile_retry(spec)
@@ -474,6 +478,7 @@ def run_offworld_sweep(
     trials_per_seed: int = 24,
     workers: int = 15,
     moon_teacher_profile: str | None = None,
+    moon_scene_layout: str | None = None,
     mars_sapling_teacher_profile: str | None = None,
 ) -> dict[str, Any]:
     """Run pre-registered Gate 1 float64 sweeps across off-world slots."""
@@ -481,28 +486,36 @@ def run_offworld_sweep(
     t0 = time.monotonic()
 
     slot_profiles: dict[str, str] = {}
+    slot_layouts: dict[str, str | None] = {}
     for slot_name in slots:
         if slot_name not in OFFWORLD_SLOTS:
             raise ValueError(f"Unknown off-world slot {slot_name!r}")
         prof = str(OFFWORLD_SLOTS[slot_name]["teacher_profile"])
-        if slot_name == "modular_plastic_assembly_moon" and moon_teacher_profile is not None:
+        lay = OFFWORLD_SLOTS[slot_name]["scene_layout"]
+        if slot_name == "modular_plastic_assembly_moon":
             from tools.anthro import modular_plastic_assembly_qp as mpa
 
-            prof = mpa.resolve_modular_teacher_profile(str(moon_teacher_profile))
+            if moon_teacher_profile is not None:
+                prof = mpa.resolve_modular_teacher_profile(str(moon_teacher_profile))
+            if moon_scene_layout is not None:
+                lay = mpa.resolve_assembly_scene_layout(str(moon_scene_layout))
         if slot_name == "sapling_planting_mars" and mars_sapling_teacher_profile is not None:
             from tools.anthro import sapling_planting_qp as spp
 
             prof = spp.resolve_sapling_teacher_profile(str(mars_sapling_teacher_profile))
         slot_profiles[slot_name] = prof
+        slot_layouts[slot_name] = lay
 
     jobs: list[dict[str, Any]] = []
     for slot_name in slots:
         prof = slot_profiles[slot_name]
+        lay = slot_layouts[slot_name]
         for sp in build_slot_canonical_specs(slot_name):
             j = dict(sp)
             j["kind"] = "canonical"
             j["seed_group"] = "canonical"
             j["teacher_profile"] = prof
+            j["scene_layout"] = lay
             jobs.append(j)
         jobs.append(
             {
@@ -510,6 +523,7 @@ def run_offworld_sweep(
                 "slot": slot_name,
                 "kind": "fail_closed_blocked",
                 "teacher_profile": prof,
+                "scene_layout": lay,
             }
         )
         jobs.append(
@@ -518,6 +532,7 @@ def run_offworld_sweep(
                 "slot": slot_name,
                 "kind": "fail_closed_limp",
                 "teacher_profile": prof,
+                "scene_layout": lay,
             }
         )
         for s in valid_seeds:
@@ -526,6 +541,7 @@ def run_offworld_sweep(
                 j["kind"] = "sweep"
                 j["seed_group"] = str(s)
                 j["teacher_profile"] = prof
+                j["scene_layout"] = lay
                 jobs.append(j)
 
     if int(workers) > 1 and len(jobs) > 1:
@@ -566,7 +582,7 @@ def run_offworld_sweep(
             "gravity_g": float(cfg["gravity_g"]),
             "covering": str(cfg["covering"]),
             "teacher_profile": str(slot_profiles[slot_name]),
-            "scene_layout": cfg["scene_layout"],
+            "scene_layout": slot_layouts[slot_name],
             "canonical_passed": canon_passed,
             "canonical_total": len(canon),
             "blocked_rejected": bool(blocked["rejected"]),
@@ -628,6 +644,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional teacher_profile override for modular_plastic_assembly_moon (default: offworld_v2).",
     )
     parser.add_argument(
+        "--moon-scene-layout",
+        type=str,
+        default=None,
+        help="Optional scene_layout override for modular_plastic_assembly_moon (default: v1).",
+    )
+    parser.add_argument(
         "--mars-sapling-teacher-profile",
         type=str,
         default="nursery_v2_mars",
@@ -648,6 +670,7 @@ def main(argv: list[str] | None = None) -> int:
         trials_per_seed=int(args.trials_per_seed),
         workers=int(args.workers),
         moon_teacher_profile=str(args.moon_teacher_profile),
+        moon_scene_layout=args.moon_scene_layout,
         mars_sapling_teacher_profile=str(args.mars_sapling_teacher_profile),
     )
     payload = json.dumps(report, indent=2, sort_keys=True) + "\n"

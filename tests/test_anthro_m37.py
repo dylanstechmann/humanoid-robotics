@@ -129,9 +129,8 @@ class AnthroM37StdlibTests(unittest.TestCase):
                 self.assertNotIn(bad, text, f"Forbidden host path {bad!r} in {path.name}")
 
     def test_m37_lunar_v3_profile_and_gate1_sweep_receipt(self) -> None:
-        self.assertEqual(
-            mpa.VALID_MODULAR_TEACHER_PROFILES, ("v1", "offworld_v2", "lunar_v3")
-        )
+        for expected_prof in ("v1", "offworld_v2", "lunar_v3"):
+            self.assertIn(expected_prof, mpa.VALID_MODULAR_TEACHER_PROFILES)
         self.assertEqual(mpa.resolve_modular_teacher_profile("lunar_v3"), "lunar_v3")
         with self.assertRaises(ValueError):
             mpa.resolve_modular_teacher_profile("lunar_v99")

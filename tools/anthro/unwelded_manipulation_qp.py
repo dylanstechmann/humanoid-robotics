@@ -113,6 +113,7 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         gravity_scale_gains: bool = False,
         friction_coeff: float | None = None,
         trunk_reg_smooth: float | None = None,
+        leg_reg_smooth: float | None = None,
         **kwargs: Any,
     ) -> None:
         if arrival_data is not None and "q_stance_base" not in kwargs:
@@ -136,6 +137,7 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
             data_ref=d_init,
             gravity_scale_gains=bool(gravity_scale_gains),
             friction_coeff=friction_coeff,
+            reg_smooth=(5e-3 if leg_reg_smooth is None else float(leg_reg_smooth)),
         )
         self._target_com_y_offset_m = float(com_y_offset_m)
         self.stand_balance.COM_Y_OFFSET_M = float(UNWELDED_COM_Y_RAMP_START_M)
@@ -262,6 +264,7 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         gravity_scale_gains: bool = False,
         friction_coeff: float | None = None,
         trunk_reg_smooth: float | None = None,
+        leg_reg_smooth: float | None = None,
     ) -> UnweldedPickPlaceStepper:
         inst = super().for_vial_to_tote(
             model,
@@ -291,6 +294,12 @@ class UnweldedPickPlaceStepper(wqp.WorkbenchPickPlaceStepper):
         inst.stand_balance.gravity_scale_gains = bool(gravity_scale_gains)
         if friction_coeff is not None:
             inst.stand_balance._friction_coeff = float(friction_coeff)
+        if leg_reg_smooth is not None:
+            if not math.isfinite(float(leg_reg_smooth)) or float(leg_reg_smooth) < 0.0:
+                raise ValueError(
+                    f"leg_reg_smooth must be finite and >= 0.0, got {leg_reg_smooth!r}"
+                )
+            inst.stand_balance.reg_smooth = float(leg_reg_smooth)
         if trunk_reg_smooth is not None:
             if not math.isfinite(float(trunk_reg_smooth)) or float(trunk_reg_smooth) < 0.0:
                 raise ValueError(

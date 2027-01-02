@@ -125,6 +125,10 @@ WALK_APPROACH_GOAL_XY: tuple[float, float] = (0.0, -0.345)
 # (-0.115, -0.475) (walls strictly at X <= -0.165 m).
 PANEL_STAGE_XY: tuple[float, float] = (-0.025, -0.480)
 JIG_SLOT_XY: tuple[float, float] = (-0.115, -0.475)
+LUNAR_POCKET_PANEL_STAGE_XY: tuple[float, float] = (0.130, -0.480)
+LUNAR_POCKET_JIG_SLOT_XY: tuple[float, float] = (-0.180, -0.475)
+DEFAULT_ASSEMBLY_SCENE_LAYOUT: str = "v1"
+VALID_ASSEMBLY_SCENE_LAYOUTS: tuple[str, ...] = ("v1", "lunar_pocket_v1")
 PANEL_PIN_BORE_LOCAL_XY: tuple[float, float] = (0.0, 0.0)
 PIN_STAGE_XY: tuple[float, float] = (0.175, -0.400)
 PIN_PARK_XY: tuple[float, float] = (0.285, -0.290)
@@ -172,7 +176,22 @@ DEFAULT_STAGE2_PIN_PHASE_STEPS: dict[str, int] = {
 }
 
 DEFAULT_MODULAR_TEACHER_PROFILE: str = "v1"
-VALID_MODULAR_TEACHER_PROFILES: tuple[str, ...] = ("v1", "offworld_v2", "lunar_v3")
+VALID_MODULAR_TEACHER_PROFILES: tuple[str, ...] = (
+    "v1",
+    "offworld_v2",
+    "lunar_v3",
+    "lunar_v4_pocket",
+)
+
+
+def resolve_assembly_scene_layout(name: str) -> str:
+    """Resolve and validate a declared modular_plastic_assembly scene layout."""
+    if not isinstance(name, str) or name not in VALID_ASSEMBLY_SCENE_LAYOUTS:
+        raise ValueError(
+            f"Unknown assembly scene_layout {name!r}; "
+            f"expected one of {VALID_ASSEMBLY_SCENE_LAYOUTS!r}"
+        )
+    return name
 
 
 def resolve_modular_teacher_profile(name: str) -> str:
@@ -207,6 +226,7 @@ class ModularAssemblyTrialSpec:
     expect_tether_arrest: bool = False
     teacher_profile: str = DEFAULT_MODULAR_TEACHER_PROFILE
     use_initial_pose_feedback: bool = False
+    scene_layout: str = DEFAULT_ASSEMBLY_SCENE_LAYOUT
 
 
 def build_modular_assembly_scene_spec(
@@ -220,9 +240,15 @@ def build_modular_assembly_scene_spec(
     enable_walk_approach: bool = False,
     slot_obstructed: bool = False,
     include_pin_stage: bool = True,
+    scene_layout: str = DEFAULT_ASSEMBLY_SCENE_LAYOUT,
+    pocket_bevel_deg: float = 22.0,
+    pocket_height_m: float = 0.045,
+    pocket_stage_xy: tuple[float, float] | None = None,
+    pocket_slot_xy: tuple[float, float] | None = None,
     lod: str = "lod1",
 ) -> tuple[mujoco.MjSpec, dict[str, Any]]:
     """Build floating-base Anthro-01 printable modular assembly scene (zero wood)."""
+    layout_name = resolve_assembly_scene_layout(scene_layout)
     if covering in DEFERRED_COVERINGS:
         raise ValueError(
             f"Covering {covering!r} is explicitly deferred ({DEFERRED_COVERINGS[covering]})"
@@ -270,10 +296,24 @@ def build_modular_assembly_scene_spec(
     rig_meta = shr.attach_safety_harness_rig(spec, cfg)
 
     wb_z = compose_anthro_scene.WORKBENCH_SURFACE_Z
-    sx = float(PANEL_STAGE_XY[0]) + dx_app + float(panel_dx_m)
-    sy = float(PANEL_STAGE_XY[1]) + dy_app + float(panel_dy_m)
-    jx = float(JIG_SLOT_XY[0]) + dx_app
-    jy = float(JIG_SLOT_XY[1]) + dy_app
+    if layout_name == "lunar_pocket_v1":
+        base_stage_xy = (
+            (float(pocket_stage_xy[0]), float(pocket_stage_xy[1]))
+            if pocket_stage_xy is not None
+            else LUNAR_POCKET_PANEL_STAGE_XY
+        )
+        base_slot_xy = (
+            (float(pocket_slot_xy[0]), float(pocket_slot_xy[1]))
+            if pocket_slot_xy is not None
+            else LUNAR_POCKET_JIG_SLOT_XY
+        )
+    else:
+        base_stage_xy = PANEL_STAGE_XY
+        base_slot_xy = JIG_SLOT_XY
+    sx = float(base_stage_xy[0]) + dx_app + float(panel_dx_m)
+    sy = float(base_stage_xy[1]) + dy_app + float(panel_dy_m)
+    jx = float(base_slot_xy[0]) + dx_app
+    jy = float(base_slot_xy[1]) + dy_app
     pin_xy = PIN_STAGE_XY if include_pin_stage else PIN_PARK_XY
     px = float(pin_xy[0]) + dx_app
     py = float(pin_xy[1]) + dy_app
@@ -283,8 +323,8 @@ def build_modular_assembly_scene_spec(
     stage_mat.name = "assembly_stage_cradle_visual"
     stage_mat.type = mujoco.mjtGeom.mjGEOM_BOX
     stage_mat.pos = [
-        float(PANEL_STAGE_XY[0]) + dx_app,
-        float(PANEL_STAGE_XY[1]) + dy_app,
+        float(base_stage_xy[0]) + dx_app,
+        float(base_stage_xy[1]) + dy_app,
         wb_z + 0.0015,
     ]
     stage_mat.size = [PANEL_HALF_X_M + 0.012, PANEL_HALF_Y_M + 0.010, 0.0015]
@@ -293,108 +333,205 @@ def build_modular_assembly_scene_spec(
     stage_mat.group = 2
     stage_mat.rgba = [0.22, 0.42, 0.52, 0.78]
 
-    # 2. Modular assembly receiver dock on workbench: flush compliant elastomer/rubber
-    #    floor gasket pad (z = wb_z + 0.004 m, high grip mu = 0.95) framed by three
-    #    zero-shelf 45-degree beveled alignment guides along -X, -Y, and +Y strictly at
-    #    X <= dock_x_max so staged panel at (-0.025, -0.480) has clean 10 mm clearance.
-    dock_x_max = float(PANEL_STAGE_XY[0]) + dx_app - PANEL_HALF_X_M - 0.010
-    dock_x_min = jx - JIG_INNER_HALF_X_M - 0.032
-    dock_cx = 0.5 * (dock_x_min + dock_x_max)
-    dock_hx = 0.5 * (dock_x_max - dock_x_min)
+    if layout_name == "lunar_pocket_v1":
+        # Non-overlapping 4-sided slick-PETG (mu=0.04) tapered funnel pocket above a
+        # full-footprint high-grip TPU elastomer floor gasket (mu=1.50). All printable
+        # polymer/elastomer, zero wood, >= 65 mm vertical clearance below side handles.
+        jig_base = spec.worldbody.add_geom()
+        jig_base.name = "assembly_jig_baseplate"
+        jig_base.type = mujoco.mjtGeom.mjGEOM_BOX
+        jig_base.pos = [jx, jy, wb_z + 0.0008]
+        jig_base.size = [JIG_INNER_HALF_X_M, JIG_INNER_HALF_Y_M, 0.0008]
+        jig_base.priority = 1
+        jig_base.friction = [1.50, 0.030, 0.008]
+        jig_base.solref = [0.025, 1.5]
+        jig_base.solimp = [0.85, 0.95, 0.004, 0.5, 2.0]
+        jig_base.group = 2
+        jig_base.rgba = [0.15, 0.18, 0.22, 1.0]
 
-    # High-grip compliant elastomer floor gasket pad (z = wb_z + 0.0016 m, priority = 1,
-    # mu = 1.15) absorbs slide momentum immediately upon seating so zero rebound on Earth/Mars/Moon.
-    jig_base = spec.worldbody.add_geom()
-    jig_base.name = "assembly_jig_baseplate"
-    jig_base.type = mujoco.mjtGeom.mjGEOM_BOX
-    jig_base.pos = [dock_cx, jy, wb_z + 0.0008]
-    jig_base.size = [dock_hx, JIG_INNER_HALF_Y_M, 0.0008]
-    jig_base.priority = 1
-    jig_base.friction = [1.15, 0.025, 0.006]
-    jig_base.solref = [0.025, 1.5]
-    jig_base.solimp = [0.85, 0.95, 0.004, 0.5, 2.0]
-    jig_base.group = 2
-    jig_base.rgba = [0.15, 0.18, 0.22, 1.0]
+        slot_site = spec.worldbody.add_site()
+        slot_site.name = JIG_SLOT_SITE
+        slot_site.pos = [jx, jy, wb_z + 0.0016]
+        slot_site.size = [0.016, 0.016, 0.016]
+        slot_site.rgba = [0.15, 0.90, 0.45, 0.80]
 
-    slot_site = spec.worldbody.add_site()
-    slot_site.name = JIG_SLOT_SITE
-    slot_site.pos = [jx, jy, wb_z + 0.0016]
-    slot_site.size = [0.016, 0.016, 0.016]
-    slot_site.rgba = [0.15, 0.90, 0.45, 0.80]
+        bevel_rad = math.radians(float(pocket_bevel_deg))
+        wall_h = float(pocket_height_m)
+        wall_t = 0.005
+        half_t = 0.5 * wall_t
+        wall_l = wall_h / max(1e-6, math.cos(bevel_rad))
+        h_off = 0.5 * wall_l * math.sin(bevel_rad) + half_t * math.cos(bevel_rad)
+        z_ctr = wb_z + 0.0016 + 0.5 * wall_l * math.cos(bevel_rad) - half_t * math.sin(bevel_rad)
+        flare_span = wall_l * math.sin(bevel_rad) + half_t
+        cos_h = math.cos(0.5 * bevel_rad)
+        sin_h = math.sin(0.5 * bevel_rad)
+        pocket_walls = (
+            (
+                "jig_gasket_nx",
+                [jx - JIG_INNER_HALF_X_M - h_off, jy, z_ctr],
+                [half_t, JIG_INNER_HALF_Y_M + flare_span, 0.5 * wall_l],
+                [cos_h, 0.0, -sin_h, 0.0],
+            ),
+            (
+                "jig_gasket_px",
+                [jx + JIG_INNER_HALF_X_M + h_off, jy, z_ctr],
+                [half_t, JIG_INNER_HALF_Y_M + flare_span, 0.5 * wall_l],
+                [cos_h, 0.0, sin_h, 0.0],
+            ),
+            (
+                "jig_gasket_ny",
+                [jx, jy - JIG_INNER_HALF_Y_M - h_off, z_ctr],
+                [JIG_INNER_HALF_X_M + flare_span, half_t, 0.5 * wall_l],
+                [cos_h, sin_h, 0.0, 0.0],
+            ),
+            (
+                "jig_gasket_py",
+                [jx, jy + JIG_INNER_HALF_Y_M + h_off, z_ctr],
+                [JIG_INNER_HALF_X_M + flare_span, half_t, 0.5 * wall_l],
+                [cos_h, -sin_h, 0.0, 0.0],
+            ),
+        )
+        for rname, rpos, rsize, rquat in pocket_walls:
+            rg = spec.worldbody.add_geom()
+            rg.name = rname
+            rg.type = mujoco.mjtGeom.mjGEOM_BOX
+            rg.pos = rpos
+            rg.size = rsize
+            rg.quat = rquat
+            rg.priority = 1
+            rg.friction = [0.04, 0.002, 0.0005]
+            rg.solref = [0.045, 2.2]
+            rg.solimp = [0.85, 0.95, 0.004, 0.5, 2.0]
+            rg.group = 2
+            rg.rgba = [0.20, 0.30, 0.38, 1.0]
 
-    # Zero-shelf 45-degree overdamped elastomer-backed alignment guides along -X, -Y, +Y.
-    # Thickness-compensated inner faces + priority = 1 + mu = 0.20 + overdamped solref = (0.045, 2.2)
-    # glides panels smoothly down to z = 0.8016 m with zero ski-jump rebound across 0.165-1.0 g.
-    ramp_len = 0.062
-    ramp_t = 0.005
-    t_comp = 0.0025
-    ramp_off = 0.5 * ramp_len * math.sqrt(0.5)
-    ramp_z = wb_z + 0.0015 + ramp_off
-    rail_x_min = jx - JIG_INNER_HALF_X_M - 2.0 * ramp_off - t_comp
-    rail_cx = 0.5 * (rail_x_min + dock_x_max)
-    rail_hx = 0.5 * (dock_x_max - rail_x_min)
-    cos_a = math.cos(math.radians(45.0) * 0.5)
-    sin_a = math.sin(math.radians(45.0) * 0.5)
-    gasket_specs = (
-        (
-            "jig_gasket_nx",
-            [jx - JIG_INNER_HALF_X_M - ramp_off - t_comp, jy, ramp_z],
-            [0.5 * ramp_t, JIG_INNER_HALF_Y_M + 2.0 * ramp_off, 0.5 * ramp_len],
-            [cos_a, 0.0, -sin_a, 0.0],
-        ),
-        (
-            "jig_gasket_ny",
-            [rail_cx, jy - JIG_INNER_HALF_Y_M - ramp_off - t_comp, ramp_z],
-            [rail_hx, 0.5 * ramp_t, 0.5 * ramp_len],
-            [cos_a, sin_a, 0.0, 0.0],
-        ),
-        (
-            "jig_gasket_py",
-            [rail_cx, jy + JIG_INNER_HALF_Y_M + ramp_off + t_comp, ramp_z],
-            [rail_hx, 0.5 * ramp_t, 0.5 * ramp_len],
-            [cos_a, -sin_a, 0.0, 0.0],
-        ),
-    )
-    for rname, rpos, rsize, rquat in gasket_specs:
-        rg = spec.worldbody.add_geom()
-        rg.name = rname
-        rg.type = mujoco.mjtGeom.mjGEOM_BOX
-        rg.pos = rpos
-        rg.size = rsize
-        rg.quat = rquat
-        rg.priority = 1
-        rg.friction = [0.20, 0.005, 0.001]
-        rg.solref = [0.045, 2.2]
-        rg.solimp = [0.85, 0.95, 0.004, 0.5, 2.0]
-        rg.group = 2
-        rg.rgba = [0.18, 0.22, 0.27, 1.0]
+        for ci, cy_s in enumerate((-1, 1)):
+            post = spec.worldbody.add_geom()
+            post.name = f"jig_metal_guide_post_{ci}"
+            post.type = mujoco.mjtGeom.mjGEOM_CYLINDER
+            post.pos = [
+                jx - JIG_INNER_HALF_X_M - flare_span - 0.012,
+                jy + cy_s * (JIG_INNER_HALF_Y_M + flare_span + 0.008),
+                wb_z + 0.032,
+            ]
+            post.size = [0.006, 0.032, 0.0]
+            post.contype = 0
+            post.conaffinity = 0
+            post.group = 2
+            post.rgba = [0.78, 0.82, 0.88, 1.0]
 
-    # Printed/CNC metal corner guide posts outside the -X gasket corners.
-    for ci, cy_s in enumerate((-1, 1)):
-        post = spec.worldbody.add_geom()
-        post.name = f"jig_metal_guide_post_{ci}"
-        post.type = mujoco.mjtGeom.mjGEOM_CYLINDER
-        post.pos = [
-            jx - JIG_INNER_HALF_X_M - 0.036,
-            jy + cy_s * (JIG_INNER_HALF_Y_M + 0.030),
-            wb_z + 0.032,
-        ]
-        post.size = [0.006, 0.032, 0.0]
-        post.contype = 0
-        post.conaffinity = 0
-        post.group = 2
-        post.rgba = [0.78, 0.82, 0.88, 1.0]
+        if slot_obstructed:
+            obs = spec.worldbody.add_geom()
+            obs.name = "jig_slot_obstruction_block"
+            obs.type = mujoco.mjtGeom.mjGEOM_BOX
+            obs.pos = [jx, jy, wb_z + 0.048]
+            obs.size = [JIG_INNER_HALF_X_M - 0.008, JIG_INNER_HALF_Y_M - 0.008, 0.048]
+            obs.friction = [0.90, 0.02, 0.005]
+            obs.group = 2
+            obs.rgba = [0.85, 0.20, 0.16, 1.0]
+    else:
+        # 2. Modular assembly receiver dock on workbench: flush compliant elastomer/rubber
+        #    floor gasket pad (z = wb_z + 0.004 m, high grip mu = 0.95) framed by three
+        #    zero-shelf 45-degree beveled alignment guides along -X, -Y, and +Y strictly at
+        #    X <= dock_x_max so staged panel at (-0.025, -0.480) has clean 10 mm clearance.
+        dock_x_max = float(PANEL_STAGE_XY[0]) + dx_app - PANEL_HALF_X_M - 0.010
+        dock_x_min = jx - JIG_INNER_HALF_X_M - 0.032
+        dock_cx = 0.5 * (dock_x_min + dock_x_max)
+        dock_hx = 0.5 * (dock_x_max - dock_x_min)
 
-    # Optional fail-closed slot obstruction block (proves zero silent welding/snapping).
-    if slot_obstructed:
-        obs = spec.worldbody.add_geom()
-        obs.name = "jig_slot_obstruction_block"
-        obs.type = mujoco.mjtGeom.mjGEOM_BOX
-        obs.pos = [dock_cx, jy, wb_z + 0.048]
-        obs.size = [max(0.038, dock_hx - 0.008), JIG_INNER_HALF_Y_M - 0.008, 0.048]
-        obs.friction = [0.90, 0.02, 0.005]
-        obs.group = 2
-        obs.rgba = [0.85, 0.20, 0.16, 1.0]
+        # High-grip compliant elastomer floor gasket pad (z = wb_z + 0.0016 m, priority = 1,
+        # mu = 1.15) absorbs slide momentum immediately upon seating so zero rebound on Earth/Mars/Moon.
+        jig_base = spec.worldbody.add_geom()
+        jig_base.name = "assembly_jig_baseplate"
+        jig_base.type = mujoco.mjtGeom.mjGEOM_BOX
+        jig_base.pos = [dock_cx, jy, wb_z + 0.0008]
+        jig_base.size = [dock_hx, JIG_INNER_HALF_Y_M, 0.0008]
+        jig_base.priority = 1
+        jig_base.friction = [1.15, 0.025, 0.006]
+        jig_base.solref = [0.025, 1.5]
+        jig_base.solimp = [0.85, 0.95, 0.004, 0.5, 2.0]
+        jig_base.group = 2
+        jig_base.rgba = [0.15, 0.18, 0.22, 1.0]
+
+        slot_site = spec.worldbody.add_site()
+        slot_site.name = JIG_SLOT_SITE
+        slot_site.pos = [jx, jy, wb_z + 0.0016]
+        slot_site.size = [0.016, 0.016, 0.016]
+        slot_site.rgba = [0.15, 0.90, 0.45, 0.80]
+
+        # Zero-shelf 45-degree overdamped elastomer-backed alignment guides along -X, -Y, +Y.
+        # Thickness-compensated inner faces + priority = 1 + mu = 0.20 + overdamped solref = (0.045, 2.2)
+        # glides panels smoothly down to z = 0.8016 m with zero ski-jump rebound across 0.165-1.0 g.
+        ramp_len = 0.062
+        ramp_t = 0.005
+        t_comp = 0.0025
+        ramp_off = 0.5 * ramp_len * math.sqrt(0.5)
+        ramp_z = wb_z + 0.0015 + ramp_off
+        rail_x_min = jx - JIG_INNER_HALF_X_M - 2.0 * ramp_off - t_comp
+        rail_cx = 0.5 * (rail_x_min + dock_x_max)
+        rail_hx = 0.5 * (dock_x_max - rail_x_min)
+        cos_a = math.cos(math.radians(45.0) * 0.5)
+        sin_a = math.sin(math.radians(45.0) * 0.5)
+        gasket_specs = (
+            (
+                "jig_gasket_nx",
+                [jx - JIG_INNER_HALF_X_M - ramp_off - t_comp, jy, ramp_z],
+                [0.5 * ramp_t, JIG_INNER_HALF_Y_M + 2.0 * ramp_off, 0.5 * ramp_len],
+                [cos_a, 0.0, -sin_a, 0.0],
+            ),
+            (
+                "jig_gasket_ny",
+                [rail_cx, jy - JIG_INNER_HALF_Y_M - ramp_off - t_comp, ramp_z],
+                [rail_hx, 0.5 * ramp_t, 0.5 * ramp_len],
+                [cos_a, sin_a, 0.0, 0.0],
+            ),
+            (
+                "jig_gasket_py",
+                [rail_cx, jy + JIG_INNER_HALF_Y_M + ramp_off + t_comp, ramp_z],
+                [rail_hx, 0.5 * ramp_t, 0.5 * ramp_len],
+                [cos_a, -sin_a, 0.0, 0.0],
+            ),
+        )
+        for rname, rpos, rsize, rquat in gasket_specs:
+            rg = spec.worldbody.add_geom()
+            rg.name = rname
+            rg.type = mujoco.mjtGeom.mjGEOM_BOX
+            rg.pos = rpos
+            rg.size = rsize
+            rg.quat = rquat
+            rg.priority = 1
+            rg.friction = [0.20, 0.005, 0.001]
+            rg.solref = [0.045, 2.2]
+            rg.solimp = [0.85, 0.95, 0.004, 0.5, 2.0]
+            rg.group = 2
+            rg.rgba = [0.18, 0.22, 0.27, 1.0]
+
+        # Printed/CNC metal corner guide posts outside the -X gasket corners.
+        for ci, cy_s in enumerate((-1, 1)):
+            post = spec.worldbody.add_geom()
+            post.name = f"jig_metal_guide_post_{ci}"
+            post.type = mujoco.mjtGeom.mjGEOM_CYLINDER
+            post.pos = [
+                jx - JIG_INNER_HALF_X_M - 0.036,
+                jy + cy_s * (JIG_INNER_HALF_Y_M + 0.030),
+                wb_z + 0.032,
+            ]
+            post.size = [0.006, 0.032, 0.0]
+            post.contype = 0
+            post.conaffinity = 0
+            post.group = 2
+            post.rgba = [0.78, 0.82, 0.88, 1.0]
+
+        # Optional fail-closed slot obstruction block (proves zero silent welding/snapping).
+        if slot_obstructed:
+            obs = spec.worldbody.add_geom()
+            obs.name = "jig_slot_obstruction_block"
+            obs.type = mujoco.mjtGeom.mjGEOM_BOX
+            obs.pos = [dock_cx, jy, wb_z + 0.048]
+            obs.size = [max(0.038, dock_hx - 0.008), JIG_INNER_HALF_Y_M - 0.008, 0.048]
+            obs.friction = [0.90, 0.02, 0.005]
+            obs.group = 2
+            obs.rgba = [0.85, 0.20, 0.16, 1.0]
 
     # 3. Dynamic 3D-printed polymer wall/frame module (polymer_wall_panel).
     #    Exact ergonomic handle shell geometry matching Anthro-01's verified bimanual
@@ -606,6 +743,7 @@ def build_modular_assembly_scene_spec(
         "panel_mass_kg": round(float(panel_mass_kg), 4),
         "enable_walk_approach": bool(enable_walk_approach),
         "slot_obstructed": bool(slot_obstructed),
+        "scene_layout": layout_name,
         "panel_stage_xy_m": [round(sx, 5), round(sy, 5)],
         "jig_slot_xy_m": [round(jx, 5), round(jy, 5)],
         "pin_stage_xy_m": [round(px, 5), round(py, 5)],
@@ -1161,8 +1299,15 @@ class UnweldedModularAssemblyController:
         dx_app = WALK_APPROACH_DX_M if self.enable_walk_approach else 0.0
         dy_app = WALK_APPROACH_DY_M if self.enable_walk_approach else 0.0
         wb_z = compose_anthro_scene.WORKBENCH_SURFACE_Z
-        panel_x0 = float(PANEL_STAGE_XY[0]) + dx_app
-        panel_y0 = float(PANEL_STAGE_XY[1]) + dy_app
+        cradle_gid = mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_GEOM, "assembly_stage_cradle_visual"
+        )
+        if cradle_gid >= 0:
+            panel_x0 = float(model.geom_pos[cradle_gid, 0])
+            panel_y0 = float(model.geom_pos[cradle_gid, 1])
+        else:
+            panel_x0 = float(PANEL_STAGE_XY[0]) + dx_app
+            panel_y0 = float(PANEL_STAGE_XY[1]) + dy_app
         if self.use_initial_pose_feedback:
             p_bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, PANEL_BODY_NAME)
             if p_bid >= 0:
@@ -1187,7 +1332,11 @@ class UnweldedModularAssemblyController:
             sh_x_off, sh_y_off = (+0.010, -0.075)
             self._handle_dz_m = 0.0
         elif self.gravity_g < 0.25:
-            sh_x_off, sh_y_off = (-0.0525, -0.014)
+            sh_x_off, sh_y_off = (
+                (-0.0875, -0.014)
+                if self.teacher_profile == "lunar_v4_pocket"
+                else (-0.0525, -0.014)
+            )
             self._handle_dz_m = 0.0
         elif self.gravity_g < 0.60:
             sh_x_off, sh_y_off = (-0.080, -0.038)
@@ -1225,7 +1374,7 @@ class UnweldedModularAssemblyController:
         }
         self._bm_phase_steps["settle"] = max(self._bm_phase_steps.get("settle", 90), 140)
         if (
-            self.teacher_profile == "lunar_v3"
+            self.teacher_profile in ("lunar_v3", "lunar_v4_pocket")
             and not self.include_pin_stage
             and self.gravity_g < 0.25
         ):
@@ -1233,6 +1382,9 @@ class UnweldedModularAssemblyController:
             # Moon horizon) so 0.165 g pelvis recoil damps out before pre_grasp entry.
             self._bm_phase_steps["approach"] += 120
             self._bm_phase_steps["settle"] -= 120
+            if self.teacher_profile == "lunar_v4_pocket":
+                self._bm_phase_steps["shift"] += 100
+                self._bm_phase_steps["lower"] += 60
         if self.include_pin_stage:
             self._bm_phase_steps["approach"] = 170
             self._bm_phase_steps["pre_grasp"] = 95
@@ -1377,24 +1529,25 @@ class UnweldedModularAssemblyController:
                 settle_hi_clr = True
             elif self.gravity_g < 0.25:
                 cont_lift = True
-        elif self.teacher_profile == "lunar_v3" and not self.include_pin_stage:
+        elif self.teacher_profile in ("lunar_v3", "lunar_v4_pocket") and not self.include_pin_stage:
             if self.gravity_g < 0.25:
-                # Moon 0.165 g precision profile (C3_mars100_z1): calm-pelvis approach+120
-                # (1843-step horizon preserved), gravity-scaled lower_freeze threshold,
-                # 3D Z-lower servoing to eliminate mid-air release drops, and high-clear settle.
-                servo_off = (-0.047, -0.012)
-                servo_dx_bounds = (-0.235, 0.040)
-                servo_dy_bounds = (-0.035, 0.035)
-                lower_gain = 0.90
-                lower_frac = 0.88
-                lower_clip = 0.060
-                lower_freeze_frac = 0.88
+                # Moon 0.165 g precision profile (C3_mars100_z1 / lunar_v4_pocket): calm-pelvis
+                # approach+120, gravity-scaled lower_freeze threshold, 3D Z-lower servoing to
+                # eliminate mid-air release drops, and high-clear settle.
+                is_v4 = self.teacher_profile == "lunar_v4_pocket"
+                servo_off = (-0.080, -0.012) if is_v4 else (-0.047, -0.012)
+                servo_dx_bounds = (-0.480, 0.040) if is_v4 else (-0.235, 0.040)
+                servo_dy_bounds = (-0.075, 0.075) if is_v4 else (-0.035, 0.035)
+                lower_gain = 1.15 if is_v4 else 0.90
+                lower_frac = 0.92 if is_v4 else 0.88
+                lower_clip = 0.080 if is_v4 else 0.060
+                lower_freeze_frac = 0.94 if is_v4 else 0.88
                 lower_freeze_load_scale = 0.165
-                lower_z_off = 0.012
+                lower_z_off = -0.002 if is_v4 else 0.012
                 arm_gain_scale = 1.0
                 hand_gain_scale = 0.85
                 rel_dx_out = 0.145
-                rel_dz_up = 0.085
+                rel_dz_up = 0.000 if is_v4 else 0.085
                 settle_hi_clr = True
                 use_z_lower_servo = True
                 servo_xy_alpha = 0.15
@@ -1775,6 +1928,7 @@ def run_modular_assembly_trial(
         enable_walk_approach=trial.enable_walk_approach,
         slot_obstructed=trial.slot_obstructed,
         include_pin_stage=trial.include_pin_stage,
+        scene_layout=trial.scene_layout,
     )
     model = spec.compile()
     cov_meta = ecs.apply_non_bio_covering_and_gravity(

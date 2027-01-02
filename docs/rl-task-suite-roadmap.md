@@ -902,6 +902,68 @@ verification:
 
 ---
 
+## Milestone 39: Dual-Arch Cross-CPU Tennis Promotion (`9/11` Cross-CPU Green), Fail-Closed Mars Sapling Stage-1 Probes & Lunar 4-Sided Printable Funnel Pocket -- Completed (Simulation Only)
+
+> **Status (2027-01-02, Agent-Run, Simulation Only, `~6.5 CU` Total M39 Colab Spend / `4,163.31 CU` Closing Balance, `0` M39 Sessions Active):**
+> In this personal hobby and learning repository developed with AI assistance
+> (crediting `MyoHub/myo_sim 0.2.5`, Apache-2.0, and `MuJoCo 4.1.0`, Apache-2.0;
+> distinct from owner-reviewed checks), Milestone 39 upgraded ES tooling for
+> paired cross-CPU minimax hardening, promoted M28 `tennis_rally` natively
+> across AMD/Intel CPUs (`9/11` promoted policies now cross-CPU green),
+> closed out Mars `sapling_planting_mars` Stage-1 probes and Lunar
+> `modular_plastic_assembly_moon` 4-sided funnel geometry under strict
+> fail-closed gates, and registered `42` CI modules without weakening any gate:
+>
+> - **Track A -- Dual-Arch Cross-CPU ES (`rl/finetune_recurrent_es.py`), Promoted M28 `tennis_rally` (`9/11` Cross-CPU Green) & Honest M31/M32 Fail-Closed Diagnostics:**
+>   Added `"tennis_rally"` ES support, `shared_model` worker reuse,
+>   `--dual-arch-eval`, and `--dual-arch-train` (paired `Zen` + `SkylakeX`
+>   minimax search). Promoted `trained_tennis_rally_gru_colab.json`
+>   (`parity=4.07e-6 < 1e-5`) passes blind unseen `seed=9001` across **`Zen`
+>   (`3/3`, `9/12`)**, **`Haswell` (`3/3`, `9/12`)**, and **`SkylakeX` (`3/3`,
+>   `10/12`)** (`0.0 N` tether, `0` scrapes, `tests.test_anthro_m28` `7/7 OK`
+>   on both `Zen` and `SkylakeX`). On M31 `pancake_cooking` and M32
+>   `fruit_juicing`, dual-arch ES achieved `3/3` canonical across all three
+>   CPUs, but `pancake_cooking` hit chaotic `< 4e-4` over-flip bifurcation
+>   (`5/12` `SkylakeX` vs `8/12` `Zen`) and `fruit_juicing` Stage-1 `BASES2`
+>   SWA (`7/12` `Zen`, `9/12` `SkylakeX`) stayed below `test_anthro_m32.py`'s
+>   strict `12/12` per-trial invariant (`8/12` `Zen`, `9/12` `SkylakeX`); both
+>   failed closed honestly with zero weakened tests and zero regressions on
+>   the verified `SkylakeX`-passing baselines (tracked for future fresh
+>   distillation in M40).
+> - **Track B -- Mars `0.378 g` `sapling_planting_mars` Stage-1 Fail-Closed Gate (`~2.5 CU` GPU vs `15.00 CU` Cap):**
+>   Added opt-in `reg_smooth` / `leg_reg_smooth` / `nursery_v4_mars` (`30/48`
+>   Gate-1 ablation in [`experiments/offworld_manip_sweep_m39.json`](../experiments/offworld_manip_sweep_m39.json),
+>   confirming M38 `nursery_v3_mars` `45/48` stays best). Five independent
+>   Colab T4 Stage-1 distillation runs on `nursery_v3_mars` (including
+>   full-batch `loss_bal=4.06e-5` extending `stu_both` to `k=1056/1652`,
+>   5-round early-catch Mars Rescue DAgger, and 5-round `82,373`-sample
+>   Markovian distillation) stayed `0/3` upright on float64 CPU and failed
+>   closed honestly at Stage-1 (`0.00 CU` wasted on Stage-2).
+> - **Track C -- Lunar `0.165 g` Non-Overlapping 4-Sided Printable Funnel Pocket (`lunar_pocket_v1` + `lunar_v4_pocket`, `0.00 CU` GPU):**
+>   Added opt-in `scene_layout="lunar_pocket_v1"` (`310 mm` stage/slot
+>   separation, 4-sided slick-PETG `mu=0.04` `22 deg / 45 mm` tapered funnel
+>   over `mu=1.50` TPU elastomer floor), opt-in `"lunar_v4_pocket"`
+>   (`v1`/`offworld_v2`/`lunar_v3` bit-exact untouched), and
+>   `--moon-scene-layout` in `tools/anthro/offworld_manip_sweep.py`. Gate-1
+>   receipt ([`experiments/offworld_manip_sweep_m39.json`](../experiments/offworld_manip_sweep_m39.json))
+>   scored **`25/48` (`52.1%`)** (`16/24` `36101`, `9/24` `36201`), `2/3`
+>   canon (`4.472 / 2.931 mm`), `median_xy_err_mm=4.691 mm`,
+>   `blocked_rejected=True`, `limp_arrested=True` -> honest **Gate 1
+>   fail-closed** (`< 40/48`, `0.00 CU` GPU).
+> - **Track D -- Visual Inspection & `42`-Module CI (`tests/test_anthro_m39.py`):**
+>   Visually verified `lod1` 4-panel rollout strips for promoted M28
+>   `tennis_rally` GRU on `Zen` (`forehand_crosscourt_return`, landed
+>   `(1.12, -5.60) m`, `0.0 N` tether) and Lunar `0.165 g` `lunar_pocket_v1`
+>   + `lunar_v4_pocket` (`3.17 mm`, `0.0 N` tether), and registered
+>   `tests.test_anthro_m39` (`42` standalone stdlib modules;
+>   `shard-4-m27-m28-m31-m33-m34-m38-m39`), preserving all `11` promoted
+>   zero-QP policies, `33` Studio presets, the `17`-clip `<= 250 KiB`
+>   showcase bundle, and all simulation-only guardrails
+>   (`protective_functions_qualified: false`, `BG-001..015` `UNRESOLVED`,
+>   `wood_used: false`, `bioprinted_skin_used: false`).
+
+---
+
 ## Compute & Verification Discipline
 
 - **Hybrid Teacher + GPU RL Pipeline:** Continue using deterministic CPU QP
